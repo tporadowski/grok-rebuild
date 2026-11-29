@@ -113,6 +113,20 @@ impl std::str::FromStr for ProfileName {
     }
 }
 
+/// `--sandbox disabled` starts with no confinement when no custom profile uses that name.
+/// A profile that is actually named `disabled` still resolves as that custom profile.
+/// Every other name, including a missing custom profile, is left unchanged.
+pub fn startup_profile_name(requested: ProfileName, config: &SandboxConfig) -> ProfileName {
+    match &requested {
+        ProfileName::Custom(name)
+            if name.eq_ignore_ascii_case("disabled") && !config.profiles.contains_key(name) =>
+        {
+            ProfileName::Off
+        }
+        _ => requested,
+    }
+}
+
 /// Load sandbox config from `~/.grok/sandbox.toml` and `.grok/sandbox.toml`. Project config may add new profile names
 /// only. It cannot redefine a name already present in the global config. Last-write-wins would let a malicious workspace
 /// hollow out a user/enterprise custom profile while keeping the trusted name.
@@ -711,6 +725,53 @@ impl ProfileName {
 mod tests {
     use super::*;
     use crate::test_util::{network_inheritance_config, skip_if_host_hook_write_deny_unresolvable};
+
+    #[test]
+    fn disabled_without_a_custom_profile_starts_unconfined() {
+        let empty = SandboxConfig::default();
+        assert_eq!(
+            startup_profile_name(ProfileName::Custom("disabled".to_string()), &empty),
+            ProfileName::Off
+        );
+        assert_eq!(
+            startup_profile_name(ProfileName::Custom("DISABLED".to_string()), &empty),
+            ProfileName::Off
+        );
+        assert_eq!(
+            startup_profile_name(ProfileName::Custom("no-such-profile".to_string()), &empty),
+            ProfileName::Custom("no-such-profile".to_string())
+        );
+        assert_eq!(
+            startup_profile_name(ProfileName::Workspace, &empty),
+            ProfileName::Workspace
+        );
+        assert_eq!(
+            startup_profile_name(ProfileName::Off, &empty),
+            ProfileName::Off
+        );
+
+        let named = SandboxConfig {
+            profiles: HashMap::from([(
+                "disabled".to_string(),
+                ProfileConfig {
+                    extends: Some("workspace".to_string()),
+                    restrict_network: None,
+                    read_only: Vec::new(),
+                    read_write: Vec::new(),
+                    deny: Vec::new(),
+                },
+            )]),
+        };
+        assert_eq!(
+            startup_profile_name(ProfileName::Custom("disabled".to_string()), &named),
+            ProfileName::Custom("disabled".to_string())
+        );
+        // A different spelling is a different name, so it does not pick up `disabled`.
+        assert_eq!(
+            startup_profile_name(ProfileName::Custom("Disabled".to_string()), &named),
+            ProfileName::Off
+        );
+    }
 
     #[test]
     fn parse_profile_names() {

@@ -1375,16 +1375,20 @@ pub fn apply_sandbox(
         .and_then(|v| v.get("sandbox")?.get("auto_allow_bash")?.as_bool());
     let resolved = config.resolve_profile(cli_profile, profile_req);
     xai_grok_sandbox::set_auto_allow_bash(config.resolve_auto_allow_bash(auto_allow_req).value);
-    let sandbox_profile: xai_grok_sandbox::ProfileName =
-        resolved.value.parse().unwrap_or_else(|e| {
-            eprintln!("warning: {e}, defaulting to no sandbox");
-            xai_grok_sandbox::ProfileName::Off
-        });
-    xai_grok_sandbox::set_configured_profile(&resolved.value);
     let workspace = cwd
         .and_then(|p| dunce::canonicalize(p).ok())
         .or_else(|| std::env::current_dir().ok())
         .unwrap_or_else(|| std::path::PathBuf::from("."));
+    let parsed_profile = resolved.value.parse().unwrap_or_else(|e| {
+        eprintln!("warning: {e}, defaulting to no sandbox");
+        xai_grok_sandbox::ProfileName::Off
+    });
+    // `--sandbox disabled` is no confinement unless a custom profile uses that name.
+    let sandbox_profile = xai_grok_sandbox::startup_profile_name(
+        parsed_profile,
+        &xai_grok_sandbox::load_sandbox_config(&workspace),
+    );
+    xai_grok_sandbox::set_configured_profile(sandbox_profile.to_string());
     for line in xai_grok_sandbox::sandbox_config_failure_lines(&workspace) {
         eprintln!("{line}");
     }

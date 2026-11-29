@@ -47,7 +47,8 @@ pub use network_policy::{
 pub use profiles::{
     ProfileName, SandboxConfig, SandboxConfigLoadError, SandboxProfile, load_sandbox_config,
     sandbox_config_failure_lines, sandbox_config_failure_lines_at, sandbox_config_load_errors,
-    sandbox_config_load_errors_at, sandbox_profile_conflicts, worktree_create_refusal,
+    sandbox_config_load_errors_at, sandbox_profile_conflicts, startup_profile_name,
+    worktree_create_refusal,
 };
 pub use read_deny_verify::{verify_data_write_deny_enforced, verify_read_deny_enforced};
 pub use types::{SandboxEvent, SandboxEventType, SandboxMetrics};
