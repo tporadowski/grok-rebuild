@@ -1,5 +1,28 @@
 # Changelog
 
+# 1.0.94 — 2026-11-25
+
+## Features
+
+- **--image** flag lets headless prompts (`-p`, `--prompt-file`, etc.) attach image files.
+- **Auto-review failures** now show a reason when the permission card is expanded with Ctrl+F.
+- **New command** `grok mcp list-tools <name>` prints the tools (with argument names) offered by the named MCP server.
+- **New `grok mcp login <name>` command** lets you sign in to an MCP server in the browser.
+
+## Bug Fixes
+
+- **Permission prompts** now ask less often and show clearer options for Bash commands.
+- **Copies inside tmux 3.3+** now reach the terminal clipboard by default.
+- **Queued follow-up messages** now send as soon as you press Enter, without the one-second wait.
+- **A sign-in that finishes after Esc** still signs you in and shows a notice.
+- **`--sandbox disabled`** now starts a session without confinement when no custom profile of that name exists.
+- **Shell permission prompts** after an "Always allow" now start the cursor on "Yes, proceed" instead of the command-specific row.
+- **Sign-in notices** now still appear when a startup session picker closes without a pick.
+- **Turn token count** now includes tokens from tool calls and their results.
+- **Login wait screen** now shows the full sign-in URL wrapped across rows.
+- **MCP server sign-in** in the /mcps panel now reruns a configured headers helper when one is available, instead of always starting OAuth.
+
+
 # 1.0.93 — 2026-11-20
 
 ## Bug Fixes
