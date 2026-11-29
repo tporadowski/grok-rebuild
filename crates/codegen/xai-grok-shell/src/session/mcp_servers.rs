@@ -62,6 +62,85 @@ pub(crate) fn build_config_resolved_event(
     xai_grok_session_events::Event::McpConfigResolved { servers, disabled }
 }
 
+/// Connect to the named configured MCP server and return each tool with its argument names.
+pub async fn list_named_mcp_server_tools(
+    name: &str,
+    cwd: &Path,
+) -> Result<Vec<ListedMcpTool>, anyhow::Error> {
+    use crate::util::config::{
+        McpEnabledFilter, load_mcp_preferences, load_mcp_server_configs_with_project,
+        materialize_mcp_config,
+    };
+
+    let servers = load_mcp_server_configs_with_project(cwd);
+    let Some((config, _)) = servers.get(name) else {
+        anyhow::bail!(
+            "No MCP server named '{name}'. Run `grok mcp list` to see configured servers."
+        );
+    };
+    let preferences = load_mcp_preferences().file();
+    let server = materialize_mcp_config(
+        name,
+        config.clone(),
+        &preferences,
+        &crate::config::expand_env_vars_in_string,
+        McpEnabledFilter::Ignore,
+    )
+    .ok_or_else(|| anyhow::anyhow!("MCP server '{name}' is not ready to connect"))?;
+    list_mcp_server_tools(server, cwd)
+        .await
+        .map_err(|error| anyhow::anyhow!("MCP server '{name}' failed to list tools: {error}"))
+}
+
+/// Connect to one configured MCP server and return each tool with its argument names.
+pub async fn list_mcp_server_tools(
+    mcp_server: acp::McpServer,
+    cwd: &Path,
+) -> Result<Vec<ListedMcpTool>, inner::McpError> {
+    use xai_grok_mcp::rmcp::model::PaginatedRequestParams;
+
+    let events = xai_grok_session_events::EventWriter::noop();
+    let ctx = inner::McpSpawnCtx::standalone(&events)
+        .with_oauth_discovery(inner::McpOauthDiscovery::Network);
+    let client = start_mcp_server(mcp_server, Some(cwd), None, None, &ctx).await?;
+    let service = client.ensure_initialized().await?;
+    let mut cursor = None;
+    let mut tools = Vec::new();
+    loop {
+        let listed = service
+            .list_tools(Some(
+                PaginatedRequestParams::default().with_cursor(cursor.clone()),
+            ))
+            .await?;
+        for tool in listed.tools {
+            tools.push(ListedMcpTool {
+                name: tool.name.to_string(),
+                argument_names: argument_names(tool.input_schema.as_ref()),
+            });
+        }
+        match listed.next_cursor {
+            Some(next) => cursor = Some(next),
+            None => break,
+        }
+    }
+    Ok(tools)
+}
+
+/// Argument names from a tool input schema, in property order.
+pub fn argument_names(schema: &serde_json::Map<String, serde_json::Value>) -> Vec<String> {
+    schema
+        .get("properties")
+        .and_then(|value| value.as_object())
+        .map(|properties| properties.keys().cloned().collect())
+        .unwrap_or_default()
+}
+
+/// One tool offered by an MCP server.
+pub struct ListedMcpTool {
+    pub name: String,
+    pub argument_names: Vec<String>,
+}
+
 pub(crate) async fn start_mcp_server(
     mcp_server: acp::McpServer,
     cwd: Option<&Path>,

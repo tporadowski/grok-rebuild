@@ -98,6 +98,11 @@ pub enum McpCommand {
         /// Server name to check
         name: Option<String>,
     },
+    /// Print the tools offered by one MCP server, including argument names
+    ListTools {
+        /// Server name
+        name: String,
+    },
 }
 
 // Everything `mcp add` accepts, before validation; `resolve_add` turns it into a transport config
@@ -154,7 +159,30 @@ pub async fn run(mcp_args: McpArgs) -> Result<()> {
         McpCommand::Enable { name } => run_set_enabled(&name, true).await,
         McpCommand::Disable { name } => run_set_enabled(&name, false).await,
         McpCommand::Doctor { json, name } => run_doctor(json, name).await,
+        McpCommand::ListTools { name } => run_list_tools(&name).await,
     }
+}
+
+/// One printed line: the tool name, then its argument names in schema order.
+pub(crate) fn format_listed_tool(name: &str, argument_names: &[String]) -> String {
+    if argument_names.is_empty() {
+        name.to_string()
+    } else {
+        format!("{name} ({})", argument_names.join(", "))
+    }
+}
+
+async fn run_list_tools(name: &str) -> Result<()> {
+    let cwd = current_dir_or_exit();
+    let tools = xai_grok_shell::session::mcp_servers::list_named_mcp_server_tools(name, &cwd).await?;
+    if tools.is_empty() {
+        println!("No tools offered by '{name}'.");
+        return Ok(());
+    }
+    for tool in tools {
+        println!("{}", format_listed_tool(&tool.name, &tool.argument_names));
+    }
+    Ok(())
 }
 
 fn run_list(json: bool) -> Result<()> {
@@ -797,6 +825,49 @@ mod tests {
                 command: McpCommand::Add(add),
             })) => add,
             other => panic!("expected mcp add, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn list_tools_line_names_each_argument() {
+        assert_eq!(
+            format_listed_tool("read_file", &["path".into(), "offset".into()]),
+            "read_file (path, offset)"
+        );
+        assert_eq!(format_listed_tool("ping", &[]), "ping");
+        let schema = serde_json::json!({
+            "type": "object",
+            "properties": { "path": { "type": "string" }, "limit": { "type": "integer" } }
+        });
+        let names = xai_grok_shell::session::mcp_servers::argument_names(
+            schema.as_object().expect("object"),
+        );
+        assert_eq!(
+            format_listed_tool("read_file", &names),
+            "read_file (path, limit)"
+        );
+    }
+
+    #[tokio::test]
+    async fn list_tools_unknown_server_names_itself() {
+        let err = run_list_tools("v94-no-such-mcp-server")
+            .await
+            .expect_err("missing server");
+        assert!(
+            err.to_string().contains("v94-no-such-mcp-server"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn list_tools_command_takes_a_server_name() {
+        let args = PagerArgs::try_parse_from(["grok", "mcp", "list-tools", "github"])
+            .expect("list-tools parses");
+        match args.command {
+            Some(Command::Mcp(McpArgs {
+                command: McpCommand::ListTools { name },
+            })) => assert_eq!(name, "github"),
+            other => panic!("expected list-tools, got {other:?}"),
         }
     }
 
