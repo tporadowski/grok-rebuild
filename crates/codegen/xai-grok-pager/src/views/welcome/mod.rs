@@ -12,7 +12,7 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Borders, Padding, Paragraph, Widget, Wrap};
 use unicode_segmentation::UnicodeSegmentation;
-use unicode_width::UnicodeWidthStr;
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::app::app_view::{AuthMode, AuthState, SessionPickerEntry, TrustState};
 use crate::app::consent::ConsentState;
@@ -1206,6 +1206,70 @@ fn auth_copy_block_rows(inner_width: u16) -> u16 {
     auth_copy_line_rows(inner_width) + 5
 }
 
+/// Width for a URL row inside the padded status paragraph.
+/// A row that fills the paragraph width is wrapped again by ratatui, which shifts the copy hit-rects.
+fn sign_in_url_wrap_width(inner_width: u16) -> u16 {
+    inner_width.saturating_sub(1).max(1)
+}
+
+/// Sign-in URL split on display columns. Control characters are dropped so a row cannot carry an escape.
+fn wrapped_sign_in_url(url: &str, width: u16) -> Vec<String> {
+    let width = usize::from(width.max(1));
+    let mut rows = Vec::new();
+    let mut row = String::new();
+    let mut cols = 0usize;
+    for ch in url.chars().filter(|c| !c.is_control()) {
+        let w = UnicodeWidthChar::width(ch).unwrap_or(0);
+        if w == 0 {
+            continue;
+        }
+        if cols > 0 && cols + w > width {
+            rows.push(std::mem::take(&mut row));
+            cols = 0;
+        }
+        row.push(ch);
+        cols += w;
+    }
+    if !row.is_empty() {
+        rows.push(row);
+    }
+    rows
+}
+
+/// Blank row plus the wrapped URL. Zero when the URL has nothing paintable.
+fn sign_in_url_block_rows(url: &str, inner_width: u16) -> u16 {
+    let rows = wrapped_sign_in_url(url, sign_in_url_wrap_width(inner_width)).len() as u16;
+    if rows == 0 {
+        0
+    } else {
+        rows + 1
+    }
+}
+
+/// Paint the full sign-in URL under the header. One row is centered. Several rows start at the
+/// left of the inner area so a continuation does not gain a leading space.
+fn push_wrapped_sign_in_url(
+    lines: &mut Vec<Line<'static>>,
+    theme: &Theme,
+    url: &str,
+    inner_width: u16,
+) {
+    let parts = wrapped_sign_in_url(url, sign_in_url_wrap_width(inner_width));
+    if parts.is_empty() {
+        return;
+    }
+    let align = if parts.len() == 1 {
+        Alignment::Center
+    } else {
+        Alignment::Left
+    };
+    let style = Style::default().fg(theme.accent_user);
+    lines.push(Line::default());
+    for part in parts {
+        lines.push(Line::from(Span::styled(part, style)).alignment(align));
+    }
+}
+
 /// Click hit-rects for the copy line and fallback link. `header`'s wrapped row count sets the copy line's vertical offset.
 fn auth_hit_rects(
     msg_area: Rect,
@@ -1369,12 +1433,13 @@ fn render_browser_status_arm(
     } else {
         0
     };
+    let url_extra = auth_url.map_or(0, |url| sign_in_url_block_rows(url, inner_width));
     let copy_extra = if auth_url.is_some() {
         auth_copy_block_rows(inner_width)
     } else {
         0
     };
-    let msg_height = header_rows + code_extra + copy_extra + 1 + 1; // blank + waiting
+    let msg_height = header_rows + code_extra + url_extra + copy_extra + 1 + 1; // blank + waiting
 
     let [_, logo_area, _, msg_area, _, hint_area, _] = Layout::vertical([
         Constraint::Length(top_pad),
@@ -1413,7 +1478,8 @@ fn render_browser_status_arm(
             .alignment(Alignment::Center),
         );
     }
-    if auth_url.is_some() {
+    if let Some(url) = auth_url {
+        push_wrapped_sign_in_url(&mut lines, theme, url, inner_width);
         push_auth_copy_block(&mut lines, theme, clipboard_delivery);
     }
     lines.push(Line::default());
@@ -1427,7 +1493,7 @@ fn render_browser_status_arm(
         .render(msg_area, buf);
 
     let (click_rect, fallback_rect) = if auth_url.is_some() {
-        auth_hit_rects(msg_area, h_pad, inner_width, header, code_extra)
+        auth_hit_rects(msg_area, h_pad, inner_width, header, code_extra + url_extra)
     } else {
         (None, None)
     };
@@ -1471,9 +1537,10 @@ fn render_welcome_authenticating(
                 );
             }
 
+            let url_extra = auth_url.map_or(0, |url| sign_in_url_block_rows(url, inner_width));
             let msg_height = if auth_url.is_some() {
                 let header_rows = (AUTH_HEADER.len() as u16).div_ceil(inner_width);
-                header_rows + auth_copy_block_rows(inner_width)
+                header_rows + url_extra + auth_copy_block_rows(inner_width)
             } else {
                 1u16
             };
@@ -1502,6 +1569,9 @@ fn render_welcome_authenticating(
                     ))
                     .alignment(Alignment::Center),
                 );
+                if let Some(url) = auth_url {
+                    push_wrapped_sign_in_url(&mut lines, theme, url, inner_width);
+                }
                 push_auth_copy_block(&mut lines, theme, clipboard_delivery);
             } else {
                 lines.push(
@@ -1518,7 +1588,7 @@ fn render_welcome_authenticating(
                 .render(msg_area, buf);
 
             let (click_rect, fallback_rect) = if auth_url.is_some() {
-                auth_hit_rects(msg_area, h_pad, inner_width, AUTH_HEADER, 0)
+                auth_hit_rects(msg_area, h_pad, inner_width, AUTH_HEADER, url_extra)
             } else {
                 (None, None)
             };
@@ -4974,6 +5044,10 @@ mod tests {
             text.contains("Waiting for login to complete"),
             "command arm must show the waiting status, got:\n{text}"
         );
+        assert!(
+            text.contains(url),
+            "command arm must show the full sign-in URL, got:\n{text}"
+        );
         // No device code; that's device-flow only
         assert!(
             !text.contains("Make sure your browser shows this code"),
@@ -4993,6 +5067,121 @@ mod tests {
             fallback_rect.is_some(),
             "command arm must expose a show-full-URL hit-rect"
         );
+    }
+
+    #[test]
+    fn wrapped_sign_in_url_splits_on_display_columns() {
+        let url = "https://accounts.x.ai/oauth2/authorize?client_id=grok-build";
+        assert_eq!(wrapped_sign_in_url(url, 80), vec![url.to_string()]);
+        assert_eq!(
+            wrapped_sign_in_url(url, 20),
+            vec![
+                "https://accounts.x.a".to_string(),
+                "i/oauth2/authorize?c".to_string(),
+                "lient_id=grok-build".to_string(),
+            ]
+        );
+        assert_eq!(
+            wrapped_sign_in_url("https://x.ai/\u{7}login", 40),
+            vec!["https://x.ai/login".to_string()]
+        );
+    }
+
+    #[test]
+    fn login_wait_screen_wraps_the_full_sign_in_url() {
+        let url = "https://accounts.x.ai/oauth2/authorize?client_id=grok-build-wait-screen";
+        let area = Rect::new(0, 0, 80, 40);
+        let mut buf = Buffer::empty(area);
+        let theme = Theme::current();
+        let (copy_rect, fallback_rect) = render_welcome_authenticating(
+            area,
+            &mut buf,
+            &theme,
+            logo_line_count(area.height),
+            Some(url),
+            AuthMode::Command,
+            "",
+            0,
+            None,
+            false,
+        );
+        let text = buffer_text(&buf);
+        let inner = area.width - (area.width / 6) * 2;
+        let parts = wrapped_sign_in_url(url, sign_in_url_wrap_width(inner));
+        assert!(parts.len() > 1, "this width must wrap the URL, inner={inner}");
+        assert!(
+            !text.lines().any(|line| line.contains(url)),
+            "the URL must not stay on one row:\n{text}"
+        );
+        for part in &parts {
+            assert!(
+                text.contains(part.as_str()),
+                "missing wrapped piece {part:?}:\n{text}"
+            );
+        }
+        let flat: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+        assert!(
+            flat.contains(url),
+            "wrapped rows must still spell the URL:\n{text}"
+        );
+        let copy = copy_rect.expect("copy hit-rect");
+        let fallback = fallback_rect.expect("fallback hit-rect");
+        let copy_row = text
+            .lines()
+            .position(|line| line.contains("to copy"))
+            .expect("copy line");
+        assert_eq!(
+            copy.y,
+            area.y + copy_row as u16,
+            "copy hit-rect must stay on the copy line after the URL"
+        );
+        assert!(fallback.y > copy.y, "show-full-URL stays under the copy line");
+        let url_row = text
+            .lines()
+            .position(|line| line.contains(parts[0].as_str()))
+            .expect("url row");
+        assert!(
+            (area.y + url_row as u16) < copy.y,
+            "the URL is above the copy line"
+        );
+    }
+
+    #[test]
+    fn loopback_wait_screen_shows_the_wrapped_sign_in_url() {
+        let url = "https://accounts.x.ai/oauth2/device?user_code=ABCD-EFGH&extra=0123456789abcdef";
+        let area = Rect::new(0, 0, 80, 40);
+        let mut buf = Buffer::empty(area);
+        let theme = Theme::current();
+        let (copy_rect, _) = render_welcome_authenticating(
+            area,
+            &mut buf,
+            &theme,
+            logo_line_count(area.height),
+            Some(url),
+            AuthMode::Loopback,
+            "",
+            0,
+            None,
+            false,
+        );
+        let text = buffer_text(&buf);
+        let inner = area.width - (area.width / 6) * 2;
+        for part in wrapped_sign_in_url(url, sign_in_url_wrap_width(inner)) {
+            assert!(
+                text.contains(part.as_str()),
+                "loopback wait must show {part:?}:\n{text}"
+            );
+        }
+        assert!(
+            text.contains("Paste your token"),
+            "loopback keeps the token box:\n{text}"
+        );
+        let copy = copy_rect.expect("copy hit-rect");
+        let copy_row = text
+            .lines()
+            .position(|line| line.contains("to copy"))
+            .expect("copy line");
+        assert_eq!(copy.y, area.y + copy_row as u16);
     }
 
     #[test]
