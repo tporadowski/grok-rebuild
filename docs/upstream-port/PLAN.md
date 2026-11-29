@@ -1561,7 +1561,7 @@ Refresh these numbers at the end of a session.
 | W7 | Worktrees | 0 | 0 | 39 | 3 | 0 |
 | W8 | Sessions, resume, and dashboard | 0 | 0 | 84 | 15 | 5 |
 | W9 | Prompt, mentions, and keyboard | 0 | 0 | 65 | 7 | 1 |
-| W10 | Transcript, density, and copy | 1 | 0 | 74 | 4 | 0 |
+| W10 | Transcript, density, and copy | 0 | 0 | 75 | 4 | 0 |
 | W11 | Headless mode and tools | 2 | 0 | 48 | 7 | 0 |
 | W12 | MCP, web, images, and browser | 2 | 0 | 60 | 13 | 12 |
 | W13 | Update, install, and sign-in | 3 | 0 | 39 | 11 | 1 |
@@ -1570,9 +1570,9 @@ Refresh these numbers at the end of a session.
 | SKIP | Not implemented | 0 | 9 | 0 | 0 | 0 |
 | W16 | Fork regression | 0 | 0 | 9 | 0 | 0 |
 
-Catalog rows: 935. Pending: 8. Skipped: 10. Done: 753. Already: 120. Deferred: 44.
+Catalog rows: 935. Pending: 7. Skipped: 10. Done: 754. Already: 120. Deferred: 44.
 
-**Next:** `v94-x02`.
+**Next:** `v94-f01`.
 
 ## Waves
 
@@ -1614,7 +1614,7 @@ Pending: 0. Done: 65 (`v94-x03`; `v93-x06`; `v91-x03`; `v91-f01`; `v90-x08`; `v9
 
 ### W10 — Transcript, density, and copy
 
-Pending: 1 (`v94-x02`). Done: 74 (`v93-x01`, D-352; `v92-f03`; `v90-x02`; `v90-f05`; `v89-x11`; `v89-x08`; `v89-x05`; `v89-f06`; `v88-x22`; `v88-x18`; `v88-x13`; `v88-x11`; `v88-x08`; `v88-f03`; `v87-x18`, D-315; `v87-x09`, D-314; `v87-x05`, D-313; `v86-x42`, D-282; `v86-x41`, D-281; `v86-x40`, D-280; `v86-x39`, D-279; `v86-x33`, D-278; `v86-f01`, D-277; `v50-f01`, D-158; `v50-f06`, D-159; `v50-f10`, D-160; `v50-x04`, D-161; `v50-x24`, D-162; `v51-f04`, D-163; `v51-f18`, D-164; `v51-x28`, D-166; `v51-x35`, D-167; `v51-x43`, D-168; `v51-x93`, D-170; `v51-x104`, D-171; `v52-x05`, D-172; `v52-x14`, D-173; `v53-f01`, D-174; `v59-f03`, D-175; `v59-x06`, D-176; `v60-f02`, D-177; `v67-x01`, D-178; `v67-x02`, D-179; `v68-f03`, D-180; `v70-f01`, D-181; `v72-f02`, D-182; `v72-f04`, D-183; `v73-f03`, D-184; `v73-f05`, D-185; `v73-x02`; `v73-x03`; `v73-x07`; `v73-x10`; `v73-x11`; `v74-f01`, D-186; `v74-f04`; `v74-f07`; `v74-f08`; `v74-x06`; `v74-x07`; `v75-f04`; `v75-f07`; `v75-x17`; `v75-x20`; `v77-x01`; `v78-f02`; `v79-x01`; `v82-f02`; `v82-x12`; `v85-x25`, D-247; `v85-x26`, D-248; `v85-x27`, D-249). Already: 4 (`v51-x03`, D-165; `v51-x81`, D-169). Subagent rows: a delivered message between subagents is a left-aligned bullet row naming both sides. Same-pair deliveries fold into that row; a different pair stays separate (D-186). Do not build the centered rows skipped under D-007. Compact mode collapses recaps and keeps user-prompt padding and the prompt gap on a tall terminal (`v50-f01`, D-158). Shift+drag beside the scrollbar copies the row text; the thumb is a space, so the selection does not keep a block glyph (`v80-x12`). Enter and Ctrl+F expand or collapse a long user message in the transcript (`v82-f02`). Copied text from a table, a question card, and the fullscreen viewer keeps backticks around inline code (`v82-x12`). A collapsed shell row lists each openable link from the command's displayed output, and a bare path in that output stays off the row (`v93-x01`, D-352, `collapsed_row_shows_output_links`).
+Pending: 0. Done: 75 (`v94-x02`; `v93-x01`, D-352; `v92-f03`; `v90-x02`; `v90-f05`; `v89-x11`; `v89-x08`; `v89-x05`; `v89-f06`; `v88-x22`; `v88-x18`; `v88-x13`; `v88-x11`; `v88-x08`; `v88-f03`; `v87-x18`, D-315; `v87-x09`, D-314; `v87-x05`, D-313; `v86-x42`, D-282; `v86-x41`, D-281; `v86-x40`, D-280; `v86-x39`, D-279; `v86-x33`, D-278; `v86-f01`, D-277; `v50-f01`, D-158; `v50-f06`, D-159; `v50-f10`, D-160; `v50-x04`, D-161; `v50-x24`, D-162; `v51-f04`, D-163; `v51-f18`, D-164; `v51-x28`, D-166; `v51-x35`, D-167; `v51-x43`, D-168; `v51-x93`, D-170; `v51-x104`, D-171; `v52-x05`, D-172; `v52-x14`, D-173; `v53-f01`, D-174; `v59-f03`, D-175; `v59-x06`, D-176; `v60-f02`, D-177; `v67-x01`, D-178; `v67-x02`, D-179; `v68-f03`, D-180; `v70-f01`, D-181; `v72-f02`, D-182; `v72-f04`, D-183; `v73-f03`, D-184; `v73-f05`, D-185; `v73-x02`; `v73-x03`; `v73-x07`; `v73-x10`; `v73-x11`; `v74-f01`, D-186; `v74-f04`; `v74-f07`; `v74-f08`; `v74-x06`; `v74-x07`; `v75-f04`; `v75-f07`; `v75-x17`; `v75-x20`; `v77-x01`; `v78-f02`; `v79-x01`; `v82-f02`; `v82-x12`; `v85-x25`, D-247; `v85-x26`, D-248; `v85-x27`, D-249). Already: 4 (`v51-x03`, D-165; `v51-x81`, D-169). Subagent rows: a delivered message between subagents is a left-aligned bullet row naming both sides. Same-pair deliveries fold into that row; a different pair stays separate (D-186). Do not build the centered rows skipped under D-007. Compact mode collapses recaps and keeps user-prompt padding and the prompt gap on a tall terminal (`v50-f01`, D-158). Shift+drag beside the scrollbar copies the row text; the thumb is a space, so the selection does not keep a block glyph (`v80-x12`). Enter and Ctrl+F expand or collapse a long user message in the transcript (`v82-f02`). Copied text from a table, a question card, and the fullscreen viewer keeps backticks around inline code (`v82-x12`). A collapsed shell row lists each openable link from the command's displayed output, and a bare path in that output stays off the row (`v93-x01`, D-352, `collapsed_row_shows_output_links`).
 
 ### W11 — Headless mode and tools
 
@@ -2472,7 +2472,7 @@ id | status | wave | kind | flag | covered | note
 - v90-x02 | done | W10 | Bug Fixes |  |  | **LaTeX math** renders paired bars, \middle, and angle brackets correctly.
 - v92-f03 | done | W10 | Features |  |  | **Clickable `file://` links** to local files now open the file the same way bare paths do.
 - v93-x01 | done | W10 | Bug Fixes |  |  | **Collapsed shell rows** now show links printed by shell commands so you can copy or open them without expanding.
-- v94-x02 | pending | W10 | Bug Fixes |  |  | **Copies inside tmux 3.3+** now reach the terminal clipboard by default.
+- v94-x02 | done | W10 | Bug Fixes |  |  | **Copies inside tmux 3.3+** now reach the terminal clipboard by default.
 - v86-x43 | done | W14 | Bug Fixes |  |  | Paths ending in one or more slashes shorten correctly and keep the final folder name readable.
 - v86-x44 | done | W14 | Bug Fixes |  |  | **Long setting descriptions** in /settings fit within the modal without being cut off.
 - v87-x02 | done | W14 | Bug Fixes |  |  | **Persona names and descriptions** in the agents modal no longer overflow the window when they contain wide characters.

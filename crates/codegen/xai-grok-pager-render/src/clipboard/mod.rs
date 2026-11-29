@@ -137,13 +137,17 @@ fn resolve_clipboard_route_with(ctx: &TerminalContext, opts: ClipboardRouteOpts)
             || is_remote()
             || is_container_no_display()
             || opts.wrap_sink);
+    // tmux 3.3+ drops a DCS passthrough unless `allow-passthrough` is on, which is off by default.
+    // A plain OSC 52 is what `set-clipboard` (external by default) forwards to the terminal clipboard.
+    let passthrough = osc52
+        && is_tmux
+        && ctx.embedded_editor.is_none()
+        && !ctx.is_tmux_version_or_later(3, 3);
     ClipboardRoute {
         native: true,
         tmux_buffer: is_tmux,
         osc52,
-        // Editor :terminal's immediate emulator is libvterm, not tmux, so don't wrap there
-        // No point in tmux passthrough when OSC 52 itself is disabled.
-        osc52_tmux_passthrough: osc52 && is_tmux && ctx.embedded_editor.is_none(),
+        osc52_tmux_passthrough: passthrough,
     }
 }
 
@@ -2281,6 +2285,37 @@ mod tests {
                 }
             )
             .osc52_tmux_passthrough
+        );
+    }
+
+    /// tmux 3.3+ forwards a plain OSC 52 to the terminal clipboard. DCS passthrough is off by default.
+    #[test]
+    fn tmux_33_copy_uses_plain_osc52_for_the_terminal_clipboard() {
+        let opts = ClipboardRouteOpts {
+            no_osc52: false,
+            wrap_sink: false,
+        };
+        let mut tmux_33 = plain_tmux_ctx();
+        tmux_33.tmux_version = Some("tmux 3.3a".into());
+        let route = resolve_clipboard_route_with(&tmux_33, opts);
+        assert!(route.osc52, "the copy still emits OSC 52");
+        assert!(route.tmux_buffer);
+        assert!(
+            !route.osc52_tmux_passthrough,
+            "tmux 3.3 must not wrap the copy in DCS passthrough"
+        );
+
+        let mut tmux_34 = plain_tmux_ctx();
+        tmux_34.tmux_version = Some("tmux 3.4".into());
+        assert!(!resolve_clipboard_route_with(&tmux_34, opts).osc52_tmux_passthrough);
+
+        let mut tmux_32 = plain_tmux_ctx();
+        tmux_32.tmux_version = Some("tmux 3.2".into());
+        let older = resolve_clipboard_route_with(&tmux_32, opts);
+        assert!(older.osc52);
+        assert!(
+            older.osc52_tmux_passthrough,
+            "older tmux keeps the passthrough wrap"
         );
     }
 
