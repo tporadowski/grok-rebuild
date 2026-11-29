@@ -124,6 +124,82 @@ impl HeadlessPrompt {
             Self::Blocks(blocks) => blocks,
         }
     }
+
+    /// Append image files to a headless prompt. `-p`, `--prompt-file`, `--prompt-json`, and a pipe all use this.
+    pub fn with_image_files(self, paths: &[PathBuf]) -> anyhow::Result<Self> {
+        if paths.is_empty() {
+            return Ok(self);
+        }
+        let mut blocks = self.into_content_blocks();
+        for path in paths {
+            blocks.push(acp::ContentBlock::Image(load_prompt_image(path)?));
+        }
+        Ok(Self::Blocks(blocks))
+    }
+}
+
+/// Attach `--image` files when a headless prompt exists. Images without a prompt are an error.
+pub fn headless_prompt_with_images(
+    prompt: Option<HeadlessPrompt>,
+    images: &[PathBuf],
+) -> anyhow::Result<Option<HeadlessPrompt>> {
+    match (prompt, images.is_empty()) {
+        (Some(prompt), true) => Ok(Some(prompt)),
+        (Some(prompt), false) => Ok(Some(prompt.with_image_files(images)?)),
+        (None, true) => Ok(None),
+        (None, false) => anyhow::bail!(
+            "--image needs a headless prompt (`-p`, `--prompt-file`, `--prompt-json`, or a pipe)"
+        ),
+    }
+}
+
+fn load_prompt_image(path: &Path) -> anyhow::Result<acp::ImageContent> {
+    let bytes = std::fs::read(path)
+        .map_err(|error| anyhow::anyhow!("--image {}: {error}", path.display()))?;
+    if bytes.is_empty() {
+        anyhow::bail!("--image {}: file is empty", path.display());
+    }
+    let mime = image_mime(path, &bytes).ok_or_else(|| {
+        anyhow::anyhow!(
+            "--image {}: not a png, jpeg, gif, or webp image",
+            path.display()
+        )
+    })?;
+    let data = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, &bytes);
+    Ok(acp::ImageContent::new(data, mime).uri(format!("file://{}", path.display())))
+}
+
+fn image_mime(path: &Path, bytes: &[u8]) -> Option<&'static str> {
+    image_mime_from_bytes(bytes).or_else(|| image_mime_from_extension(path))
+}
+
+fn image_mime_from_extension(path: &Path) -> Option<&'static str> {
+    match path
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .map(|ext| ext.to_ascii_lowercase())
+        .as_deref()
+    {
+        Some("png") => Some("image/png"),
+        Some("jpg" | "jpeg") => Some("image/jpeg"),
+        Some("gif") => Some("image/gif"),
+        Some("webp") => Some("image/webp"),
+        _ => None,
+    }
+}
+
+fn image_mime_from_bytes(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.starts_with(&[0x89, b'P', b'N', b'G']) {
+        Some("image/png")
+    } else if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        Some("image/jpeg")
+    } else if bytes.starts_with(b"GIF8") {
+        Some("image/gif")
+    } else if bytes.len() >= 12 && bytes.starts_with(b"RIFF") && &bytes[8..12] == b"WEBP" {
+        Some("image/webp")
+    } else {
+        None
+    }
 }
 
 /// A leading UTF-8 byte-order mark is an editor signature, not prompt text.
@@ -339,6 +415,68 @@ mod tests {
     use super::HeadlessPrompt;
     use agent_client_protocol as acp;
     use std::cell::Cell;
+
+    #[test]
+    fn image_flag_attaches_files_to_a_headless_prompt() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let png = dir.path().join("shot.png");
+        let jpeg = dir.path().join("notes.jpg");
+        let text = dir.path().join("prompt.txt");
+        let not_image = dir.path().join("notes.txt");
+        std::fs::write(&png, b"\x89PNG\r\n\x1a\npayload").unwrap();
+        std::fs::write(&jpeg, b"\xff\xd8\xff\xe0jpeg").unwrap();
+        std::fs::write(&text, "look at these").unwrap();
+        std::fs::write(&not_image, b"hello").unwrap();
+
+        let from_flag = HeadlessPrompt::from_args(Some("look at these"), None, None)
+            .unwrap()
+            .unwrap()
+            .with_image_files(&[png.clone(), jpeg.clone()])
+            .expect("png and jpeg attach");
+        let blocks = from_flag.into_content_blocks();
+        let acp::ContentBlock::Text(text_block) = &blocks[0] else {
+            panic!("text stays first");
+        };
+        assert_eq!(text_block.text, "look at these");
+        let acp::ContentBlock::Image(png_image) = &blocks[1] else {
+            panic!("png is the second block");
+        };
+        assert_eq!(png_image.mime_type, "image/png");
+        let acp::ContentBlock::Image(jpeg_image) = &blocks[2] else {
+            panic!("jpeg is the third block");
+        };
+        assert_eq!(jpeg_image.mime_type, "image/jpeg");
+        let image = png_image;
+        let decoded = base64::Engine::decode(
+            &base64::engine::general_purpose::STANDARD,
+            image.data.as_str(),
+        )
+        .expect("image data is base64");
+        assert_eq!(decoded, b"\x89PNG\r\n\x1a\npayload");
+
+        let from_file = HeadlessPrompt::from_file(&text)
+            .unwrap()
+            .with_image_files(std::slice::from_ref(&png))
+            .unwrap();
+        assert_eq!(from_file.into_content_blocks().len(), 2);
+
+        let missing = HeadlessPrompt::from_args(Some("look"), None, None)
+            .unwrap()
+            .unwrap()
+            .with_image_files(&[dir.path().join("gone.png")])
+            .expect_err("a missing file is an error");
+        assert!(missing.to_string().contains("gone.png"), "{missing}");
+
+        let refused = HeadlessPrompt::from_args(Some("look"), None, None)
+            .unwrap()
+            .unwrap()
+            .with_image_files(&[not_image])
+            .expect_err("a text file is not an image");
+        assert!(refused.to_string().contains("not a png"), "{refused}");
+
+        let err = super::headless_prompt_with_images(None, &[png]).expect_err("needs a prompt");
+        assert!(err.to_string().contains("--image"), "{err}");
+    }
 
     fn text_of(prompt: HeadlessPrompt) -> String {
         match prompt {

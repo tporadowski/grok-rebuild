@@ -572,6 +572,10 @@ pub struct PagerArgs {
         value_hint = ValueHint::FilePath
     )]
     pub prompt_file: Option<PathBuf>,
+    /// Image file to attach to a headless prompt (`-p`, `--prompt-file`, `--prompt-json`, or a pipe).
+    /// Repeat the flag for more than one image.
+    #[clap(long = "image", value_name = "PATH", value_hint = ValueHint::FilePath)]
+    pub images: Vec<PathBuf>,
     /// Send the prompt exactly as given.
     #[clap(long)]
     pub verbatim: bool,

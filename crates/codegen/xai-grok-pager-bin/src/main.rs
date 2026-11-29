@@ -2649,6 +2649,10 @@ async fn async_main(mut args: PagerArgs) -> Result<()> {
             args.prompt_file.as_deref(),
         )?
     };
+    let headless_prompt = xai_grok_pager::headless::headless_prompt_with_images(
+        headless_prompt,
+        &args.images,
+    )?;
     if headless_prompt.is_some() || args.memory_flush {
         if args.memory_flush
             && headless_prompt.is_none()
