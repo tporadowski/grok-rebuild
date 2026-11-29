@@ -90,6 +90,7 @@ pub(super) fn dispatch_switch_account(app: &mut AppView) -> Vec<Effect> {
     };
 
     abort_prior_auth(app);
+    app.esc_dismissed_auth_seq = None;
 
     let request_seq = app.next_auth_request_seq;
     app.next_auth_request_seq += 1;
@@ -256,6 +257,7 @@ pub(super) fn dispatch_login(app: &mut AppView) -> Vec<Effect> {
     }
 
     abort_prior_auth(app);
+    app.esc_dismissed_auth_seq = None;
 
     let request_seq = app.next_auth_request_seq;
     app.next_auth_request_seq += 1;
@@ -278,25 +280,26 @@ pub(super) fn dispatch_login(app: &mut AppView) -> Vec<Effect> {
     ]
 }
 
-/// Only meaningful when `auth_return_view` is set (a mid-session `/login` or 401 re-auth prompt).
-/// Aborts the in-flight auth task and tells the shell to cancel its device/loopback flow so a retry does not race a still-polling prior mint.
-/// Bump the seq so a fresh login does not collide with a late `AuthComplete`/`AuthFailed`.
+/// Dismiss the sign-in screen. The attempt keeps running: a success after Esc still signs in.
+/// Mid-session login returns to the session. A welcome-screen Esc stays on welcome.
 pub(super) fn dispatch_cancel_login(app: &mut AppView) -> Vec<Effect> {
-    let Some(return_view) = app.auth_return_view.take() else {
-        return vec![];
-    };
-    // Capture the attempt's request_seq before abort clears Authenticating, so the shell cancel is scoped to this attempt only
-    // A delayed RPC must not cancel a fast re-login
+    let return_view = app.auth_return_view.take();
     let cancel_seq = match &app.auth_state {
         AuthState::Authenticating { request_seq, .. } => Some(*request_seq),
         _ => None,
     };
-    abort_prior_auth(app);
-    app.next_auth_request_seq += 1;
+    if return_view.is_none() && cancel_seq.is_none() {
+        return vec![];
+    }
+    if let Some(request_seq) = cancel_seq {
+        app.esc_dismissed_auth_seq = Some(request_seq);
+    }
     app.auth_state = AuthState::Done;
     app.auth_show_raw_url = false;
     app.auth_code_input.reset();
-    restore_auth_return_view(app, return_view);
+    if let Some(return_view) = return_view {
+        restore_auth_return_view(app, return_view);
+    }
     // This runs on all agents because the login may have been started from the dashboard
     // Clearing the stash alone is not enough
     // A leftover `ReAuthRequired` block would let a later `PromptResponse` re-detect it via `scrollback_has_recent_reauth_prompt`
@@ -304,12 +307,7 @@ pub(super) fn dispatch_cancel_login(app: &mut AppView) -> Vec<Effect> {
         agent.reauth_stashed_prompt = None;
         strip_trailing_auth_error_blocks(agent);
     }
-    // Ask the shell to cancel its in-flight interactive auth (device poll / loopback wait)
-    // Fire-and-forget: UI state is already restored
-    match cancel_seq {
-        Some(request_seq) => vec![Effect::CancelAuth { request_seq }],
-        None => vec![],
-    }
+    vec![]
 }
 
 /// User submitted a manually-pasted auth token in loopback mode.
@@ -347,6 +345,17 @@ pub(super) fn handle_auth_complete(
     request_seq: u64,
     meta: Option<serde_json::Value>,
 ) -> Vec<Effect> {
+    if app.esc_dismissed_auth_seq == Some(request_seq) {
+        app.esc_dismissed_auth_seq = None;
+        if let Some(meta_val) = meta.as_ref()
+            && let Ok(auth_meta) =
+                serde_json::from_value::<xai_grok_login::AuthMeta>(meta_val.clone())
+        {
+            app.apply_auth_meta(&auth_meta);
+        }
+        app.show_toast("Signed in");
+        return dispatch(Action::RequestBundleStatus, app);
+    }
     if let AuthState::Authenticating {
         request_seq: current_seq,
         ..

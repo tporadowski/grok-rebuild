@@ -747,22 +747,18 @@ fn switch_account_while_authenticating_aborts_prior_task() {
     }
 }
 
-/// Cancelling a mid-session login aborts the in-flight auth task (not just restores the view) so a retry cannot race a still-polling prior attempt.
+/// Esc leaves the sign-in attempt running so a later success can still sign in.
 #[test]
-fn cancel_login_aborts_prior_task() {
+fn cancel_login_leaves_the_auth_task_running() {
     let rt = test_runtime();
     let mut app = test_app_with_agent();
-    // Login from a session view stashes `auth_return_view`, making CancelLogin live.
-    let (prior_task, _) = install_live_auth_task(&mut app, &rt);
+    let (prior_task, seq) = install_live_auth_task(&mut app, &rt);
 
     dispatch(Action::CancelLogin, &mut app);
 
-    rt.block_on(async {
-        assert!(
-            prior_task.await.unwrap_err().is_cancelled(),
-            "cancel must abort the in-flight auth task"
-        );
-    });
+    assert_eq!(app.esc_dismissed_auth_seq, Some(seq));
+    assert!(!prior_task.is_finished(), "Esc must not abort the sign-in");
+    prior_task.abort();
 }
 
 /// Cancelling a mid-session login returns to the session rather than quitting the app, and clears the stashed view and auth state.
@@ -779,15 +775,47 @@ fn cancel_login_restores_view() {
     let effects = dispatch(Action::CancelLogin, &mut app);
 
     assert!(
-        matches!(
-            effects.as_slice(),
-            [Effect::CancelAuth { request_seq }] if *request_seq == prior_seq
-        ),
-        "cancel must tell the shell to stop the in-flight auth poll for this attempt"
+        effects.is_empty(),
+        "Esc must leave the sign-in running, got {effects:?}"
     );
+    assert_eq!(app.esc_dismissed_auth_seq, Some(prior_seq));
     assert_eq!(app.active_view, ActiveView::Agent(AgentId(0)));
     assert_eq!(app.auth_return_view, None);
     assert!(matches!(app.auth_state, AuthState::Done));
+}
+
+/// A sign-in that finishes after Esc still signs in and shows a notice.
+#[test]
+fn auth_complete_after_esc_signs_in_and_shows_a_notice() {
+    let mut app = test_app_with_agent();
+    dispatch(Action::Login, &mut app);
+    let seq = match &app.auth_state {
+        AuthState::Authenticating { request_seq, .. } => *request_seq,
+        other => panic!("expected Authenticating, got {other:?}"),
+    };
+    dispatch(Action::CancelLogin, &mut app);
+    assert!(matches!(app.auth_state, AuthState::Done));
+
+    let effects = dispatch(
+        Action::TaskComplete(TaskResult::AuthComplete {
+            request_seq: seq,
+            meta: None,
+        }),
+        &mut app,
+    );
+
+    assert!(
+        effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::FetchBundleStatus)),
+        "the finished sign-in still applies, got {effects:?}"
+    );
+    let toast = test_agent(&app, AgentId(0))
+        .toast
+        .as_ref()
+        .map(|(message, _)| message.as_str());
+    assert_eq!(toast, Some("Signed in"));
+    assert!(app.esc_dismissed_auth_seq.is_none());
 }
 
 /// `CancelLogin` outside a mid-session login is a no-op (must not move off the welcome screen or panic).

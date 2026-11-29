@@ -1037,6 +1037,8 @@ pub struct AppView {
     pub auth_methods: Vec<acp::AuthMethod>,
     /// Authentication state for the welcome screen login flow.
     pub auth_state: AuthState,
+    /// Sign-in attempt dismissed with Esc. A later success for this seq still signs in.
+    pub esc_dismissed_auth_seq: Option<u64>,
     /// Set by `/logout` until the shell answers, while `auth_state` still reads `Done`
     pub logout_pending: bool,
     /// Folder-trust state for the welcome screen.
@@ -1698,6 +1700,7 @@ impl AppView {
             bootstrap_acp_commands,
             auth_methods: Vec::new(),
             auth_state: AuthState::Done,
+            esc_dismissed_auth_seq: None,
             logout_pending: false,
             trust_state: TrustState::Done,
             consent_state: crate::app::consent::ConsentState::Done,
@@ -4140,10 +4143,10 @@ fn handle_welcome_input(ev: &Event, ctx: &mut WelcomeInputCtx<'_>) -> InputOutco
                 mode: AuthMode::Loopback,
                 ..
             } => {
-                if key!(Esc).matches(key)
-                    || key!('q', CONTROL).matches(key)
-                    || key!('c', CONTROL).matches(key)
-                {
+                if key!(Esc).matches(key) {
+                    return InputOutcome::Action(Action::CancelLogin);
+                }
+                if key!('q', CONTROL).matches(key) || key!('c', CONTROL).matches(key) {
                     if ctx.mid_session_login {
                         return InputOutcome::Action(Action::CancelLogin);
                     }
@@ -4181,10 +4184,10 @@ fn handle_welcome_input(ev: &Event, ctx: &mut WelcomeInputCtx<'_>) -> InputOutco
                 };
             }
             AuthState::Authenticating { .. } => {
-                if key!(Esc).matches(key)
-                    || key!('q', CONTROL).matches(key)
-                    || key!('c', CONTROL).matches(key)
-                {
+                if key!(Esc).matches(key) {
+                    return InputOutcome::Action(Action::CancelLogin);
+                }
+                if key!('q', CONTROL).matches(key) || key!('c', CONTROL).matches(key) {
                     if ctx.mid_session_login {
                         return InputOutcome::Action(Action::CancelLogin);
                     }
