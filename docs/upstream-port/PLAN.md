@@ -1554,7 +1554,7 @@ Refresh these numbers at the end of a session.
 |---|---|---:|---:|---:|---:|---:|
 | W1 | Breaking changes | 0 | 0 | 5 | 0 | 1 |
 | W2 | CLI surface | 0 | 0 | 15 | 1 | 1 |
-| W3 | Permissions, sandbox, and config | 1 | 0 | 28 | 13 | 9 |
+| W3 | Permissions, sandbox, and config | 0 | 0 | 29 | 13 | 9 |
 | W6 | Memory | 0 | 0 | 6 | 1 | 0 |
 | W4 | Hooks | 0 | 0 | 28 | 10 | 3 |
 | W5 | Workflows and goals | 0 | 0 | 35 | 6 | 0 |
@@ -1570,9 +1570,9 @@ Refresh these numbers at the end of a session.
 | SKIP | Not implemented | 0 | 9 | 0 | 0 | 0 |
 | W16 | Fork regression | 0 | 0 | 9 | 0 | 0 |
 
-Catalog rows: 935. Pending: 10. Skipped: 10. Done: 751. Already: 120. Deferred: 44.
+Catalog rows: 935. Pending: 9. Skipped: 10. Done: 752. Already: 120. Deferred: 44.
 
-**Next:** `v94-x06`.
+**Next:** `v94-x03`.
 
 ## Waves
 
@@ -1586,7 +1586,7 @@ Pending: 0. Done: 15 (`v92-f01`; `v91-f04`; `v91-f03`; `v89-f02`). Already: 1 (`
 
 ### W3 — Permissions, sandbox, and config
 
-Pending: 1 (`v94-x06`). Done: 28 (`v94-x05`; `v92-x01`; `v90-x17`; `v90-x16`; `v90-x09`; `v90-x06`; `v89-x10`; `v89-x02`; `v88-x12`, `v88-x19`, `v88-x30`, `v88-x35`, `v88-x55`, `v88-x56`). Already: 13 (`v94-f02`, D-357). Deferred: 9 (`v94-x01`, D-357; D-026, D-224, D-245). A bottom click on a question scrollbar, with the freeform row showing, stops on the last option. The click uses the same options-only total as the painted bar (`bottom_scrollbar_click_keeps_the_last_option_when_freeform_is_shown`). Look first: `xai-grok-permission-rules`, `xai-grok-workspace/src/permission`, and config types under `xai-grok-config` / `xai-grok-config-types`. Auto-review is the name this tree already uses for auto mode. Rejecting or cancelling a permission prompt leaves queued follow-ups in the queue for the next turn (`v84-x08`).
+Pending: 0. Done: 29 (`v94-x06`; `v94-x05`; `v92-x01`; `v90-x17`; `v90-x16`; `v90-x09`; `v90-x06`; `v89-x10`; `v89-x02`; `v88-x12`, `v88-x19`, `v88-x30`, `v88-x35`, `v88-x55`, `v88-x56`). Already: 13 (`v94-f02`, D-357). Deferred: 9 (`v94-x01`, D-357; D-026, D-224, D-245). A bottom click on a question scrollbar, with the freeform row showing, stops on the last option. The click uses the same options-only total as the painted bar (`bottom_scrollbar_click_keeps_the_last_option_when_freeform_is_shown`). Look first: `xai-grok-permission-rules`, `xai-grok-workspace/src/permission`, and config types under `xai-grok-config` / `xai-grok-config-types`. Auto-review is the name this tree already uses for auto mode. Rejecting or cancelling a permission prompt leaves queued follow-ups in the queue for the next turn (`v84-x08`).
 
 ### W6 — Memory
 
@@ -2395,7 +2395,7 @@ id | status | wave | kind | flag | covered | note
 - v94-f02 | already | W3 | Features |  |  | **Auto-review failures** now show a reason when the permission card is expanded with Ctrl+F.
 - v94-x01 | deferred | W3 | Bug Fixes |  |  | **Permission prompts** now ask less often and show clearer options for Bash commands.
 - v94-x05 | done | W3 | Bug Fixes |  |  | **`--sandbox disabled`** now starts a session without confinement when no custom profile of that name exists.
-- v94-x06 | pending | W3 | Bug Fixes |  |  | **Shell permission prompts** after an "Always allow" now start the cursor on "Yes, proceed" instead of the command-specific row.
+- v94-x06 | done | W3 | Bug Fixes |  |  | **Shell permission prompts** after an "Always allow" now start the cursor on "Yes, proceed" instead of the command-specific row.
 - v86-x23 | done | W9 | Bug Fixes |  |  | The file-search and prompt-history panels no longer crash on very short terminals.
 - v86-x24 | done | W14 | Bug Fixes |  |  | Plan approval text in minimal mode matches the fullscreen version.
 - v86-x25 | done | W14 | Bug Fixes |  |  | The extensions modal no longer shrinks narrower than other modals.

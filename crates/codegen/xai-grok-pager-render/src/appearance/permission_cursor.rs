@@ -156,10 +156,30 @@ pub fn set_last_used_permission(kind: DefaultSelectedPermission) {
     LAST_USED.with(|c| c.set(kind));
 }
 
+/// Label of the one-shot row on a shell permission card.
+const SHELL_PROCEED: &str = "Yes, proceed";
+
+/// Index of the shell card's "Yes, proceed" row, when this prompt is a shell prompt.
+fn shell_proceed_index(options: &[acp::PermissionOption]) -> Option<usize> {
+    options.iter().position(|option| {
+        option.name == SHELL_PROCEED
+            && option.kind == acp::PermissionOptionKind::AllowOnce
+            && !is_enable_always_approve_option(option)
+    })
+}
+
 /// Sticky last-used, then configured default, then the YOLO row by identity, else index 0.
 /// A concrete target skips YOLO. A missing target kind degrades to one-shot allow, never to global always-approve.
+/// After the user picks a shell "Always allow" row, the next shell prompt starts on "Yes, proceed"
+/// instead of the command-specific row.
 pub fn resolve_initial_cursor(options: &[acp::PermissionOption]) -> usize {
-    let target = match last_used_permission() {
+    let sticky = last_used_permission();
+    if sticky == DefaultSelectedPermission::AllowCommandAlways
+        && let Some(idx) = shell_proceed_index(options)
+    {
+        return idx;
+    }
+    let target = match sticky {
         DefaultSelectedPermission::AlwaysAllowAllSessions => load_default_selected_permission(),
         sticky => sticky,
     };
@@ -408,6 +428,53 @@ mod tests {
                 1,
                 "cursor must land on the plain allow-once row"
             );
+        })
+        .join()
+        .unwrap();
+    }
+
+    /// A shell card after "Always allow" highlights "Yes, proceed", not the command-specific row.
+    #[test]
+    fn shell_prompt_after_always_allow_starts_on_yes_proceed() {
+        std::thread::spawn(|| {
+            set_default_selected_permission(DefaultSelectedPermission::AllowCommandAlways);
+            set_last_used_permission(DefaultSelectedPermission::AllowCommandAlways);
+            let options = [
+                opt(
+                    ENABLE_ALWAYS_APPROVE_OPTION_ID,
+                    acp::PermissionOptionKind::AllowOnce,
+                ),
+                acp::PermissionOption::new(
+                    "allow-once",
+                    "Yes, proceed",
+                    acp::PermissionOptionKind::AllowOnce,
+                ),
+                acp::PermissionOption::new(
+                    "allow-always-command",
+                    "Always allow: cargo test",
+                    acp::PermissionOptionKind::AllowAlways,
+                ),
+                opt("reject-once", acp::PermissionOptionKind::RejectOnce),
+            ];
+            assert_eq!(resolve_initial_cursor(&options), 1);
+            assert_eq!(options[1].name, "Yes, proceed");
+        })
+        .join()
+        .unwrap();
+    }
+
+    /// A non-shell card keeps the command-specific row after "Always allow".
+    #[test]
+    fn non_shell_prompt_after_always_allow_keeps_the_command_row() {
+        std::thread::spawn(|| {
+            set_default_selected_permission(DefaultSelectedPermission::AlwaysAllowAllSessions);
+            set_last_used_permission(DefaultSelectedPermission::AllowCommandAlways);
+            let options = [
+                opt("allow-once", acp::PermissionOptionKind::AllowOnce),
+                opt("allow-always", acp::PermissionOptionKind::AllowAlways),
+                opt("reject-once", acp::PermissionOptionKind::RejectOnce),
+            ];
+            assert_eq!(resolve_initial_cursor(&options), 1);
         })
         .join()
         .unwrap();
