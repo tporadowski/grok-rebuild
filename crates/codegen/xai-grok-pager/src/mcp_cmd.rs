@@ -103,6 +103,11 @@ pub enum McpCommand {
         /// Server name
         name: String,
     },
+    /// Sign in to an MCP server in the browser
+    Login {
+        /// Server name
+        name: String,
+    },
 }
 
 // Everything `mcp add` accepts, before validation; `resolve_add` turns it into a transport config
@@ -160,7 +165,15 @@ pub async fn run(mcp_args: McpArgs) -> Result<()> {
         McpCommand::Disable { name } => run_set_enabled(&name, false).await,
         McpCommand::Doctor { json, name } => run_doctor(json, name).await,
         McpCommand::ListTools { name } => run_list_tools(&name).await,
+        McpCommand::Login { name } => run_login(&name).await,
     }
+}
+
+async fn run_login(name: &str) -> Result<()> {
+    let cwd = current_dir_or_exit();
+    xai_grok_shell::session::mcp_servers::login_named_mcp_server(name, &cwd).await?;
+    println!("Signed in to MCP server '{name}'.");
+    Ok(())
 }
 
 /// One printed line: the tool name, then its argument names in schema order.
@@ -846,6 +859,36 @@ mod tests {
             format_listed_tool("read_file", &names),
             "read_file (path, limit)"
         );
+    }
+
+    #[test]
+    fn stdio_server_does_not_sign_in_through_a_browser() {
+        let server = agent_client_protocol::McpServer::Stdio(
+            agent_client_protocol::McpServerStdio::new("local", "server"),
+        );
+        let error = xai_grok_shell::session::mcp_servers::browser_sign_in_error("local", &server)
+            .expect("stdio has no browser sign-in");
+        assert!(error.contains("local"), "{error}");
+        assert!(error.contains("browser"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn login_unknown_server_names_itself() {
+        let err = run_login("v94-no-such-mcp-server")
+            .await
+            .expect_err("missing server");
+        assert!(err.to_string().contains("v94-no-such-mcp-server"), "{err}");
+    }
+
+    #[test]
+    fn login_command_takes_a_server_name() {
+        let args = PagerArgs::try_parse_from(["grok", "mcp", "login", "github"]).expect("parses");
+        match args.command {
+            Some(Command::Mcp(McpArgs {
+                command: McpCommand::Login { name },
+            })) => assert_eq!(name, "github"),
+            other => panic!("expected login, got {other:?}"),
+        }
     }
 
     #[tokio::test]

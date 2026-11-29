@@ -62,11 +62,35 @@ pub(crate) fn build_config_resolved_event(
     xai_grok_session_events::Event::McpConfigResolved { servers, disabled }
 }
 
-/// Connect to the named configured MCP server and return each tool with its argument names.
-pub async fn list_named_mcp_server_tools(
-    name: &str,
-    cwd: &Path,
-) -> Result<Vec<ListedMcpTool>, anyhow::Error> {
+/// `Some` when this server cannot sign in through a browser.
+pub fn browser_sign_in_error(name: &str, server: &acp::McpServer) -> Option<String> {
+    match server {
+        acp::McpServer::Http(_) | acp::McpServer::Sse(_) => None,
+        _ => Some(format!(
+            "MCP server '{name}' does not sign in through a browser"
+        )),
+    }
+}
+
+/// Sign in to the named HTTP MCP server in the browser.
+pub async fn login_named_mcp_server(name: &str, cwd: &Path) -> Result<(), anyhow::Error> {
+    let server = configured_mcp_server(name, cwd)?;
+    if let Some(error) = browser_sign_in_error(name, &server) {
+        anyhow::bail!(error);
+    }
+    let events = xai_grok_session_events::EventWriter::noop();
+    let ctx = inner::McpSpawnCtx::standalone(&events)
+        .with_oauth_discovery(inner::McpOauthDiscovery::Network);
+    let client = start_mcp_server(server, Some(cwd), None, None, &ctx)
+        .await
+        .map_err(|error| anyhow::anyhow!("MCP server '{name}' failed to start sign-in: {error}"))?;
+    if !client.has_auth() && !client.force_reauth(true).await {
+        anyhow::bail!("Authentication failed for MCP server '{name}'");
+    }
+    Ok(())
+}
+
+fn configured_mcp_server(name: &str, cwd: &Path) -> Result<acp::McpServer, anyhow::Error> {
     use crate::util::config::{
         McpEnabledFilter, load_mcp_preferences, load_mcp_server_configs_with_project,
         materialize_mcp_config,
@@ -79,14 +103,22 @@ pub async fn list_named_mcp_server_tools(
         );
     };
     let preferences = load_mcp_preferences().file();
-    let server = materialize_mcp_config(
+    materialize_mcp_config(
         name,
         config.clone(),
         &preferences,
         &crate::config::expand_env_vars_in_string,
         McpEnabledFilter::Ignore,
     )
-    .ok_or_else(|| anyhow::anyhow!("MCP server '{name}' is not ready to connect"))?;
+    .ok_or_else(|| anyhow::anyhow!("MCP server '{name}' is not ready to connect"))
+}
+
+/// Connect to the named configured MCP server and return each tool with its argument names.
+pub async fn list_named_mcp_server_tools(
+    name: &str,
+    cwd: &Path,
+) -> Result<Vec<ListedMcpTool>, anyhow::Error> {
+    let server = configured_mcp_server(name, cwd)?;
     list_mcp_server_tools(server, cwd)
         .await
         .map_err(|error| anyhow::anyhow!("MCP server '{name}' failed to list tools: {error}"))
