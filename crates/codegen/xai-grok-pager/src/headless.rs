@@ -49,8 +49,9 @@ use signals::HeadlessSignals;
 mod cli;
 pub(crate) use cli::parse_comma_list;
 pub use cli::{
-    HeadlessPrompt, OutputFormat, flag_follows_resume_token, launch_is_headless, parse_json_schema,
-    parse_permission_rules_lenient, refuse_blank_headless_resume, refuse_headless_resume,
+    HeadlessPrompt, OutputFormat, flag_follows_resume_token, headless_prompt_with_images,
+    launch_is_headless, parse_json_schema, parse_permission_rules_lenient,
+    refuse_blank_headless_resume, refuse_headless_resume,
 };
 pub(crate) use cli::{ResolvedAgent, resolve_agent_arg};
 use cli::{apply_agent_flag, parse_cli_agents, parse_permission_rules_strict};
