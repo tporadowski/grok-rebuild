@@ -56,6 +56,10 @@ Never decompile the official `grok` binary and never paste recovered pseudocode 
 
 Append new entries as `D-019`, `D-020`, and so on. Do not renumber.
 
+### D-361 — `grok mcp login` opens the browser when no token is stored
+
+`v94-f04`. Standalone sign-in starts in interactive mode. Discovery can return an OAuth manager before any access token exists. `has_auth` is then true, and treating that as signed-in skips the browser flow. Login runs the browser flow unless an access token is already present.
+
 ### D-360 — Package version 1.0.94
 
 The package version and the embedded changelog now include 1.0.94. `/release-notes` still prepends CDN `# ` sections whose headings are absent from that file. Every 1.0.94 row is terminal. `v94-x01` stays deferred (D-357). `v94-x10` stays deferred (D-357). `v94-f02` was already present (D-357). `v94-x08` was already present (D-358). `v94-x07` was already present (D-359).

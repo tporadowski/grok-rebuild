@@ -3384,6 +3384,70 @@ impl McpClient {
         self.auth_manager.is_some()
     }
 
+    /// `true` when this client has observed an access token.
+    /// An OAuth manager with no token is not a signed-in session.
+    pub fn has_access_token(&self) -> bool {
+        self.observed_token
+            .as_ref()
+            .is_some_and(|observed| observed.snapshot().is_some())
+    }
+
+    /// Sign-in for `grok mcp login`.
+    /// A manager without a token must run the browser OAuth flow.
+    /// Returns whether the server is signed in afterwards.
+    pub async fn sign_in_for_cli_login(&self) -> bool {
+        self.finish_cli_login(CliLoginBrowser::Real).await
+    }
+
+    async fn finish_cli_login(&self, browser: CliLoginBrowser<'_>) -> bool {
+        let has_auth_manager = self.has_auth();
+        let has_access_token = self.has_access_token();
+        let browser_flow_ok = if cli_login_needs_browser(has_auth_manager, has_access_token) {
+            Some(match browser {
+                CliLoginBrowser::Real => self.force_reauth(true).await,
+                CliLoginBrowser::Recorded { calls, result } => {
+                    calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    result
+                }
+            })
+        } else {
+            None
+        };
+        cli_login_is_signed_in(has_auth_manager, has_access_token, browser_flow_ok)
+    }
+}
+
+enum CliLoginBrowser<'a> {
+    Real,
+    Recorded {
+        calls: &'a std::sync::atomic::AtomicUsize,
+        result: bool,
+    },
+}
+
+/// `grok mcp login` must open the browser when an OAuth manager exists and no access token does.
+pub fn cli_login_needs_browser(has_auth_manager: bool, has_access_token: bool) -> bool {
+    has_auth_manager && !has_access_token
+}
+
+/// Signed-in only after a token is already present, or the browser flow succeeds.
+/// `browser_flow_ok` is `None` when the browser flow did not run.
+pub fn cli_login_is_signed_in(
+    has_auth_manager: bool,
+    has_access_token: bool,
+    browser_flow_ok: Option<bool>,
+) -> bool {
+    if !has_auth_manager {
+        return false;
+    }
+    if has_access_token {
+        return true;
+    }
+    browser_flow_ok == Some(true)
+}
+
+impl McpClient {
+
     /// Try to recover tokens from disk or via refresh; no browser flow.
     /// Returns true if valid tokens were found (from another session/process writing to the credential store, or a successful token refresh).
     /// Used by `retry_auth_required_servers` on overlay refresh.

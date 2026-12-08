@@ -5,7 +5,8 @@ pub use xai_grok_mcp::servers::{
     MCP_TOOL_NAME_DELIMITER, McpClient, McpClientTimeoutOverrides, McpConfigChange, McpConfigDiff,
     McpError, McpInitStrategy, McpMetaConfigMap, McpOauthDiscovery, McpServerMetaConfig,
     McpServerName, McpService, McpSpawnCtx, McpState, McpTool, McpToolRegistration,
-    OauthInteractivity, Replacement, SharedMcpPool, SharedMcpState, Superseded, mcp_server_name,
+    OauthInteractivity, Replacement, SharedMcpPool, SharedMcpState, Superseded,
+    cli_login_is_signed_in, cli_login_needs_browser, mcp_server_name,
     mcp_target_str, mcp_transport_str, parse_mcp_meta_config, parse_mcp_tool_name,
     qualify_mcp_tool_name, sanitize_descriptor_segment, validate_tool_name,
 };
@@ -84,7 +85,9 @@ pub async fn login_named_mcp_server(name: &str, cwd: &Path) -> Result<(), anyhow
     let client = start_mcp_server(server, Some(cwd), None, None, &ctx)
         .await
         .map_err(|error| anyhow::anyhow!("MCP server '{name}' failed to start sign-in: {error}"))?;
-    if !client.has_auth() && !client.force_reauth(true).await {
+    // `has_auth` is true for an OAuth manager that has not obtained a token yet.
+    // That is the interactive discovery result, not a finished sign-in.
+    if !client.sign_in_for_cli_login().await {
         anyhow::bail!("Authentication failed for MCP server '{name}'");
     }
     Ok(())

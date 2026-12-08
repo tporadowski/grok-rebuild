@@ -862,6 +862,33 @@ mod tests {
     }
 
     #[test]
+    fn oauth_manager_without_a_token_is_not_signed_in_until_the_browser_flow() {
+        use xai_grok_shell::session::mcp_servers::{
+            cli_login_is_signed_in, cli_login_needs_browser,
+        };
+        assert!(
+            cli_login_needs_browser(true, false),
+            "an OAuth manager with no token must open the browser"
+        );
+        assert!(
+            !cli_login_is_signed_in(true, false, None),
+            "login must not succeed when the browser flow did not run"
+        );
+        assert!(
+            !cli_login_is_signed_in(true, false, Some(false)),
+            "a failed browser flow is not signed in"
+        );
+        assert!(
+            cli_login_is_signed_in(true, false, Some(true)),
+            "a finished browser flow signs in"
+        );
+        assert!(
+            !cli_login_needs_browser(true, true),
+            "a stored access token does not need another browser flow"
+        );
+    }
+
+    #[test]
     fn stdio_server_does_not_sign_in_through_a_browser() {
         let server = agent_client_protocol::McpServer::Stdio(
             agent_client_protocol::McpServerStdio::new("local", "server"),
