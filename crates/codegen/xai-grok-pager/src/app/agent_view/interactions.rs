@@ -87,8 +87,24 @@ impl AgentView {
                 if key!('c', CONTROL).matches(key) {
                     return InputOutcome::Action(Action::PermissionCancel);
                 }
+                // Zero area means layout has not run. A measured card only
+                // chooses options that `render_permission_view` paints.
+                let painted = {
+                    let area = self.pane_areas.prompt;
+                    if area.area() == 0 {
+                        None
+                    } else {
+                        Some(crate::views::permission_view::painted_option_rows(area, perm))
+                    }
+                };
                 if let Some(walk) = RowWalk::from_key(key) {
-                    perm.active_idx = walk.step(perm.active_idx, perm.options.len());
+                    if let Some(rows) = painted.as_ref() {
+                        if let Some(last) = rows.iter().rposition(|row| row.is_some()) {
+                            perm.active_idx = walk.step(perm.active_idx, last + 1);
+                        }
+                    } else {
+                        perm.active_idx = walk.step(perm.active_idx, perm.options.len());
+                    }
                     return InputOutcome::Changed;
                 }
                 // The reject row says to type feedback. `j` and `k` are letters in that
@@ -103,17 +119,38 @@ impl AgentView {
                     return InputOutcome::Changed;
                 }
                 if key.code == KeyCode::Char('j') || key.code == KeyCode::Down {
-                    if perm.active_idx + 1 < perm.options.len() {
+                    if let Some(rows) = painted.as_ref() {
+                        if let Some(last) = rows.iter().rposition(|row| row.is_some()) {
+                            if perm.active_idx < last {
+                                perm.active_idx += 1;
+                            } else if perm.active_idx > last {
+                                perm.active_idx = last;
+                            }
+                        }
+                    } else if perm.active_idx + 1 < perm.options.len() {
                         perm.active_idx += 1;
                     }
                     return InputOutcome::Changed;
                 }
                 if key.code == KeyCode::Char('k') || key.code == KeyCode::Up {
-                    perm.active_idx = perm.active_idx.saturating_sub(1);
+                    if let Some(rows) = painted.as_ref() {
+                        if let Some(last) = rows.iter().rposition(|row| row.is_some()) {
+                            if perm.active_idx > last {
+                                perm.active_idx = last;
+                            } else {
+                                perm.active_idx = perm.active_idx.saturating_sub(1);
+                            }
+                        }
+                    } else {
+                        perm.active_idx = perm.active_idx.saturating_sub(1);
+                    }
                     return InputOutcome::Changed;
                 }
                 if key.code == KeyCode::Enter {
-                    if let Some(opt) = perm.options.get(perm.active_idx) {
+                    let hidden = painted.as_ref().is_some_and(|rows| {
+                        rows.get(perm.active_idx).and_then(|row| *row).is_none()
+                    });
+                    if !hidden && let Some(opt) = perm.options.get(perm.active_idx) {
                         return InputOutcome::Action(Action::PermissionSelect(
                             opt.option_id.clone(),
                         ));
@@ -124,7 +161,10 @@ impl AgentView {
                     && key.modifiers.is_empty()
                 {
                     let idx = (ch as u8 - b'1') as usize;
-                    if let Some(opt) = perm.options.get(idx) {
+                    let hidden = painted
+                        .as_ref()
+                        .is_some_and(|rows| rows.get(idx).and_then(|row| *row).is_none());
+                    if !hidden && let Some(opt) = perm.options.get(idx) {
                         return InputOutcome::Action(Action::PermissionSelect(
                             opt.option_id.clone(),
                         ));
@@ -1275,29 +1315,15 @@ impl AgentView {
         InputOutcome::Changed
     }
     /// Map a screen position to a permission option index.
-    /// Uses the prompt area and permission chrome height to determine which option row the mouse is over. Returns `None` if outside the options.
+    /// The row has to be one [`crate::views::permission_view::painted_option_rows`] painted. A click on chrome, or on an option the short card did not draw, is `None`.
     pub(super) fn permission_item_at(&self, _col: u16, row: u16) -> Option<usize> {
         let perm = self.permission_queue.front()?;
         let prompt_area = self.pane_areas.prompt;
         if prompt_area.area() == 0 {
             return None;
         }
-        let content_w = prompt_area.width.saturating_sub(QUESTION_VIEW_HPAD) as usize;
-        let chrome_h = crate::views::permission_view::permission_chrome_height_pub(
-            perm,
-            content_w,
-            prompt_area.height,
-        );
-        let options_start_y = prompt_area.y + chrome_h;
-        if row < options_start_y {
-            return None;
-        }
-        let idx = (row - options_start_y) as usize;
-        if idx < perm.options.len() {
-            Some(idx)
-        } else {
-            None
-        }
+        let rows = crate::views::permission_view::painted_option_rows(prompt_area, perm);
+        rows.iter().position(|painted| *painted == Some(row))
     }
     /// Clean up question-related visual state after the question view is dismissed (submit, cancel, or replacement).
     pub(crate) fn cleanup_question_state(&mut self) {
@@ -1562,7 +1588,7 @@ mod permission_mouse_tests {
         agent.pane_areas.prompt = Rect::new(0, 20, 80, 10);
         assert_eq!(agent.permission_item_at(10, OPTIONS_START_Y), Some(0));
     }
-    /// Option-row hit targets track the planned-args rows in both toggle states (hit-testing and render share the row-budget fn).
+    /// Option-row hit targets track the planned-args rows in both toggle states (hit-testing uses the rows the card paints).
     #[test]
     fn permission_item_at_tracks_args_rows_collapsed_and_expanded() {
         let mut agent = make_agent();
@@ -1658,6 +1684,91 @@ mod permission_mouse_tests {
             "the permission card stays open"
         );
     }
+    /// A short card clips later options. Number keys, Enter, and j/k must not choose one that was not painted.
+    #[test]
+    fn short_card_does_not_choose_an_unpainted_option() {
+        let mut agent = make_agent();
+        setup_permission(&mut agent);
+        {
+            let perm = agent.permission_queue.front_mut().unwrap();
+            perm.options = (0..6)
+                .map(|i| {
+                    option(
+                        &format!("opt-{i}"),
+                        acp::PermissionOptionKind::AllowOnce,
+                    )
+                })
+                .collect();
+            perm.subagent_label = Some("subagent: worker".into());
+            perm.bash_command_raw = Some("echo ".repeat(40));
+            perm.title = "Allow command?".into();
+        }
+        agent.pane_areas.prompt = Rect::new(0, 0, 36, 7);
+        let perm = agent.permission_queue.front().unwrap();
+        let rows =
+            crate::views::permission_view::painted_option_rows(agent.pane_areas.prompt, perm);
+        let hidden = rows
+            .iter()
+            .position(|row| row.is_none())
+            .expect("fixture must hide an option");
+        let visible = rows
+            .iter()
+            .position(|row| row.is_some())
+            .expect("fixture must paint an option");
+        let last_painted = rows.iter().rposition(|row| row.is_some()).unwrap();
+        let visible_row = rows[visible].expect("painted option has a row");
+        assert_eq!(
+            agent.permission_item_at(4, visible_row),
+            Some(visible),
+            "a click on a painted option row chooses that option"
+        );
+        let below = agent.pane_areas.prompt.y + agent.pane_areas.prompt.height;
+        assert_eq!(
+            agent.permission_item_at(4, below),
+            None,
+            "a click below the card does not choose a hidden option"
+        );
+
+        let hidden_key = key(
+            KeyCode::Char(char::from(b'1' + hidden as u8)),
+            KeyModifiers::NONE,
+        );
+        let hidden_press = agent.handle_permission_key(&hidden_key);
+        assert!(
+            !matches!(hidden_press, InputOutcome::Action(Action::PermissionSelect(_))),
+            "number key for an unpainted option must not answer, got {hidden_press:?}"
+        );
+        assert!(
+            !agent.permission_queue.is_empty(),
+            "the card stays open"
+        );
+
+        agent.permission_queue.front_mut().unwrap().active_idx = hidden;
+        let enter = agent.handle_permission_key(&key(KeyCode::Enter, KeyModifiers::NONE));
+        assert!(
+            !matches!(enter, InputOutcome::Action(Action::PermissionSelect(_))),
+            "Enter on an unpainted highlight must not answer, got {enter:?}"
+        );
+
+        let _ = agent.handle_permission_key(&key(KeyCode::Char('j'), KeyModifiers::NONE));
+        let after_j = agent.permission_queue.front().unwrap().active_idx;
+        assert!(
+            after_j <= last_painted,
+            "j must not land on an unpainted option, idx {after_j} last painted {last_painted}"
+        );
+
+        let visible_key = key(
+            KeyCode::Char(char::from(b'1' + visible as u8)),
+            KeyModifiers::NONE,
+        );
+        match agent.handle_permission_key(&visible_key) {
+            InputOutcome::Action(Action::PermissionSelect(id)) => {
+                assert_eq!(id.0.as_ref(), format!("opt-{visible}"));
+            }
+            other => panic!("a painted option's number key must answer, got {other:?}"),
+        }
+    }
+
     /// A bare digit still picks the option. Ctrl+\, Ctrl+1, Alt+1, and Shift+1 do not.
     #[test]
     fn modified_digits_and_ctrl_backslash_do_not_select_card_options() {

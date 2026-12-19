@@ -494,6 +494,95 @@ pub fn inline_text_width(area_width: u16) -> u16 {
     area_width.saturating_sub(LEFT_PAD + PREFIX_W)
 }
 
+/// Screen row of each option [`render_permission_view`] actually paints.
+/// `None` is an option that fell below a short or narrow card. Callers must
+/// not choose those. A zero-area rect paints nothing.
+pub fn painted_option_rows(area: Rect, state: &PermissionViewState) -> Vec<Option<u16>> {
+    let n = state.options.len();
+    if area.height == 0 || area.width == 0 || n == 0 {
+        return vec![None; n];
+    }
+    let content_w = area.width.saturating_sub(5) as usize;
+    let mut y = area.y.saturating_add(1);
+    if state.subagent_label.is_some() {
+        y = y.saturating_add(1);
+    }
+    y = y.saturating_add(1);
+    if let Some(notice) = state.auto_review.as_ref() {
+        y = y.saturating_add(1);
+        if notice.explanation.is_some() {
+            y = y.saturating_add(1);
+        }
+    }
+
+    let pattern_editing = state.focus == PermissionFocus::PatternEdit;
+    let show_scope_hint = state.scope_arrow_label().is_some();
+    let show_edit_hint = state.has_editable_bash_pattern();
+    let header_extra_h: u16 = if pattern_editing {
+        2
+    } else if show_scope_hint || show_edit_hint {
+        1
+    } else {
+        0
+    };
+    let options_reserve = header_extra_h
+        .saturating_add(1)
+        .saturating_add(n as u16)
+        .saturating_add(1);
+    let max_bash_y = area.y.saturating_add(area.height).saturating_sub(options_reserve);
+    let body = permission_body_line_count(state, content_w);
+    let room = max_bash_y.saturating_sub(y) as usize;
+    y = y.saturating_add(body.min(room) as u16);
+
+    let bottom = area.y.saturating_add(area.height);
+    if pattern_editing {
+        if y < bottom {
+            y = y.saturating_add(1);
+        }
+        if y < bottom {
+            y = y.saturating_add(1);
+        }
+    } else if (show_scope_hint || show_edit_hint) && y < bottom {
+        y = y.saturating_add(1);
+    }
+    y = y.saturating_add(1);
+
+    (0..n)
+        .map(|i| {
+            let row = y.saturating_add(i as u16);
+            (row < bottom).then_some(row)
+        })
+        .collect()
+}
+
+fn permission_body_line_count(state: &PermissionViewState, content_w: usize) -> usize {
+    let (bash_rows, bash_indicator) = bash_visible_rows(state, content_w);
+    let mut n = 0usize;
+    if state.bash_highlights.is_some() || state.bash_command_raw.is_some() {
+        if let Some(raw) = state.bash_command_raw.as_deref() {
+            n += count_raw_bash_rows(raw, content_w, bash_rows);
+        }
+    } else if state.mcp_scope.is_some() {
+        n += 1;
+    }
+    if bash_indicator {
+        n += 1;
+    }
+    let (args_rows, indicator) = mcp_args_visible_rows(state, content_w);
+    if args_rows > 0 {
+        let total: usize = state
+            .description
+            .iter()
+            .map(|raw| char_wrap_row_count(raw, content_w))
+            .sum();
+        n += total.min(args_rows);
+    }
+    if indicator {
+        n += 1;
+    }
+    n
+}
+
 pub fn render_permission_view(
     buf: &mut Buffer,
     area: Rect,
@@ -2386,6 +2475,36 @@ mod tests {
             "indicator missing:\n{text}"
         );
         assert!(text.contains("Yes"), "options row missing:\n{text}");
+    }
+
+    #[test]
+    fn short_narrow_card_paints_only_options_that_fit() {
+        let mut state = permission_state_with_title("Allow command?", 6);
+        state.bash_command_raw = Some("echo ".repeat(40));
+        let area = Rect::new(0, 0, 36, 7);
+        let text = render_to_text(&state, area);
+        let rows = painted_option_rows(area, &state);
+        let painted: Vec<_> = rows.iter().copied().flatten().collect();
+        assert!(
+            painted.len() < state.options.len(),
+            "a short card must hide an option, painted {rows:?}\n{text}"
+        );
+        assert!(rows.first().and_then(|r| *r).is_some(), "first option stays\n{text}");
+        for (i, row) in rows.iter().enumerate() {
+            let label = format!("Option {i}");
+            let shown = text.contains(&label);
+            assert_eq!(
+                shown,
+                row.is_some(),
+                "option {i} painted={row:?} but buffer shown={shown}\n{text}"
+            );
+        }
+        let tall = Rect::new(0, 0, 80, 24);
+        let tall_rows = painted_option_rows(tall, &state);
+        assert!(
+            tall_rows.iter().all(|row| row.is_some()),
+            "a tall card paints every option: {tall_rows:?}"
+        );
     }
 
     #[test]
