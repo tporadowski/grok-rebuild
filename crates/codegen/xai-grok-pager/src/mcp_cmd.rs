@@ -861,6 +861,24 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn login_returns_err_when_oauth_manager_has_no_token() {
+        let client = xai_grok_shell::session::mcp_servers::McpClient::oauth_manager_without_token(
+            "http://127.0.0.1:9/mcp",
+        )
+        .await
+        .expect("oauth manager");
+        assert!(client.has_auth(), "the client has an oauth manager");
+        assert!(!client.has_access_token(), "the manager has no access token");
+        let err = xai_grok_shell::session::mcp_servers::finish_browser_login(&client, "oauth-server")
+            .await
+            .expect_err("login must not return Ok before the browser flow finishes");
+        assert!(
+            err.to_string().contains("oauth-server"),
+            "{err}"
+        );
+    }
+
     #[test]
     fn oauth_manager_without_a_token_is_not_signed_in_until_the_browser_flow() {
         use xai_grok_shell::session::mcp_servers::{

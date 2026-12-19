@@ -85,8 +85,15 @@ pub async fn login_named_mcp_server(name: &str, cwd: &Path) -> Result<(), anyhow
     let client = start_mcp_server(server, Some(cwd), None, None, &ctx)
         .await
         .map_err(|error| anyhow::anyhow!("MCP server '{name}' failed to start sign-in: {error}"))?;
-    // `has_auth` is true for an OAuth manager that has not obtained a token yet.
-    // That is the interactive discovery result, not a finished sign-in.
+    finish_browser_login(&client, name).await
+}
+
+/// Finish `grok mcp login` for a client that has already started.
+/// An OAuth manager with no access token is not signed in until the browser flow succeeds.
+pub async fn finish_browser_login(
+    client: &inner::McpClient,
+    name: &str,
+) -> Result<(), anyhow::Error> {
     if !client.sign_in_for_cli_login().await {
         anyhow::bail!("Authentication failed for MCP server '{name}'");
     }

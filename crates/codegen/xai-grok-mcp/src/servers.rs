@@ -3396,33 +3396,15 @@ impl McpClient {
     /// A manager without a token must run the browser OAuth flow.
     /// Returns whether the server is signed in afterwards.
     pub async fn sign_in_for_cli_login(&self) -> bool {
-        self.finish_cli_login(CliLoginBrowser::Real).await
-    }
-
-    async fn finish_cli_login(&self, browser: CliLoginBrowser<'_>) -> bool {
         let has_auth_manager = self.has_auth();
         let has_access_token = self.has_access_token();
         let browser_flow_ok = if cli_login_needs_browser(has_auth_manager, has_access_token) {
-            Some(match browser {
-                CliLoginBrowser::Real => self.force_reauth(true).await,
-                CliLoginBrowser::Recorded { calls, result } => {
-                    calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                    result
-                }
-            })
+            Some(self.force_reauth(true).await)
         } else {
             None
         };
         cli_login_is_signed_in(has_auth_manager, has_access_token, browser_flow_ok)
     }
-}
-
-enum CliLoginBrowser<'a> {
-    Real,
-    Recorded {
-        calls: &'a std::sync::atomic::AtomicUsize,
-        result: bool,
-    },
 }
 
 /// `grok mcp login` must open the browser when an OAuth manager exists and no access token does.
@@ -5257,6 +5239,27 @@ pub fn mcp_target_str(server: &acp::McpServer) -> String {
 }
 
 impl McpClient {
+    /// OAuth HTTP client whose manager has not observed an access token.
+    /// Hidden from rustdoc. Used to prove `grok mcp login` does not report success before the browser flow.
+    #[doc(hidden)]
+    pub async fn oauth_manager_without_token(url: &str) -> Result<Self, String> {
+        let manager = rmcp::transport::auth::AuthorizationManager::new(url)
+            .await
+            .map_err(|error| error.to_string())?;
+        Ok(Self::new_http_auth(
+            "oauth-server".to_string(),
+            HttpConfig {
+                url: url.to_string(),
+                ..HttpConfig::default()
+            },
+            Arc::new(tokio::sync::Mutex::new(manager)),
+            crate::credentials::ObservedAccessToken::default(),
+            None,
+            None,
+            None,
+        ))
+    }
+
     /// Minimal stub for unit tests in dependent crates.
     /// Hidden from rustdoc; not gated behind `#[cfg(test)]` so cross-crate test code can construct it without the host crate enabling a feature.
     #[doc(hidden)]

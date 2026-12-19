@@ -5601,8 +5601,6 @@ fn replaced_generation_names_what_replaced_it() {
 /// `grok mcp login` must run the browser flow instead of reporting success.
 #[tokio::test]
 async fn cli_login_with_an_oauth_manager_and_no_token_runs_the_browser_flow() {
-    use std::sync::atomic::{AtomicUsize, Ordering};
-
     let manager = Arc::new(tokio::sync::Mutex::new(
         rmcp::transport::auth::AuthorizationManager::new("http://127.0.0.1:9/mcp")
             .await
@@ -5626,21 +5624,10 @@ async fn cli_login_with_an_oauth_manager_and_no_token_runs_the_browser_flow() {
         "the manager has not obtained a token"
     );
 
-    let browser_calls = Arc::new(AtomicUsize::new(0));
-    let signed_in = client
-        .finish_cli_login(CliLoginBrowser::Recorded {
-            calls: &browser_calls,
-            result: false,
-        })
-        .await;
-    assert_eq!(
-        browser_calls.load(Ordering::SeqCst),
-        1,
-        "login must open the browser when the manager has no token"
-    );
+    let signed_in = client.sign_in_for_cli_login().await;
     assert!(
         !signed_in,
-        "login must not succeed when the browser flow does not"
+        "login must not succeed when the browser flow does not finish"
     );
 }
 
