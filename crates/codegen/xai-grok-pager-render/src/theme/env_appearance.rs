@@ -3,8 +3,10 @@
 //! `LC_GROK_APPEARANCE` is the SSH-surviving alias (`AcceptEnv LC_*`).
 //! `COLORFGBG` is a terminal polarity hint stamped once at shell start and then inherited unchanged: a guess, not a live reading.
 //!
-//! Startup (`detect_with_osc11_fallback`) checks desktop, then explicit wrap/SSH stamps, then OSC 11, then `COLORFGBG`.
-//! The runtime watcher (`detect`) checks desktop, then explicit stamps, then the cached startup OSC 11, then `COLORFGBG`.
+//! Startup (`detect_with_osc11_fallback`) checks desktop, then explicit wrap/SSH stamps, then
+//! `ANSI_LIGHT` / `TERM_THEME` / `VSCODE_THEME`, then OSC 11, then `COLORFGBG`.
+//! The runtime watcher (`detect`) checks desktop, then explicit stamps, then those terminal and
+//! editor hints, then the cached startup OSC 11, then `COLORFGBG`.
 //! It sends no new OSC 11 probe once crossterm owns stdin.
 
 use std::collections::HashMap;
@@ -17,10 +19,55 @@ pub fn detect() -> Option<SystemAppearance> {
     detect_from_env_map(&crate::host::collect_unicode_env())
 }
 
-/// Ordered lookup: `GROK_APPEARANCE`, then `LC_GROK_APPEARANCE`, then `COLORFGBG`.
+/// Ordered lookup: `GROK_APPEARANCE`, `LC_GROK_APPEARANCE`, `ANSI_LIGHT`, `TERM_THEME`,
+/// `VSCODE_THEME`, then `COLORFGBG`.
 #[must_use]
 pub fn detect_from_env_map(env: &HashMap<String, String>) -> Option<SystemAppearance> {
-    detect_explicit_from_env_map(env).or_else(|| detect_colorfgbg_from_env_map(env))
+    detect_explicit_from_env_map(env)
+        .or_else(|| detect_terminal_theme_from_env_map(env))
+        .or_else(|| detect_colorfgbg_from_env_map(env))
+}
+
+/// Terminal and editor polarity hints. Weaker than a wrap/SSH stamp, stronger than OSC 11 and `COLORFGBG`.
+#[must_use]
+pub fn detect_terminal_theme_from_env_map(
+    env: &HashMap<String, String>,
+) -> Option<SystemAppearance> {
+    parse_ansi_light(env_nonempty(env, "ANSI_LIGHT"))
+        .or_else(|| parse_term_theme(env_nonempty(env, "TERM_THEME")))
+        .or_else(|| parse_vscode_theme(env_nonempty(env, "VSCODE_THEME")))
+}
+
+/// `ANSI_LIGHT=1` is light. Any other value, including `0`, is not a hint.
+#[must_use]
+pub fn parse_ansi_light(raw: Option<&str>) -> Option<SystemAppearance> {
+    match raw?.trim() {
+        "1" => Some(SystemAppearance::Light),
+        _ => None,
+    }
+}
+
+/// `TERM_THEME` is `light` or `dark`, case-insensitive. `night` / `day` are not accepted here.
+#[must_use]
+pub fn parse_term_theme(raw: Option<&str>) -> Option<SystemAppearance> {
+    match raw?.trim().to_ascii_lowercase().as_str() {
+        "light" => Some(SystemAppearance::Light),
+        "dark" => Some(SystemAppearance::Dark),
+        _ => None,
+    }
+}
+
+/// `VSCODE_THEME` is light when the name contains `light`, otherwise dark when it contains `dark`.
+#[must_use]
+pub fn parse_vscode_theme(raw: Option<&str>) -> Option<SystemAppearance> {
+    let name = raw?.to_ascii_lowercase();
+    if name.contains("light") {
+        Some(SystemAppearance::Light)
+    } else if name.contains("dark") {
+        Some(SystemAppearance::Dark)
+    } else {
+        None
+    }
 }
 
 /// Deliberate wrap/SSH stamps only, no inherited `COLORFGBG` guess.
@@ -207,6 +254,106 @@ mod tests {
                 ("GROK_APPEARANCE", "light"),
                 ("COLORFGBG", "15;0"),
             ])),
+            Some(SystemAppearance::Light)
+        );
+    }
+
+    #[test]
+    fn terminal_and_editor_env_resolve_light_and_dark() {
+        assert_eq!(
+            detect_from_env_map(&env(&[("ANSI_LIGHT", "1")])),
+            Some(SystemAppearance::Light)
+        );
+        assert_eq!(parse_ansi_light(Some("0")), None);
+        assert_eq!(parse_ansi_light(Some("true")), None);
+        assert_eq!(parse_ansi_light(Some("2")), None);
+        assert_eq!(
+            detect_from_env_map(&env(&[("ANSI_LIGHT", "1"), ("TERM_THEME", "dark")])),
+            Some(SystemAppearance::Light)
+        );
+        assert_eq!(
+            detect_from_env_map(&env(&[("TERM_THEME", "light")])),
+            Some(SystemAppearance::Light)
+        );
+        assert_eq!(
+            detect_from_env_map(&env(&[("TERM_THEME", "DARK")])),
+            Some(SystemAppearance::Dark)
+        );
+        assert_eq!(parse_term_theme(Some("night")), None);
+        assert_eq!(parse_term_theme(Some("day")), None);
+        assert_eq!(parse_term_theme(Some("solarized")), None);
+        assert_eq!(
+            detect_from_env_map(&env(&[
+                ("TERM_THEME", "light"),
+                ("VSCODE_THEME", "Default Dark+"),
+            ])),
+            Some(SystemAppearance::Light)
+        );
+        assert_eq!(
+            detect_from_env_map(&env(&[
+                ("TERM_THEME", "dark"),
+                ("VSCODE_THEME", "Default Light+"),
+            ])),
+            Some(SystemAppearance::Dark)
+        );
+        assert_eq!(
+            detect_from_env_map(&env(&[("VSCODE_THEME", "Default Light+")])),
+            Some(SystemAppearance::Light)
+        );
+        assert_eq!(
+            detect_from_env_map(&env(&[("VSCODE_THEME", "Default Dark+")])),
+            Some(SystemAppearance::Dark)
+        );
+        assert_eq!(
+            detect_from_env_map(&env(&[("VSCODE_THEME", "LIGHT Modern")])),
+            Some(SystemAppearance::Light)
+        );
+        assert_eq!(
+            detect_from_env_map(&env(&[("VSCODE_THEME", "Dark Light")])),
+            Some(SystemAppearance::Light)
+        );
+        assert_eq!(
+            detect_from_env_map(&env(&[("VSCODE_THEME", "Light Dark")])),
+            Some(SystemAppearance::Light)
+        );
+        assert_eq!(
+            detect_terminal_theme_from_env_map(&env(&[("VSCODE_THEME", "Abyss")])),
+            None
+        );
+        assert_eq!(
+            detect_from_env_map(&env(&[
+                ("GROK_APPEARANCE", "dark"),
+                ("TERM_THEME", "light"),
+            ])),
+            Some(SystemAppearance::Dark)
+        );
+        assert_eq!(
+            detect_from_env_map(&env(
+                &[("LC_GROK_APPEARANCE", "dark"), ("ANSI_LIGHT", "1"),]
+            )),
+            Some(SystemAppearance::Dark)
+        );
+        assert_eq!(
+            detect_from_env_map(&env(&[
+                ("GROK_APPEARANCE", "solarized"),
+                ("TERM_THEME", "light"),
+            ])),
+            Some(SystemAppearance::Light)
+        );
+        assert_eq!(
+            detect_from_env_map(&env(&[("TERM_THEME", "light"), ("COLORFGBG", "15;0")])),
+            Some(SystemAppearance::Light)
+        );
+        assert_eq!(
+            detect_from_env_map(&env(&[("TERM_THEME", "solarized"), ("COLORFGBG", "0;15")])),
+            Some(SystemAppearance::Light)
+        );
+        assert_eq!(
+            detect_from_env_map(&env(&[("ANSI_LIGHT", "0"), ("COLORFGBG", "0;15")])),
+            Some(SystemAppearance::Light)
+        );
+        assert_eq!(
+            detect_from_env_map(&env(&[("VSCODE_THEME", "Abyss"), ("COLORFGBG", "0;15")])),
             Some(SystemAppearance::Light)
         );
     }

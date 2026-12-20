@@ -4,9 +4,10 @@
 //! 1. `dark-light` desktop APIs: macOS `AppleInterfaceStyle`, Linux XDG portal `org.freedesktop.appearance.color-scheme`, Windows registry
 //! 2. Explicit env stamps, `GROK_APPEARANCE` / `LC_GROK_APPEARANCE` (SSH with tmux, wrap, headless).
 //!    See [`super::env_appearance`].
-//! 3. OSC 11 terminal background query, **startup-only**; see [`detect_with_osc11_fallback`].
+//! 3. Terminal and editor hints: `ANSI_LIGHT=1`, then `TERM_THEME` (`light`/`dark`), then `VSCODE_THEME`.
+//! 4. OSC 11 terminal background query, **startup-only**; see [`detect_with_osc11_fallback`].
 //!    The result is cached so runtime `detect()` / `resolve_auto` cannot be overwritten by stale `COLORFGBG`.
-//! 4. Inherited `COLORFGBG` guess, the last resort.
+//! 5. Inherited `COLORFGBG` guess, the last resort.
 //!
 //! Detection returns `None` when every step fails.
 
@@ -64,6 +65,10 @@ pub fn detect_with_osc11_fallback() -> Option<SystemAppearance> {
     if explicit.is_some() {
         return explicit;
     }
+    let terminal = super::env_appearance::detect_terminal_theme_from_env_map(&env);
+    if terminal.is_some() {
+        return terminal;
+    }
     let osc11 = super::osc11::detect_via_osc11();
     let _ = OSC11_STARTUP.set(osc11);
     osc11.or_else(|| super::env_appearance::detect_colorfgbg_from_env_map(&env))
@@ -72,10 +77,11 @@ pub fn detect_with_osc11_fallback() -> Option<SystemAppearance> {
 fn resolve_appearance_chain(
     desktop: Option<SystemAppearance>,
     explicit: Option<SystemAppearance>,
+    terminal: Option<SystemAppearance>,
     osc11: Option<SystemAppearance>,
     colorfgbg: Option<SystemAppearance>,
 ) -> Option<SystemAppearance> {
-    desktop.or(explicit).or(osc11).or(colorfgbg)
+    desktop.or(explicit).or(terminal).or(osc11).or(colorfgbg)
 }
 
 /// Desktop APIs only. `grok wrap` stamps the local OS theme before SSH; env hints may be a previous hop's snapshot.
@@ -94,6 +100,7 @@ fn detect_without_mock() -> Option<SystemAppearance> {
     resolve_appearance_chain(
         detect_desktop(),
         super::env_appearance::detect_explicit_from_env_map(&env),
+        super::env_appearance::detect_terminal_theme_from_env_map(&env),
         OSC11_STARTUP.get().copied().flatten(),
         super::env_appearance::detect_colorfgbg_from_env_map(&env),
     )
@@ -217,6 +224,7 @@ mod tests {
             resolve_appearance_chain(
                 None,
                 None,
+                None,
                 Some(SystemAppearance::Light),
                 Some(SystemAppearance::Dark),
             ),
@@ -224,6 +232,7 @@ mod tests {
         );
         assert_eq!(
             resolve_appearance_chain(
+                None,
                 None,
                 None,
                 Some(SystemAppearance::Dark),
@@ -236,7 +245,31 @@ mod tests {
     #[test]
     fn appearance_chain_colorfgbg_used_when_osc11_absent() {
         assert_eq!(
-            resolve_appearance_chain(None, None, None, Some(SystemAppearance::Dark)),
+            resolve_appearance_chain(None, None, None, None, Some(SystemAppearance::Dark)),
+            Some(SystemAppearance::Dark)
+        );
+    }
+
+    #[test]
+    fn appearance_chain_terminal_hints_beat_osc11_and_lose_to_explicit() {
+        assert_eq!(
+            resolve_appearance_chain(
+                None,
+                None,
+                Some(SystemAppearance::Light),
+                Some(SystemAppearance::Dark),
+                Some(SystemAppearance::Dark),
+            ),
+            Some(SystemAppearance::Light)
+        );
+        assert_eq!(
+            resolve_appearance_chain(
+                None,
+                Some(SystemAppearance::Dark),
+                Some(SystemAppearance::Light),
+                Some(SystemAppearance::Light),
+                Some(SystemAppearance::Light),
+            ),
             Some(SystemAppearance::Dark)
         );
     }
@@ -249,6 +282,7 @@ mod tests {
                 Some(SystemAppearance::Light),
                 Some(SystemAppearance::Light),
                 Some(SystemAppearance::Light),
+                Some(SystemAppearance::Light),
             ),
             Some(SystemAppearance::Dark)
         );
@@ -256,6 +290,7 @@ mod tests {
             resolve_appearance_chain(
                 None,
                 Some(SystemAppearance::Dark),
+                Some(SystemAppearance::Light),
                 Some(SystemAppearance::Light),
                 Some(SystemAppearance::Light),
             ),

@@ -25,6 +25,9 @@ const APPEARANCE_ENV_VARS: &[&str] = &[
     "LC_GROK_APPEARANCE",
     "GROK_THEME",
     "LC_GROK_THEME",
+    "ANSI_LIGHT",
+    "TERM_THEME",
+    "VSCODE_THEME",
     "COLORFGBG",
 ];
 
