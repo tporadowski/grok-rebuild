@@ -113,11 +113,12 @@ impl CompiledPolicy {
                 InlineShellScript::NotInline => {}
             }
             let literal_words = words.literal_words();
+            let shell_globs = words.literal_shell_globs();
             let has_ambiguous_word = words
                 .words
                 .iter()
                 .any(|word| matches!(word, InvocationWord::Untrusted));
-            let Some(InvocationWord::Literal(program)) = words.words.first() else {
+            let Some(InvocationWord::Literal { text: program, .. }) = words.words.first() else {
                 continue;
             };
             let program = shell_program_name(program);
@@ -125,7 +126,11 @@ impl CompiledPolicy {
             if matches!(program_lower.as_str(), "cd" | "pushd" | "popd") {
                 continue;
             }
-            let candidates = shell_file_candidates(&literal_words);
+            let candidate_indexes = shell_file_candidate_indexes(&literal_words);
+            let candidates: Vec<&str> = candidate_indexes
+                .iter()
+                .map(|&idx| literal_words[idx].as_str())
+                .collect();
             let path_operands = shell_path_command_operands(&program_lower, &literal_words);
             let is_known = program_lower == "dd"
                 || shell_file_mode(&program_lower).is_some()
@@ -165,7 +170,17 @@ impl CompiledPolicy {
                 Some(ShellFileMode::Write) => &[ShellFileMode::Write],
                 Some(ShellFileMode::Create) | None => continue,
             };
-            for &token in &candidates {
+            // Pattern words are not paths. `-f`/`--file` values stay in the check below.
+            // An unquoted pattern glob still asks: the shell may expand it before grep runs.
+            let parsed = search_operand_parse(&program_lower, &literal_words);
+            for idx in candidate_indexes.iter().copied() {
+                if parsed.pattern_word_indexes.contains(&idx) {
+                    if shell_globs.get(idx).copied().unwrap_or(false) {
+                        forced_ask = true;
+                    }
+                    continue;
+                }
+                let token = literal_words[idx].as_str();
                 if shell_arg_is_ambiguous(token) {
                     forced_ask = true;
                 }
@@ -176,7 +191,25 @@ impl CompiledPolicy {
                     );
                 }
             }
-            if shell_reader_can_recurse(&program_lower, &literal_words, &candidates) {
+            for token in &parsed.attached_read_files {
+                if shell_arg_is_ambiguous(token) {
+                    forced_ask = true;
+                }
+                for &mode in modes {
+                    decision = combine_gate_decisions(
+                        decision,
+                        self.evaluate_shell_path(token, base, mode, invocation_cwd_unpinned),
+                    );
+                }
+            }
+            // Recursion still sees a missing path or a directory operand (`rg` with no path, `grep -r`).
+            if shell_reader_can_recurse(
+                &program_lower,
+                &literal_words,
+                &candidates,
+                &candidate_indexes,
+                &parsed.pattern_word_indexes,
+            ) {
                 forced_ask = true;
             }
         }
@@ -760,7 +793,11 @@ fn cwd_unpinned_before(positions: &[CwdPoison], at: usize, scope: ExecutionScope
 /// A command operand or redirect destination extracted from the AST, with escape/quote folding already applied to literals.
 #[derive(Clone)]
 enum InvocationWord {
-    Literal(String),
+    /// `shell_glob` is set when this word is unquoted and contains `*`, `?`, or `[`, so the shell may pathname-expand it.
+    Literal {
+        text: String,
+        shell_glob: bool,
+    },
     Untrusted,
 }
 
@@ -791,7 +828,18 @@ impl InvocationSlice<'_> {
         self.words
             .iter()
             .filter_map(|word| match word {
-                InvocationWord::Literal(word) => Some(word.clone()),
+                InvocationWord::Literal { text, .. } => Some(text.clone()),
+                InvocationWord::Untrusted => None,
+            })
+            .collect()
+    }
+
+    /// Aligned with [`Self::literal_words`]: unquoted pathname globs.
+    fn literal_shell_globs(&self) -> Vec<bool> {
+        self.words
+            .iter()
+            .filter_map(|word| match word {
+                InvocationWord::Literal { shell_glob, .. } => Some(*shell_glob),
                 InvocationWord::Untrusted => None,
             })
             .collect()
@@ -801,7 +849,7 @@ impl InvocationSlice<'_> {
         self.words
             .iter()
             .map(|word| match word {
-                InvocationWord::Literal(word) => ShellWord::Literal(word),
+                InvocationWord::Literal { text, .. } => ShellWord::Literal(text),
                 InvocationWord::Untrusted => ShellWord::Untrusted,
             })
             .collect()
@@ -907,15 +955,19 @@ fn shell_command_invocations(root: Node<'_>, src: &str) -> Vec<ShellInvocation> 
                 let Some(child) = node.named_child(i) else {
                     continue;
                 };
-                let operand = if child.kind() == "command_name" {
-                    child
-                        .named_child(0)
-                        .and_then(|inner| shell_node_arg(inner, src))
+                let parsed = if child.kind() == "command_name" {
+                    child.named_child(0)
                 } else {
-                    shell_node_arg(child, src)
+                    Some(child)
                 };
-                match operand {
-                    Some(ArgText::Literal(word)) => words.push(InvocationWord::Literal(word)),
+                let Some(parsed) = parsed else {
+                    continue;
+                };
+                match shell_node_arg(parsed, src) {
+                    Some(ArgText::Literal(word)) => words.push(InvocationWord::Literal {
+                        text: word,
+                        shell_glob: operand_shell_glob(parsed, src),
+                    }),
                     Some(ArgText::Ambiguous) => words.push(InvocationWord::Untrusted),
                     None => {}
                 }
@@ -924,7 +976,7 @@ fn shell_command_invocations(root: Node<'_>, src: &str) -> Vec<ShellInvocation> 
             let wrapper_words = words
                 .iter()
                 .map(|word| match word {
-                    InvocationWord::Literal(word) => word.clone(),
+                    InvocationWord::Literal { text, .. } => text.clone(),
                     InvocationWord::Untrusted => "\0".to_owned(),
                 })
                 .collect();
@@ -1150,18 +1202,347 @@ fn shell_access(mode: ShellFileMode, path: String) -> AccessKind {
 /// After a bare `--`, tokens are positional even if `-`-prefixed (`rm -- -/../.env`).
 /// `=`-names are kept (a real `VAR=value` is already dropped by the AST).
 fn shell_file_candidates(words: &[String]) -> Vec<&str> {
+    shell_file_candidate_indexes(words)
+        .into_iter()
+        .map(|idx| words[idx].as_str())
+        .collect()
+}
+
+/// Indexes into `words` of [`shell_file_candidates`], so a pattern can be skipped by identity.
+fn shell_file_candidate_indexes(words: &[String]) -> Vec<usize> {
     let mut out = Vec::new();
     let mut end_of_options = false;
-    for token in words.iter().skip(1) {
+    for (idx, token) in words.iter().enumerate().skip(1) {
         if !end_of_options && token == "--" {
             end_of_options = true;
             continue;
         }
         if end_of_options || (token != "-" && !token.starts_with('-')) {
-            out.push(token.as_str());
+            out.push(idx);
         }
     }
     out
+}
+
+/// Search pattern vs file operands for grep, rg, ag, and ack.
+/// A pattern is not a path (`grep ".env" README.md`, `rg "foo*" file`).
+/// Only options that take a value consume the next word, so `-n .env` still names a file.
+struct SearchOperandParse {
+    /// Indexes of pattern words. Skip these in the file/ambiguity check.
+    pattern_word_indexes: Vec<usize>,
+    /// Attached file values (`-f.env`, `--file=.env`) that are not their own word.
+    attached_read_files: Vec<String>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SearchDialect {
+    /// GNU grep and the zgrep/bzgrep/xzgrep wrappers.
+    Grep,
+    Rg,
+    /// First positional and `-e`/`--regexp` only. Other consumers stay false positives.
+    AgAck,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum OperandRole {
+    Pattern,
+    /// `-f`/`--file`, grep `--exclude-from`, rg `--ignore-file`.
+    ReadFile,
+    Other,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LongKind {
+    /// No value, or an optional value that is only accepted when attached (`--color=auto`).
+    Flag,
+    Required {
+        role: OperandRole,
+        /// `-e`/`--regexp` and `-f`/`--file` replace the positional pattern.
+        pattern_source: bool,
+    },
+    /// `rg --files` / `--type-list`: every positional is a path.
+    PathsOnly,
+}
+
+struct SearchParseState {
+    pattern_word_indexes: Vec<usize>,
+    attached_read_files: Vec<String>,
+    saw_pattern_source: bool,
+    paths_only: bool,
+}
+
+enum ArgValue<'a> {
+    Word(usize),
+    Attached(&'a str),
+}
+
+fn search_operand_parse(program: &str, words: &[String]) -> SearchOperandParse {
+    let Some(dialect) = search_dialect(program) else {
+        return SearchOperandParse {
+            pattern_word_indexes: Vec::new(),
+            attached_read_files: Vec::new(),
+        };
+    };
+    let mut state = SearchParseState {
+        pattern_word_indexes: Vec::new(),
+        attached_read_files: Vec::new(),
+        saw_pattern_source: false,
+        paths_only: false,
+    };
+    let mut end_of_options = false;
+    let mut positionals = Vec::new();
+    let mut i = 1usize;
+    while i < words.len() {
+        let token = &words[i];
+        if !end_of_options && token == "--" {
+            end_of_options = true;
+            i += 1;
+            continue;
+        }
+        if !end_of_options && token.starts_with('-') && token != "-" {
+            if let Some(body) = token.strip_prefix("--") {
+                i = apply_search_long(dialect, body, i, words, &mut state);
+            } else if dialect == SearchDialect::AgAck {
+                i = apply_ag_ack_short(token, i, words, &mut state);
+            } else {
+                i = apply_search_short(dialect, token, i, words, &mut state);
+            }
+            i += 1;
+            continue;
+        }
+        positionals.push(i);
+        i += 1;
+    }
+    if !state.saw_pattern_source && !state.paths_only {
+        if let Some(first) = positionals.first().copied() {
+            state.pattern_word_indexes.push(first);
+        }
+    }
+    SearchOperandParse {
+        pattern_word_indexes: state.pattern_word_indexes,
+        attached_read_files: state.attached_read_files,
+    }
+}
+
+fn search_dialect(program: &str) -> Option<SearchDialect> {
+    match program {
+        "grep" | "egrep" | "fgrep" | "zgrep" | "zegrep" | "zfgrep" | "bzgrep" | "xzgrep" => {
+            Some(SearchDialect::Grep)
+        }
+        "rg" => Some(SearchDialect::Rg),
+        "ag" | "ack" => Some(SearchDialect::AgAck),
+        _ => None,
+    }
+}
+
+fn apply_search_long(
+    dialect: SearchDialect,
+    body: &str,
+    i: usize,
+    words: &[String],
+    state: &mut SearchParseState,
+) -> usize {
+    let (name, attached) = match body.split_once('=') {
+        Some((name, value)) => (name, Some(value)),
+        None => (body, None),
+    };
+    match long_kind(dialect, name) {
+        LongKind::Flag => i,
+        LongKind::PathsOnly => {
+            if attached.is_none() {
+                state.paths_only = true;
+            }
+            i
+        }
+        LongKind::Required {
+            role,
+            pattern_source,
+        } => {
+            if let Some(value) = attached {
+                note_search_arg(state, role, pattern_source, ArgValue::Attached(value));
+                i
+            } else if i + 1 < words.len() {
+                note_search_arg(state, role, pattern_source, ArgValue::Word(i + 1));
+                i + 1
+            } else {
+                if pattern_source {
+                    state.saw_pattern_source = true;
+                }
+                i
+            }
+        }
+    }
+}
+
+fn apply_search_short(
+    dialect: SearchDialect,
+    token: &str,
+    i: usize,
+    words: &[String],
+    state: &mut SearchParseState,
+) -> usize {
+    let chars: Vec<char> = token[1..].chars().collect();
+    let mut at = 0;
+    while at < chars.len() {
+        let letter = chars[at];
+        at += 1;
+        let Some((role, pattern_source)) = short_required(dialect, letter) else {
+            continue;
+        };
+        if at < chars.len() {
+            let attached: String = chars[at..].iter().collect();
+            note_search_arg(state, role, pattern_source, ArgValue::Attached(&attached));
+            return i;
+        }
+        if i + 1 < words.len() {
+            note_search_arg(state, role, pattern_source, ArgValue::Word(i + 1));
+            return i + 1;
+        }
+        if pattern_source {
+            state.saw_pattern_source = true;
+        }
+        return i;
+    }
+    i
+}
+
+/// ag/ack: `-e`/`--regexp` only. Missing `-A`/`-B` consumers stay false positives.
+fn apply_ag_ack_short(
+    token: &str,
+    i: usize,
+    words: &[String],
+    state: &mut SearchParseState,
+) -> usize {
+    let Some(rest) = token.strip_prefix("-e") else {
+        return i;
+    };
+    if rest.is_empty() {
+        if i + 1 < words.len() {
+            note_search_arg(state, OperandRole::Pattern, true, ArgValue::Word(i + 1));
+            return i + 1;
+        }
+        state.saw_pattern_source = true;
+        return i;
+    }
+    state.saw_pattern_source = true;
+    i
+}
+
+fn note_search_arg(
+    state: &mut SearchParseState,
+    role: OperandRole,
+    pattern_source: bool,
+    value: ArgValue<'_>,
+) {
+    if pattern_source {
+        state.saw_pattern_source = true;
+    }
+    match (role, value) {
+        (OperandRole::Pattern, ArgValue::Word(idx)) => state.pattern_word_indexes.push(idx),
+        (OperandRole::ReadFile, ArgValue::Attached(text)) => {
+            state.attached_read_files.push(text.to_owned());
+        }
+        _ => {}
+    }
+}
+
+fn long_kind(dialect: SearchDialect, name: &str) -> LongKind {
+    match dialect {
+        SearchDialect::Grep => match name {
+            "regexp" => LongKind::Required {
+                role: OperandRole::Pattern,
+                pattern_source: true,
+            },
+            "file" => LongKind::Required {
+                role: OperandRole::ReadFile,
+                pattern_source: true,
+            },
+            "exclude-from" => LongKind::Required {
+                role: OperandRole::ReadFile,
+                pattern_source: false,
+            },
+            "after-context" | "before-context" | "context" | "max-count" | "label"
+            | "binary-files" | "directories" | "devices" | "include" | "exclude"
+            | "exclude-dir" | "group-separator" => LongKind::Required {
+                role: OperandRole::Other,
+                pattern_source: false,
+            },
+            _ => LongKind::Flag,
+        },
+        SearchDialect::Rg => match name {
+            "regexp" => LongKind::Required {
+                role: OperandRole::Pattern,
+                pattern_source: true,
+            },
+            "file" => LongKind::Required {
+                role: OperandRole::ReadFile,
+                pattern_source: true,
+            },
+            "ignore-file" => LongKind::Required {
+                role: OperandRole::ReadFile,
+                pattern_source: false,
+            },
+            "after-context"
+            | "before-context"
+            | "context"
+            | "color"
+            | "colors"
+            | "context-separator"
+            | "encoding"
+            | "engine"
+            | "field-context-separator"
+            | "field-match-separator"
+            | "glob"
+            | "iglob"
+            | "max-columns"
+            | "max-count"
+            | "max-depth"
+            | "path-separator"
+            | "pre"
+            | "pre-glob"
+            | "replace"
+            | "sort"
+            | "sortr"
+            | "threads"
+            | "type"
+            | "type-add"
+            | "type-clear"
+            | "type-not" => LongKind::Required {
+                role: OperandRole::Other,
+                pattern_source: false,
+            },
+            "files" | "type-list" => LongKind::PathsOnly,
+            _ => LongKind::Flag,
+        },
+        SearchDialect::AgAck => match name {
+            "regexp" => LongKind::Required {
+                role: OperandRole::Pattern,
+                pattern_source: true,
+            },
+            _ => LongKind::Flag,
+        },
+    }
+}
+
+/// Short options that take a value. Letters not listed do not consume the next word.
+fn short_required(dialect: SearchDialect, letter: char) -> Option<(OperandRole, bool)> {
+    match dialect {
+        SearchDialect::Grep => match letter {
+            'e' => Some((OperandRole::Pattern, true)),
+            'f' => Some((OperandRole::ReadFile, true)),
+            'A' | 'B' | 'C' | 'D' | 'd' | 'm' => Some((OperandRole::Other, false)),
+            _ => None,
+        },
+        SearchDialect::Rg => match letter {
+            'e' => Some((OperandRole::Pattern, true)),
+            'f' => Some((OperandRole::ReadFile, true)),
+            'A' | 'B' | 'C' | 'E' | 'M' | 'T' | 'g' | 'j' | 'm' | 'r' | 't' => {
+                Some((OperandRole::Other, false))
+            }
+            _ => None,
+        },
+        SearchDialect::AgAck => None,
+    }
 }
 
 /// File operands implied by path-moving commands.
@@ -1214,9 +1595,45 @@ fn shell_arg_is_ambiguous(token: &str) -> bool {
     token.contains('*') || token.contains('?') || token.contains('[')
 }
 
+/// Unquoted `*`, `?`, or `[` in a shell word. Quoted and backslash-escaped metacharacters do not count.
+fn unquoted_shell_glob(raw: &str) -> bool {
+    let mut chars = raw.chars();
+    let mut quote = None;
+    while let Some(ch) = chars.next() {
+        match (quote, ch) {
+            (None, '\'' | '"') => quote = Some(ch),
+            (Some(open), close) if open == close => quote = None,
+            (None, '\\') => {
+                chars.next();
+            }
+            (None, '*' | '?' | '[') => return true,
+            _ => {}
+        }
+    }
+    false
+}
+
+/// Pathname expansion applies to unquoted words and to unquoted pieces of a concatenation.
+fn operand_shell_glob(node: Node<'_>, src: &str) -> bool {
+    match node.kind() {
+        "word" | "number" | "concatenation" => node
+            .utf8_text(src.as_bytes())
+            .is_ok_and(|raw| unquoted_shell_glob(raw)),
+        _ => false,
+    }
+}
+
 /// A recursive directory search can't pin its operands, so it must prompt.
-/// `rg`/`ag`/`ack` recurse given no path or a directory operand (`candidates[0]` is the pattern); grep only with `-r`/`-R`.
-fn shell_reader_can_recurse(program: &str, words: &[String], candidates: &[&str]) -> bool {
+/// `rg`/`ag`/`ack` recurse given no path or a directory operand.
+/// Pattern words are not paths, so an attached `--regexp=.env` still counts a later file as the path.
+/// grep only with `-r`/`-R`.
+fn shell_reader_can_recurse(
+    program: &str,
+    words: &[String],
+    candidates: &[&str],
+    candidate_indexes: &[usize],
+    pattern_word_indexes: &[usize],
+) -> bool {
     let grep_recursive = matches!(program, "grep" | "egrep" | "fgrep")
         && words.iter().any(|word| {
             word == "--recursive"
@@ -1225,8 +1642,14 @@ fn shell_reader_can_recurse(program: &str, words: &[String], candidates: &[&str]
                     && !word.starts_with("--")
                     && (word.contains('r') || word.contains('R')))
         });
-    let searches_dir = matches!(program, "rg" | "ag" | "ack")
-        && (candidates.len() <= 1 || candidates.iter().skip(1).any(|c| is_directory_operand(c)));
+    let has_path = candidate_indexes
+        .iter()
+        .any(|idx| !pattern_word_indexes.contains(idx));
+    let path_is_dir = candidate_indexes
+        .iter()
+        .zip(candidates)
+        .any(|(idx, token)| !pattern_word_indexes.contains(idx) && is_directory_operand(token));
+    let searches_dir = matches!(program, "rg" | "ag" | "ack") && (!has_path || path_is_dir);
     grep_recursive || searches_dir
 }
 
@@ -1934,6 +2357,116 @@ mod tests {
                 "expected deny for {cmd}"
             );
         }
+    }
+
+    /// A grep/rg/ag pattern is not a path, quoted or not. File operands and recursion still gate.
+    #[test]
+    fn quoted_grep_patterns_are_not_file_operands() {
+        let policy = compiled(vec![file_rule(
+            RuleAction::Deny,
+            ToolFilter::Read,
+            "**/.env",
+        )]);
+        for cmd in [
+            r#"grep ".env" README.md"#,
+            "grep '.env' README.md",
+            "grep .env README.md",
+            "grep -e .env README.md",
+            "grep -e.env README.md",
+            "grep --regexp .env README.md",
+            "grep --regexp=.env README.md",
+            "grep -A 2 .env README.md",
+            "grep -A2 .env README.md",
+            "grep -C 2 .env README.md",
+            "grep -m 1 .env README.md",
+            "grep -nH .env README.md",
+            "grep -- .env README.md",
+            r#"grep "foo*" README.md"#,
+            r#"egrep ".env" README.md"#,
+            r#"zgrep ".env" README.md"#,
+            r#"rg "foo*" README.md"#,
+            "rg .env README.md",
+            "rg -e .env README.md",
+            "rg --regexp=.env README.md",
+            "rg --regexp .env README.md",
+            "ag --regexp=.env README.md",
+            "rg --max-depth 1 .env README.md",
+            "ag .env README.md",
+            "ag -e .env README.md",
+            "ack --regexp .env README.md",
+            "grep .env",
+        ] {
+            let decision = policy.evaluate_shell_file_access(cmd, cwd());
+            assert!(
+                decision.is_none(),
+                "pattern must not force a prompt: {cmd} -> {decision:?}"
+            );
+        }
+        for cmd in [
+            r#"grep -r "foo*" ."#,
+            r#"rg "foo*" ."#,
+            r#"rg "foo*""#,
+            r#"rg ".env""#,
+            "rg --regexp=.env",
+            "rg --regexp=.env .",
+            r#"cat "*.env""#,
+            // Unquoted metacharacters can expand before grep runs.
+            "grep foo* README.md",
+            "rg foo* README.md",
+            "grep *.env README.md",
+        ] {
+            let decision = policy.evaluate_shell_file_access(cmd, cwd());
+            assert!(
+                matches!(decision, Some(Decision::Ask)),
+                "recursion or a real glob path must still ask: {cmd} -> {decision:?}"
+            );
+        }
+        for cmd in [
+            r#"grep ".env" .env"#,
+            "grep .env .env",
+            "grep -e .env .env",
+            "grep --regexp .env .env",
+            "grep -f .env README.md",
+            "grep --file=.env README.md",
+            "grep -f.env README.md",
+            "grep --exclude-from .env pattern README.md",
+            "grep --exclude-from=.env pattern README.md",
+            "grep -A 2 pattern .env",
+            "grep . .env",
+            "ag FAKE .env",
+            "zgrep FAKE .env",
+            "rg -f .env README.md",
+            "rg --file=.env README.md",
+            "rg --ignore-file .env pattern README.md",
+            "rg --ignore-file=.env pattern README.md",
+            "rg --files .env",
+        ] {
+            let decision = policy.evaluate_shell_file_access(cmd, cwd());
+            assert!(
+                matches!(decision, Some(Decision::Reject(_))),
+                "file operand must still deny: {cmd} -> {decision:?}"
+            );
+        }
+
+        // Same spelling for the pattern and the file: only the file index is checked.
+        let secret = compiled(vec![file_rule(
+            RuleAction::Deny,
+            ToolFilter::Read,
+            "**/secret",
+        )]);
+        assert!(
+            secret
+                .evaluate_shell_file_access("grep secret README.md", cwd())
+                .is_none(),
+            "the pattern `secret` is not a file"
+        );
+        assert!(
+            matches!(
+                secret.evaluate_shell_file_access("grep secret secret", cwd()),
+                Some(Decision::Reject(_))
+            ),
+            "the file operand `secret` still denies when the pattern is the same word"
+        );
     }
 
     #[test]

@@ -1600,7 +1600,7 @@ Refresh these numbers at the end of a session.
 
 Catalog rows: 1287. Pending: 297. Skipped: 10. Done: 759. Already: 122. Deferred: 99.
 
-**Next:** `v95-x02`.
+**Next:** `v95-x03`.
 
 ## Waves
 
@@ -2462,7 +2462,7 @@ id | status | wave | kind | flag | covered | note
 - v94-x05 | done | W3 | Bug Fixes |  |  | **`--sandbox disabled`** now starts a session without confinement when no custom profile of that name exists.
 - v94-x06 | done | W3 | Bug Fixes |  |  | **Shell permission prompts** after an "Always allow" now start the cursor on "Yes, proceed" instead of the command-specific row.
 - v95-x01 | done | W3 | Bug Fixes |  |  | **Approval prompts** now handle narrow or short terminal windows without letting hidden options be chosen by accident.
-- v95-x02 | pending | W3 | Bug Fixes |  |  | **Quoted grep patterns** no longer trigger unnecessary permission prompts.
+- v95-x02 | done | W3 | Bug Fixes |  |  | **Quoted grep patterns** no longer trigger unnecessary permission prompts.
 - v95-x03 | pending | W3 | Bug Fixes |  |  | **Permission prompts** no longer treat a number inside typed text, or Enter right after a number key, as an answer.
 - v95-x04 | pending | W3 | Bug Fixes |  |  | **Approving a plan** keeps the permission mode you entered plan from, including Auto-review, instead of switching to ask.
 - v97-f02 | pending | W3 | Features |  |  | **`grok --sandbox enabled`** now starts the workspace sandbox.
