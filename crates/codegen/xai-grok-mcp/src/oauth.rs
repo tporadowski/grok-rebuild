@@ -12,6 +12,14 @@ use crate::rmcp::transport::auth::{
 
 const MCP_OAUTH_CLIENT_NAME: &str = "Grok";
 
+/// Client ID Metadata Document published for this client.
+/// An authorization server that sets `client_id_metadata_document_supported`
+/// accepts the URL itself as `client_id` and fetches the document.
+const MCP_OAUTH_CLIENT_METADATA_URL: &str = "https://grok.com/oauth/mcp-client.json";
+
+/// Loopback redirect listed in [`MCP_OAUTH_CLIENT_METADATA_URL`].
+const MCP_OAUTH_CLIENT_METADATA_CALLBACK_PORT: u16 = 8787;
+
 #[cfg(debug_assertions)]
 const CONSENT_URL_FILE_ENV: &str = "GROK_TEST_MCP_CONSENT_URL_FILE";
 
@@ -243,13 +251,43 @@ async fn run_browser_auth_flow(
     byo_config: Option<&McpOAuthConfig>,
     readiness: Option<OauthReadiness>,
 ) -> Result<(), String> {
-    if try_token_refresh(server_name, auth_manager, readiness).await {
+    let readiness = match readiness {
+        Some(readiness) => readiness,
+        None => {
+            let mut mgr = auth_manager.lock().await;
+            ensure_oauth_ready(server_name, &mut mgr).await
+        }
+    };
+    if try_token_refresh(server_name, auth_manager, readiness.hydrated).await {
         return Ok(());
     }
 
-    let (listener, redirect_uri) = bind_loopback_callback(byo_config).await?;
-    let auth_url =
-        build_authorization_url(server_name, auth_manager, byo_config, &redirect_uri).await?;
+    let prefer_client_metadata = readiness.supports_client_metadata_documents
+        && byo_config
+            .and_then(|config| config.client_id.as_deref())
+            .is_none();
+    let (listener, redirect_uri, use_client_metadata) =
+        match bind_loopback_callback(byo_config, prefer_client_metadata).await {
+            Ok((listener, redirect_uri)) => (listener, redirect_uri, prefer_client_metadata),
+            Err(err) if prefer_client_metadata && readiness.has_registration_endpoint => {
+                tracing::warn!(
+                    server = server_name,
+                    error = %err,
+                    "client metadata callback port is busy; using dynamic client registration"
+                );
+                let (listener, redirect_uri) = bind_loopback_callback(byo_config, false).await?;
+                (listener, redirect_uri, false)
+            }
+            Err(err) => return Err(err),
+        };
+    let auth_url = build_authorization_url(
+        server_name,
+        auth_manager,
+        byo_config,
+        use_client_metadata,
+        &redirect_uri,
+    )
+    .await?;
     let token_before_browser = stored_access_token(server_name, server_url).await;
 
     open_consent_browser(server_name, &auth_url);
@@ -282,16 +320,12 @@ async fn stored_access_token(server_name: &str, server_url: &str) -> Option<Stri
 async fn try_token_refresh(
     server_name: &str,
     auth_manager: &Arc<Mutex<AuthorizationManager>>,
-    readiness: Option<OauthReadiness>,
+    hydrated: bool,
 ) -> bool {
-    let mut mgr = auth_manager.lock().await;
-    let hydrated = match readiness {
-        Some(r) => r.hydrated,
-        None => ensure_oauth_ready(server_name, &mut mgr).await.hydrated,
-    };
     if !hydrated {
         return false;
     }
+    let mgr = auth_manager.lock().await;
     match mgr.refresh_token().await {
         Ok(_) => {
             tracing::info!(
@@ -317,6 +351,24 @@ pub(crate) struct OauthReadiness {
     pub(crate) discovery: Result<(), AuthError>,
     /// Whether the oauth client got hydrated from the credential store.
     pub(crate) hydrated: bool,
+    /// The discovered server advertises `client_id_metadata_document_supported`.
+    supports_client_metadata_documents: bool,
+    /// The discovered server advertises `registration_endpoint`.
+    has_registration_endpoint: bool,
+}
+
+fn authorization_server_supports_client_metadata_documents(
+    metadata: &AuthorizationMetadata,
+) -> bool {
+    metadata
+        .additional_fields
+        .get("client_id_metadata_document_supported")
+        .and_then(|value| value.as_bool())
+        == Some(true)
+}
+
+fn client_metadata_redirect_uri() -> String {
+    format!("http://127.0.0.1:{MCP_OAUTH_CLIENT_METADATA_CALLBACK_PORT}/callback")
 }
 
 /// The one prelude to `refresh_token`: bounded discovery (degrading to held metadata), then hydrate the oauth client from the store.
@@ -325,8 +377,13 @@ pub(crate) async fn ensure_oauth_ready(
     server_name: &str,
     mgr: &mut AuthorizationManager,
 ) -> OauthReadiness {
+    let mut supports_client_metadata_documents = false;
+    let mut has_registration_endpoint = false;
     let discovery = match discover_metadata_bounded(mgr).await {
         Ok(metadata) => {
+            supports_client_metadata_documents =
+                authorization_server_supports_client_metadata_documents(&metadata);
+            has_registration_endpoint = metadata.registration_endpoint.is_some();
             mgr.set_metadata(metadata);
             Ok(())
         }
@@ -354,17 +411,33 @@ pub(crate) async fn ensure_oauth_ready(
     OauthReadiness {
         discovery,
         hydrated,
+        supports_client_metadata_documents,
+        has_registration_endpoint,
     }
 }
 
 async fn bind_loopback_callback(
     byo_config: Option<&McpOAuthConfig>,
+    client_metadata_document: bool,
 ) -> Result<(tokio::net::TcpListener, String), String> {
-    let requested_port = byo_config.and_then(|b| b.callback_port).unwrap_or(0);
+    let requested_port = if client_metadata_document {
+        MCP_OAUTH_CLIENT_METADATA_CALLBACK_PORT
+    } else {
+        byo_config.and_then(|b| b.callback_port).unwrap_or(0)
+    };
     let listener =
         tokio::net::TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], requested_port)))
             .await
-            .map_err(|e| format!("Failed to bind loopback port {requested_port}: {e}"))?;
+            .map_err(|e| {
+                if client_metadata_document {
+                    format!(
+                        "MCP sign-in needs port {requested_port} for the client metadata document redirect ({}) : {e}",
+                        client_metadata_redirect_uri()
+                    )
+                } else {
+                    format!("Failed to bind loopback port {requested_port}: {e}")
+                }
+            })?;
     let port = listener
         .local_addr()
         .map_err(|e| format!("Failed to get loopback port: {e}"))?
@@ -377,6 +450,7 @@ async fn build_authorization_url(
     server_name: &str,
     auth_manager: &Arc<Mutex<AuthorizationManager>>,
     byo_config: Option<&McpOAuthConfig>,
+    client_metadata_document: bool,
     redirect_uri: &str,
 ) -> Result<String, String> {
     let byo_scopes: Vec<String> = byo_config
@@ -400,6 +474,28 @@ async fn build_authorization_url(
         config.client_secret = byo.client_secret.clone();
         mgr.configure_client(config)
             .map_err(|e| format!("Failed to configure BYO client: {e}"))?;
+    } else if client_metadata_document {
+        let published = client_metadata_redirect_uri();
+        if redirect_uri != published {
+            return Err(format!(
+                "client metadata document redirect must be {published}"
+            ));
+        }
+        tracing::info!(
+            server = server_name,
+            client_id = MCP_OAUTH_CLIENT_METADATA_URL,
+            "Using Grok client metadata document"
+        );
+        scopes = if byo_scopes.is_empty() {
+            mgr.select_scopes(None, &[])
+        } else {
+            byo_scopes
+        };
+        let config =
+            OAuthClientConfig::new(MCP_OAUTH_CLIENT_METADATA_URL, redirect_uri.to_string())
+                .with_scopes(scopes.clone());
+        mgr.configure_client(config)
+            .map_err(|e| format!("Failed to configure client metadata document: {e}"))?;
     } else {
         scopes = if byo_scopes.is_empty() {
             mgr.select_scopes(None, &[])
@@ -865,5 +961,353 @@ mod tests {
 
     fn urlencoding_encode(s: &str) -> String {
         s.replace(':', "%3A").replace('/', "%2F")
+    }
+
+    fn query_param(url: &str, key: &str) -> Result<String, String> {
+        url::Url::parse(url)
+            .map_err(|err| err.to_string())?
+            .query_pairs()
+            .find(|(name, _)| name == key)
+            .map(|(_, value)| value.into_owned())
+            .ok_or_else(|| format!("missing {key} in {url}"))
+    }
+
+    fn metadata_with_client_documents(
+        supported: bool,
+        registration_endpoint: Option<&str>,
+    ) -> AuthorizationMetadata {
+        let mut meta = AuthorizationMetadata::default();
+        meta.authorization_endpoint = "https://auth.example.com/authorize".to_string();
+        meta.token_endpoint = "https://auth.example.com/token".to_string();
+        meta.issuer = Some(TEST_ISSUER.to_string());
+        meta.response_types_supported = Some(vec!["code".to_string()]);
+        meta.code_challenge_methods_supported = Some(vec!["S256".to_string()]);
+        meta.registration_endpoint = registration_endpoint.map(str::to_string);
+        meta.additional_fields.insert(
+            "client_id_metadata_document_supported".to_string(),
+            serde_json::json!(supported),
+        );
+        meta
+    }
+
+    async fn manager_with(meta: AuthorizationMetadata) -> Arc<Mutex<AuthorizationManager>> {
+        let mut mgr = AuthorizationManager::new("http://127.0.0.1/mcp")
+            .await
+            .unwrap();
+        mgr.set_metadata(meta);
+        Arc::new(Mutex::new(mgr))
+    }
+
+    #[tokio::test]
+    async fn authorization_url_uses_client_metadata_document_without_dynamic_registration() {
+        let published = "http://127.0.0.1:8787/callback";
+        let mgr = manager_with(metadata_with_client_documents(true, None)).await;
+        let url = build_authorization_url("v99-x01", &mgr, None, true, published)
+            .await
+            .unwrap();
+        assert_eq!(
+            query_param(&url, "client_id").unwrap(),
+            "https://grok.com/oauth/mcp-client.json"
+        );
+        assert_eq!(query_param(&url, "redirect_uri").unwrap(), published);
+
+        // A live registration endpoint must not be contacted when the document is used.
+        let mgr = manager_with(metadata_with_client_documents(
+            true,
+            Some("http://127.0.0.1:1/register"),
+        ))
+        .await;
+        let url = build_authorization_url("v99-x01", &mgr, None, true, published)
+            .await
+            .unwrap();
+        assert_eq!(
+            query_param(&url, "client_id").unwrap(),
+            "https://grok.com/oauth/mcp-client.json"
+        );
+
+        let mgr = manager_with(metadata_with_client_documents(false, None)).await;
+        let err =
+            build_authorization_url("v99-x01", &mgr, None, false, "http://127.0.0.1:9/callback")
+                .await
+                .unwrap_err();
+        assert!(err.contains("Dynamic client registration"), "{err}");
+
+        let byo = McpOAuthConfig {
+            client_id: Some("pre-registered".to_string()),
+            client_secret: None,
+            scopes: None,
+            callback_port: None,
+        };
+        let mgr = manager_with(metadata_with_client_documents(true, None)).await;
+        let url = build_authorization_url("v99-x01", &mgr, Some(&byo), true, published)
+            .await
+            .unwrap();
+        assert_eq!(query_param(&url, "client_id").unwrap(), "pre-registered");
+
+        let mgr = manager_with(metadata_with_client_documents(true, None)).await;
+        let err =
+            build_authorization_url("v99-x01", &mgr, None, true, "http://127.0.0.1:9/callback")
+                .await
+                .unwrap_err();
+        assert!(err.contains(published), "{err}");
+    }
+
+    const CONSENT_URL_ENV: &str = "GROK_TEST_MCP_CONSENT_URL_FILE";
+
+    struct ConsentFile {
+        path: std::path::PathBuf,
+    }
+
+    impl ConsentFile {
+        fn arm() -> Self {
+            let path = std::env::temp_dir().join(format!(
+                "grok-mcp-consent-{}-{}",
+                std::process::id(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .expect("clock")
+                    .as_nanos()
+            ));
+            // SAFETY: cleared in Drop. This test is the only reader of the consent-url var.
+            unsafe { std::env::set_var(CONSENT_URL_ENV, &path) };
+            Self { path }
+        }
+
+        fn reset(&self) {
+            let _ = std::fs::remove_file(&self.path);
+        }
+    }
+
+    impl Drop for ConsentFile {
+        fn drop(&mut self) {
+            // SAFETY: pairs with the set in `arm`.
+            unsafe { std::env::remove_var(CONSENT_URL_ENV) };
+            let _ = std::fs::remove_file(&self.path);
+        }
+    }
+
+    async fn serve_authorization_server(
+        client_metadata_documents: bool,
+        registration: bool,
+    ) -> (String, Arc<std::sync::atomic::AtomicUsize>) {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        use axum::response::IntoResponse as _;
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let registration_hits = Arc::new(AtomicUsize::new(0));
+        let hits = Arc::clone(&registration_hits);
+        let mut metadata = serde_json::json!({
+            "issuer": format!("http://{addr}/mcp"),
+            "authorization_endpoint": format!("http://{addr}/authorize"),
+            "token_endpoint": format!("http://{addr}/token"),
+            "response_types_supported": ["code"],
+            "code_challenge_methods_supported": ["S256"],
+            "client_id_metadata_document_supported": client_metadata_documents,
+        });
+        if registration {
+            metadata.as_object_mut().expect("metadata object").insert(
+                "registration_endpoint".to_string(),
+                serde_json::json!(format!("http://{addr}/register")),
+            );
+        }
+        let app = axum::Router::new().fallback(move |req: axum::extract::Request| {
+            let hits = Arc::clone(&hits);
+            let metadata = metadata.clone();
+            async move {
+                let path = req.uri().path().to_string();
+                if path.contains("oauth-authorization-server") {
+                    return axum::Json(metadata).into_response();
+                }
+                if path == "/token" {
+                    return axum::http::Response::builder()
+                        .status(200)
+                        .header("content-type", "application/json")
+                        .body(axum::body::Body::from(
+                            r#"{"access_token":"at-ok","token_type":"Bearer","expires_in":3600,"refresh_token":"rt-ok"}"#,
+                        ))
+                        .unwrap()
+                        .into_response();
+                }
+                if path == "/register" {
+                    hits.fetch_add(1, Ordering::SeqCst);
+                    return axum::Json(serde_json::json!({
+                        "client_id": "dcr-client",
+                        "redirect_uris": ["http://127.0.0.1/callback"],
+                    }))
+                    .into_response();
+                }
+                axum::http::StatusCode::NOT_FOUND.into_response()
+            }
+        });
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+        (format!("http://{addr}/mcp"), registration_hits)
+    }
+
+    async fn complete_callback(auth_url: &str) -> Result<(), String> {
+        let redirect = query_param(auth_url, "redirect_uri")?;
+        let state = query_param(auth_url, "state")?;
+        let mut callback = url::Url::parse(&redirect).map_err(|err| err.to_string())?;
+        callback
+            .query_pairs_mut()
+            .append_pair("code", "auth-code")
+            .append_pair("state", &state);
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            match reqwest::get(callback.clone()).await {
+                Ok(resp) if resp.status().is_success() => {
+                    let body = resp.text().await.unwrap_or_default();
+                    if body.contains("Authorization Complete") {
+                        return Ok(());
+                    }
+                    return Err(format!("unexpected callback body: {body}"));
+                }
+                Ok(resp) => {
+                    if tokio::time::Instant::now() >= deadline {
+                        return Err(format!("callback status {}", resp.status()));
+                    }
+                }
+                Err(err) => {
+                    if tokio::time::Instant::now() >= deadline {
+                        return Err(format!("callback not accepted: {err}"));
+                    }
+                }
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    }
+
+    async fn drive_sign_in(
+        server_url: String,
+        byo: Option<McpOAuthConfig>,
+        consent: &ConsentFile,
+    ) -> Result<String, String> {
+        consent.reset();
+        let mgr = Arc::new(Mutex::new(
+            AuthorizationManager::new(server_url.as_str())
+                .await
+                .expect("authorization manager"),
+        ));
+        let mut flow = tokio::spawn(async move {
+            run_browser_auth_flow("v99-x01", &server_url, &mgr, byo.as_ref(), None).await
+        });
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(15);
+        let url = loop {
+            if let Ok(text) = std::fs::read_to_string(&consent.path) {
+                if let Some(line) = text.lines().rev().find(|line| line.starts_with("http")) {
+                    break line.to_string();
+                }
+            }
+            if flow.is_finished() {
+                return match flow.await {
+                    Ok(Err(err)) => Err(err),
+                    Ok(Ok(())) => {
+                        Err("sign-in finished before a consent URL was written".to_string())
+                    }
+                    Err(err) => Err(format!("sign-in task failed: {err}")),
+                };
+            }
+            if tokio::time::Instant::now() >= deadline {
+                flow.abort();
+                return Err("timed out waiting for the consent URL".to_string());
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        };
+        complete_callback(&url).await?;
+        match tokio::time::timeout(std::time::Duration::from_secs(15), &mut flow).await {
+            Ok(Ok(Ok(()))) => Ok(url),
+            Ok(Ok(Err(err))) => Err(err),
+            Ok(Err(err)) => Err(format!("sign-in task failed: {err}")),
+            Err(_) => {
+                flow.abort();
+                Err(format!("timed out finishing sign-in for {url}"))
+            }
+        }
+    }
+
+    async fn bind_published_port() -> tokio::net::TcpListener {
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(2);
+        loop {
+            match tokio::net::TcpListener::bind("127.0.0.1:8787").await {
+                Ok(listener) => return listener,
+                Err(err) => {
+                    if tokio::time::Instant::now() >= deadline {
+                        panic!("port 8787 stayed busy: {err}");
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                }
+            }
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn client_metadata_sign_in_uses_the_published_redirect() {
+        use std::sync::atomic::Ordering;
+
+        let (listener, redirect) = bind_loopback_callback(None, true).await.unwrap();
+        assert_eq!(redirect, "http://127.0.0.1:8787/callback");
+        assert_eq!(listener.local_addr().unwrap().port(), 8787);
+        let busy = bind_loopback_callback(None, true).await.unwrap_err();
+        assert!(busy.contains("8787"), "{busy}");
+        assert!(busy.contains("http://127.0.0.1:8787/callback"), "{busy}");
+        drop(listener);
+
+        let consent = ConsentFile::arm();
+
+        let (server_url, hits) = serve_authorization_server(true, true).await;
+        let url = drive_sign_in(server_url, None, &consent)
+            .await
+            .expect("client metadata sign-in");
+        assert_eq!(
+            query_param(&url, "client_id").unwrap(),
+            "https://grok.com/oauth/mcp-client.json"
+        );
+        assert_eq!(
+            query_param(&url, "redirect_uri").unwrap(),
+            "http://127.0.0.1:8787/callback"
+        );
+        assert_eq!(
+            hits.load(Ordering::SeqCst),
+            0,
+            "the document is preferred over dynamic registration"
+        );
+
+        let held = bind_published_port().await;
+        let (server_url, hits) = serve_authorization_server(true, false).await;
+        let mgr = Arc::new(Mutex::new(
+            AuthorizationManager::new(&server_url).await.unwrap(),
+        ));
+        let err = run_browser_auth_flow("v99-x01-busy", &server_url, &mgr, None, None)
+            .await
+            .expect_err("published port is the only registration method");
+        assert!(err.contains("8787"), "{err}");
+        assert!(err.contains("http://127.0.0.1:8787/callback"), "{err}");
+        assert_eq!(hits.load(Ordering::SeqCst), 0);
+
+        let (server_url, hits) = serve_authorization_server(true, true).await;
+        let url = drive_sign_in(server_url, None, &consent)
+            .await
+            .expect("dynamic registration fallback");
+        assert_eq!(query_param(&url, "client_id").unwrap(), "dcr-client");
+        let fallback_redirect = query_param(&url, "redirect_uri").unwrap();
+        assert!(!fallback_redirect.contains(":8787/"), "{fallback_redirect}");
+        assert!(hits.load(Ordering::SeqCst) >= 1);
+        drop(held);
+
+        let (server_url, hits) = serve_authorization_server(true, true).await;
+        let byo = McpOAuthConfig {
+            client_id: Some("pre-registered".to_string()),
+            client_secret: None,
+            scopes: None,
+            callback_port: None,
+        };
+        let url = drive_sign_in(server_url, Some(byo), &consent)
+            .await
+            .expect("pre-registered client");
+        assert_eq!(query_param(&url, "client_id").unwrap(), "pre-registered");
+        assert_eq!(hits.load(Ordering::SeqCst), 0);
     }
 }

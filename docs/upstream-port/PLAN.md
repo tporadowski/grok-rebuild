@@ -56,6 +56,10 @@ Never decompile the official `grok` binary and never paste recovered pseudocode 
 
 Append new entries as `D-019`, `D-020`, and so on. Do not renumber.
 
+### D-394 — MCP sign-in uses Grok's client metadata document when the server asks for one
+
+`v99-x01`. When authorization-server metadata sets `client_id_metadata_document_supported` and the server has no configured `oauth_client_id`, sign-in uses `https://grok.com/oauth/mcp-client.json` as the `client_id` and binds `http://127.0.0.1:8787/callback`, the loopback redirect that document lists. A pre-registered `oauth_client_id` still wins. A server that does not advertise the flag still uses dynamic client registration and an ephemeral loopback port. If port 8787 is busy and the server also advertises `registration_endpoint`, sign-in falls back to dynamic registration. If 8787 is busy and that is the only registration method, sign-in reports that the published redirect port is in use.
+
 ### D-393 — Retry prompts stay in the stashed transcript during reconnect
 
 `v99-x04`. While a reconnect reload window is open, the turn-start shim still adopts the running prompt (`current_prompt_id`, turn boundary, prompt ack) and clears the user-echo skip. It does not push a user-prompt row, follow a new turn, or store an `in_flight_prompt` for a staging entry that the stash already holds. A live `UserMessageChunk` in that window is dropped when its text equals a non-interjection user prompt in the stash, or when its `promptId` equals the prompt id already current. Replayed chunks paint into the rebuild. A live user message with different text and a different prompt id paints and stays on the cursor-tail merge. The guard is `session_reload`, so a fresh session load that only sets `loading_replay` still paints its user prompt.
@@ -1732,7 +1736,7 @@ Refresh these numbers at the end of a session.
 
 Catalog rows: 1287. Pending: 255. Skipped: 10. Done: 799. Already: 124. Deferred: 99.
 
-**Next:** `v99-x01`.
+**Next:** `v99-x03`.
 
 ## Waves
 
@@ -2555,7 +2559,7 @@ id | status | wave | kind | flag | covered | note
 - v94-x10 | deferred | W12 | Bug Fixes |  |  | **MCP server sign-in** in the /mcps panel now reruns a configured headers helper when one is available, instead of always starting OAuth.
 - v97-f05 | done | W12 | Features |  |  | **`NODE_EXTRA_CA_CERTS`** is now used to trust extra CA certificates for HTTPS and MCP connections.
 - v98-x01 | done | W12 | Bug Fixes |  |  | **MCP sign-in URLs** are now easier to copy when running over SSH or inside tmux.
-- v99-x01 | pending | W12 | Bug Fixes |  |  | **MCP server sign-in** now works with servers that only support client metadata documents.
+- v99-x01 | done | W12 | Bug Fixes |  |  | **MCP server sign-in** now works with servers that only support client metadata documents.
 - v100-x08 | pending | W12 | Bug Fixes |  |  | **MCP sign-in** continues when the saved credential store cannot be read.
 - v102-x05 | pending | W12 | Bug Fixes |  |  | **The MCP startup chip** is no longer shown in the top row. `/mcps` still lists each server.
 - v104-x02 | pending | W12 | Bug Fixes |  |  | **`grok inspect`** and **`grok mcp doctor`** now name servers from `~/.cursor/mcp.json` or a project's `.cursor/mcp.json`, and doctor quotes a working `--trust` command.
