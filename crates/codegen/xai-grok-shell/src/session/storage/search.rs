@@ -235,4 +235,131 @@ mod tests {
         assert_eq!(session.cwd, "/workspace");
         assert_eq!(session.updated_at_unix, summary.updated_at.timestamp());
     }
+
+    /// A fork copied onto disk is not told to the live index. A later process
+    /// rebuilds from the store, and content search has to return that fork.
+    #[tokio::test]
+    async fn restart_search_finds_an_unused_fork() {
+        let _search_on = xai_grok_test_support::EnvGuard::unset("GROK_SESSION_SEARCH");
+        let root = tempfile::TempDir::new().unwrap();
+        let cwd = "/repo/unused-fork-search";
+        let needle = "zzforkneedleunused";
+        let parent_id = "parent-unused-fork";
+        let child_id = "child-unused-fork";
+
+        let storage = JsonlStorageAdapter::with_root(root.path().to_path_buf());
+        let parent = Info {
+            id: acp::SessionId::new(parent_id),
+            cwd: cwd.to_string(),
+        };
+        storage
+            .init_session(&parent, acp::ModelId::new("test-model"))
+            .await
+            .unwrap();
+        storage
+            .update_session_title(&parent, "Parent title words".to_string())
+            .await
+            .unwrap();
+        let notification = acp::SessionNotification::new(
+            parent.id.clone(),
+            acp::SessionUpdate::UserMessageChunk(acp::ContentChunk::new(acp::ContentBlock::Text(
+                acp::TextContent::new(needle.to_string()),
+            ))),
+        );
+        storage
+            .append_update(
+                &parent,
+                &super::super::SessionUpdate::Acp(Box::new(notification)),
+            )
+            .await
+            .unwrap();
+
+        let first = start_if_enabled(&crate::agent::config::Config::default());
+        let indexed = search_ids(&first, root.path(), needle, cwd).await;
+        assert!(
+            indexed.iter().any(|id| id == parent_id),
+            "precondition: the parent transcript is indexed, got {indexed:?}"
+        );
+        drop(first);
+
+        let forked = crate::session::fork::fork_session_in(
+            crate::session::ForkSessionRequest {
+                source_session_id: parent_id.to_string(),
+                source_cwd: cwd.to_string(),
+                new_cwd: cwd.to_string(),
+                new_session_id: Some(child_id.to_string()),
+                ..Default::default()
+            },
+            "test-agent",
+            None,
+            root.path(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(forked.updates_copied, 1);
+        let child = Info {
+            id: acp::SessionId::new(child_id),
+            cwd: cwd.to_string(),
+        };
+        let summary = storage.load_summary(&child).await.unwrap();
+        assert_eq!(summary.session_kind.as_deref(), Some("fork"));
+        assert_eq!(summary.parent_session_id.as_deref(), Some(parent_id));
+        assert!(summary.forked_at.is_some());
+        assert!(!summary.is_unused_optimistic_husk());
+
+        let restarted = start_if_enabled(&crate::agent::config::Config::default());
+        let found = search_rows(&restarted, root.path(), needle, cwd).await;
+        let child_row = found.iter().find(|row| row.session_id == child_id);
+        let Some(child_row) = child_row else {
+            panic!("content search after restart missed the unused fork, got {found:?}");
+        };
+        assert!(
+            child_row
+                .matched_fields
+                .iter()
+                .any(|field| field == "content"),
+            "the fork must match on the copied transcript, got {found:?}"
+        );
+    }
+
+    async fn search_ids(
+        index: &SearchIndex,
+        root: &std::path::Path,
+        query: &str,
+        cwd: &str,
+    ) -> Vec<String> {
+        search_rows(index, root, query, cwd)
+            .await
+            .into_iter()
+            .map(|row| row.session_id)
+            .collect()
+    }
+
+    async fn search_rows(
+        index: &SearchIndex,
+        root: &std::path::Path,
+        query: &str,
+        cwd: &str,
+    ) -> Vec<super::super::search_fts::SessionSearchRow> {
+        let req = SessionSearchRequest {
+            query: query.to_string(),
+            cwd: Some(cwd.to_string()),
+            limit: 20,
+            offset: 0,
+            include_content: true,
+        };
+        let mut last = Vec::new();
+        for _ in 0..20 {
+            let resp = execute_search(IndexDecision::settled(index), root, &req)
+                .await
+                .unwrap();
+            let bootstrapping = resp.bootstrapping;
+            last = resp.results;
+            if !bootstrapping {
+                return last;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+        last
+    }
 }

@@ -56,6 +56,12 @@ Never decompile the official `grok` binary and never paste recovered pseudocode 
 
 Append new entries as `D-019`, `D-020`, and so on. Do not renumber.
 
+### D-406 — Session content search finds an unused fork
+
+`v100-x06`. `fork_session_in` copies `updates.jsonl` and stamps `session_kind` `"fork"`, `parent_session_id`, and `forked_at`. That child is not an unused optimistic husk. The search source lists every non-hidden session, and a launch bootstrap reindexes that list even when a completed marker already exists. The query is scoped to the fork's working directory. The copied user text is the match.
+
+`restart_search_finds_an_unused_fork` indexes the parent, drops that process, forks without opening the child, and searches again. The child row matches on content.
+
 ### D-405 — Extra file links stay named
 
 `v100-x05`. `parse_prompt_with_skills` collects every `@` token in `collect_file_references` and reads each one. A meta-less resource link the typed text does not already name is copied into the query as `@path` and listed under Referenced resources. A file that cannot be read stays in that query and in that list, and it has no `<file_contents>` body. A readable file's body is attached once, with its path on the tag.
@@ -1820,7 +1826,7 @@ Refresh these numbers at the end of a session.
 
 Catalog rows: 1287. Pending: 237. Skipped: 10. Done: 809. Already: 128. Deferred: 103.
 
-**Next:** `v100-x06`.
+**Next:** `v100-x09`.
 
 ## Waves
 
@@ -2764,7 +2770,7 @@ id | status | wave | kind | flag | covered | note
 - v100-x02 | done | W2 | Bug Fixes |  |  | **`--add-dir`** works again in Grok Build 2.0, except when every folder shares one parent.
 - v100-x03 | already | W2 | Bug Fixes |  |  | **A forked session in Grok Build 2.0** keeps images, attached files, and code citations from the source prompts.
 - v100-x05 | already | W2 | Bug Fixes |  |  | **A prompt that links more files than the mention cap** names the links that were not checked, in Grok Build 2.0.
-- v100-x06 | pending | W2 | Bug Fixes |  |  | **Session content search** finds an unused fork after Grok restarts.
+- v100-x06 | already | W2 | Bug Fixes |  |  | **Session content search** finds an unused fork after Grok restarts.
 - v101-x01 | pending | W2 | Bug Fixes |  |  | **`/context` in Grok Build 2.0** lists the AGENTS.md and project rules files the session loaded.
 - v101-x02 | pending | W2 | Bug Fixes |  |  | **A queued prompt in Grok Build 2.0** opens on its own page when its turn starts, with that prompt at the top.
 - v101-x04 | pending | W2 | Bug Fixes |  |  | **After a reconnect in Grok Build 2.0, a held rewind** no longer leaves the wrong row selected or off the page.
