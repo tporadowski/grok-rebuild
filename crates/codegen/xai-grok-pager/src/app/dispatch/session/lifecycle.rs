@@ -983,7 +983,15 @@ pub(in crate::app::dispatch) fn leave_welcome_for_session(app: &mut AppView) -> 
     if !matches!(app.active_view, ActiveView::Welcome) || !app.session_startup_allowed() {
         return vec![];
     }
-    if !welcome_always_isolates(app) {
+    // Dashboard `/cd` moves `app.cwd` after the optimistic home session was created.
+    // Revealing that session would run the welcome message in the old folder.
+    // Skip it so `dispatch_new_session` drops the husk and opens one in the new folder.
+    let home_cwd_is_stale = app.home_session_agent.is_some_and(|id| {
+        app.agents
+            .get(&id)
+            .is_some_and(|agent| agent.session.cwd != app.cwd)
+    });
+    if !home_cwd_is_stale && !welcome_always_isolates(app) {
         reveal_home_session(app);
         if matches!(app.active_view, ActiveView::Agent(_)) {
             return vec![];

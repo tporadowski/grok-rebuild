@@ -847,6 +847,84 @@ fn welcome_enter_with_text_sends_prompt_and_leaves_home() {
         "the first prompt must be queued or still in the composer after reveal"
     );
 }
+
+/// Dashboard `/cd` updates `app.cwd` while the optimistic home session still has the old folder.
+/// The next welcome send must run in the new folder, not the one captured at startup.
+#[test]
+fn welcome_message_after_dashboard_cd_runs_in_the_new_folder() {
+    let mut app = test_app();
+    maybe_create_home_session(&mut app);
+    let home = app.home_session_agent.expect("home session");
+    let original = app.cwd.clone();
+    assert_eq!(
+        app.agents.get(&home).map(|agent| agent.session.cwd.clone()),
+        Some(original.clone())
+    );
+
+    open_dashboard(&mut app);
+    assert!(matches!(app.active_view, ActiveView::AgentDashboard));
+    let target = std::env::temp_dir().join(format!(
+        "grok-v95-x07-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&target).expect("temp dir");
+    let target = dunce::canonicalize(&target).unwrap_or(target);
+    let cd = dispatch(
+        Action::DashboardChangeLocation {
+            input: target.to_string_lossy().into_owned(),
+        },
+        &mut app,
+    );
+    assert!(
+        cd.iter()
+            .any(|effect| matches!(effect, Effect::SetWorkingDir { path } if path == &target)),
+        "dashboard /cd must move the working directory, got {cd:?}"
+    );
+    assert_eq!(app.cwd, target);
+    assert_eq!(
+        app.agents.get(&home).map(|agent| agent.session.cwd.clone()),
+        Some(original),
+        "the home session keeps its startup folder until the welcome message is sent"
+    );
+
+    let _ = dispatch(Action::ExitDashboard, &mut app);
+    assert!(matches!(app.active_view, ActiveView::Welcome));
+    app.welcome_prompt_focused = true;
+    app.welcome_prompt.set_text("hello from the new folder");
+    let outcome = app.handle_input(&key_event(KeyCode::Enter, KeyModifiers::NONE));
+    let InputOutcome::Action(Action::SendPrompt(text)) = outcome else {
+        panic!("expected SendPrompt, got {outcome:?}");
+    };
+    let effects = dispatch(Action::SendPrompt(text), &mut app);
+    let _ = std::fs::remove_dir_all(&target);
+
+    let ActiveView::Agent(id) = app.active_view else {
+        panic!("welcome send must leave home, got {:?}", app.active_view);
+    };
+    assert_ne!(id, home, "the startup home session is the old folder");
+    assert!(app.agents.get(&home).is_none());
+    let agent = app.agents.get(&id).expect("replacement session");
+    assert_eq!(agent.session.cwd, target);
+    assert!(
+        effects.iter().any(
+            |effect| matches!(effect, Effect::CreateSession { cwd, .. } if cwd == &target)
+        ),
+        "the shell session must be created in the new folder, got {effects:?}"
+    );
+    assert!(
+        agent
+            .session
+            .pending_prompts
+            .iter()
+            .any(|prompt| prompt.text == "hello from the new folder")
+            || agent.prompt.text() == "hello from the new folder",
+        "the welcome message must be on the session in the new folder"
+    );
+}
 #[test]
 fn hidden_home_session_is_not_the_active_agent() {
     let mut app = test_app();
