@@ -12,11 +12,42 @@ mod common;
 
 use serial_test::serial;
 
-use common::FakeBinGuard;
-use xai_grok_update::auto_update::install_npm_for_test;
+use std::ffi::OsString;
+
+use common::{FakeBinGuard, reset_home, set_test_version, test_home};
+use xai_grok_update::UpdateConfig;
+use xai_grok_update::auto_update::{
+    CliUpdateTrigger, check_update_status, install_npm_for_test, print_update_status,
+    run_install_script,
+};
 use xai_grok_update::version::{
     fetch_gh_release_version, fetch_npm_tag_for_test, fetch_npm_version_for_test,
 };
+
+/// Official 1.0.97 text when `npm` is not on `PATH`.
+const NPM_MISSING: &str = "npm was not found on your PATH. Grok CLI was installed with npm, so npm is needed to update it. Install Node.js, or open a shell where npm works, then run `grok update` again.";
+
+/// `PATH` with no `npm`. Restores the previous value on drop.
+struct EmptyPath {
+    prev: OsString,
+    _dir: tempfile::TempDir,
+}
+
+impl EmptyPath {
+    fn enter() -> Self {
+        let dir = tempfile::tempdir().expect("empty PATH dir");
+        let prev = std::env::var_os("PATH").unwrap_or_default();
+        // SAFETY: this test file is #[serial], so nothing else mutates PATH.
+        unsafe { std::env::set_var("PATH", dir.path()) };
+        Self { prev, _dir: dir }
+    }
+}
+
+impl Drop for EmptyPath {
+    fn drop(&mut self) {
+        unsafe { std::env::set_var("PATH", &self.prev) };
+    }
+}
 
 // ─────────────────────────────────────────────────────────────────────────────
 // fetch_npm_tag — reads a single dist-tag from `npm view`.
@@ -419,4 +450,45 @@ async fn fetch_gh_release_uses_jq_to_extract_tag() {
     let log = g.args_log();
     assert!(log[0].contains("--json"), "args: {}", log[0]);
     assert!(log[0].contains("--jq"), "args: {}", log[0]);
+}
+
+#[tokio::test]
+#[serial]
+async fn npm_missing_from_path_explains_how_to_fix_the_update() {
+    let _ = test_home();
+    reset_home();
+    set_test_version("1.0.97");
+    unsafe { std::env::set_var("GROK_INSTALLER", "npm") };
+    let _path = EmptyPath::enter();
+
+    let check_err = fetch_npm_tag_for_test("latest", None).await.unwrap_err();
+    assert_eq!(check_err.to_string(), NPM_MISSING);
+
+    let cfg = UpdateConfig {
+        proxy_base_url: "http://test.invalid/v1".to_string(),
+        auth_scope: "test".to_string(),
+        deployment_key: None,
+        alpha_test_key: None,
+        channel: "stable".to_string(),
+        npm_registry: None,
+    };
+    let status = check_update_status(&cfg).await;
+    assert_eq!(status.error.as_deref(), Some(NPM_MISSING));
+    assert!(status.latest_version.is_none());
+    print_update_status(&status, false).unwrap();
+
+    let install_err = run_install_script("npm", Some("0.0.1"), &cfg, CliUpdateTrigger::UserCommand)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        format!("{install_err:#}"),
+        format!(
+            "Auto-update failed: {NPM_MISSING}\n\nPlease reinstall via npm:\n  npm i -g @xai-official/grok"
+        )
+    );
+
+    let direct = install_npm_for_test(Some("0.0.1"), "stable", None).unwrap_err();
+    assert_eq!(direct.to_string(), NPM_MISSING);
+
+    reset_home();
 }

@@ -2731,7 +2731,7 @@ fn install_npm(target: Option<&str>, channel: &str, npm_registry: Option<&str>) 
         // inherit, not piped; same rationale as run_update_subcommand
         .stderr(Stdio::inherit());
     xai_grok_tools::util::detach_std_command(&mut cmd);
-    let status = cmd.status()?;
+    let status = cmd.status();
 
     if let Some(path) = temp_npmrc
         && let Err(e) = std::fs::remove_file(&path)
@@ -2740,6 +2740,7 @@ fn install_npm(target: Option<&str>, channel: &str, npm_registry: Option<&str>) 
     }
 
     pb.finish_and_clear();
+    let status = status.map_err(crate::version::explain_npm_spawn)?;
 
     if !status.success() {
         anyhow::bail!("npm install failed. Please try again.");

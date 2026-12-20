@@ -11,6 +11,19 @@ use xai_grok_shell::util::grok_home::grok_home;
 
 const TTL_SECONDS_BEFORE_AUTO_UPDATE: Duration = Duration::from_secs(60 * 30);
 const NPM_PACKAGE: &str = "@xai-official/grok";
+
+/// What `grok update` says when an npm install cannot find `npm` on `PATH`.
+pub(crate) const NPM_NOT_ON_PATH: &str = "npm was not found on your PATH. Grok CLI was installed with npm, so npm is needed to update it. Install Node.js, or open a shell where npm works, then run `grok update` again.";
+
+/// A missing `npm` binary is NotFound. Other spawn errors stay unchanged.
+pub(crate) fn explain_npm_spawn(err: std::io::Error) -> anyhow::Error {
+    if err.kind() == std::io::ErrorKind::NotFound {
+        anyhow::anyhow!(NPM_NOT_ON_PATH)
+    } else {
+        anyhow::Error::from(err)
+    }
+}
+
 pub const GH_RELEASE_REPO: &str = "xai-org-shared/grok-build";
 
 /// Primary CLI base URL: Cloudflare-fronted x.ai endpoint with edge caching for binaries and origin-respecting no-cache for channel pointers.
@@ -185,7 +198,7 @@ async fn fetch_npm_tag(tag: &str, npm_registry: Option<&str>) -> Result<String> 
     cmd.args(&args).stdin(std::process::Stdio::null());
     xai_grok_tools::util::detach_command(&mut cmd);
     cmd.envs(xai_grok_tools::util::pager_env());
-    let output = cmd.output().await?;
+    let output = cmd.output().await.map_err(explain_npm_spawn)?;
 
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
