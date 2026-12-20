@@ -414,6 +414,36 @@ pub(super) fn should_drop_late_auto_recap(
     auto && !is_replay && !cli_is_idle_for_recap(agent)
 }
 
+/// Remove automatic recaps painted after the latest human prompt.
+/// A Send Now steer into a running goal is not in that recap. Manual recaps stay.
+/// Call this before painting the steer: a new non-interjection user bubble stops the walk.
+pub(crate) fn drop_auto_recap_omitting_goal_steer(agent: &mut crate::app::agent_view::AgentView) {
+    use crate::scrollback::block::RenderBlock;
+    use crate::scrollback::blocks::SessionEvent;
+
+    let mut drop_ids = Vec::new();
+    let mut idx = agent.scrollback.len();
+    while idx > 0 {
+        idx -= 1;
+        let Some(entry) = agent.scrollback.get(idx) else {
+            continue;
+        };
+        match &entry.block {
+            RenderBlock::UserPrompt(user) if !user.is_interjection => break,
+            RenderBlock::UserPrompt(_) => continue,
+            RenderBlock::SessionEvent(block) => {
+                if let SessionEvent::Recap { auto: true, .. } = &block.event {
+                    drop_ids.push(entry.id);
+                }
+            }
+            _ => {}
+        }
+    }
+    for id in drop_ids {
+        agent.scrollback.remove_entry(id);
+    }
+}
+
 fn cli_is_idle_for_recap(agent: &crate::app::agent_view::AgentView) -> bool {
     if !agent.session.state.is_idle() || agent.has_wake_source() {
         return false;

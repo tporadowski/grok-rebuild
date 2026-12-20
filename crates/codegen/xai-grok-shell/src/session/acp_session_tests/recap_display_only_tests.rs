@@ -1554,3 +1554,173 @@ async fn parent_cached_request_pins_fail_length_policy() {
         xai_grok_sampling_types::LengthPolicy::Fail
     );
 }
+
+fn activate_test_goal(actor: &SessionActor) {
+    actor.goal_tracker.lock().create_goal(
+        "goal".into(),
+        "objective".into(),
+        None,
+        0,
+        "2026-01-01T00:00:00Z".into(),
+        None,
+    );
+}
+
+struct RecapWire {
+    unavailable: bool,
+    session_recap: bool,
+    recap_request: bool,
+}
+
+fn drain_recap_wire(rx: &mut tokio::sync::mpsc::UnboundedReceiver<PersistenceMsg>) -> RecapWire {
+    let mut wire = RecapWire {
+        unavailable: false,
+        session_recap: false,
+        recap_request: false,
+    };
+    while let Ok(msg) = rx.try_recv() {
+        match msg {
+            PersistenceMsg::RecapRequest(_) => wire.recap_request = true,
+            PersistenceMsg::Update(crate::session::storage::SessionUpdate::Xai(n)) => {
+                match n.update {
+                    crate::extensions::notification::SessionUpdate::SessionRecapUnavailable => {
+                        wire.unavailable = true;
+                    }
+                    crate::extensions::notification::SessionUpdate::SessionRecap { .. } => {
+                        wire.session_recap = true;
+                    }
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
+    }
+    wire
+}
+
+/// Manual `/recap` while a running goal already holds a Send Now interjection must not call the model.
+/// The transcript would omit that interjection.
+#[tokio::test(flavor = "current_thread")]
+async fn manual_recap_drops_when_running_goal_send_now_is_an_interjection() {
+    let local = tokio::task::LocalSet::new();
+    local
+        .run_until(async {
+            let (gateway_tx, _grx) =
+                tokio::sync::mpsc::unbounded_channel::<xai_acp_lib::AcpClientMessage>();
+            let (persistence_tx, mut persistence_rx) =
+                tokio::sync::mpsc::unbounded_channel::<PersistenceMsg>();
+            let actor = create_test_actor(0, 256_000, 85, gateway_tx, persistence_tx).await;
+            activate_test_goal(&actor);
+            let seed = vec![
+                ConversationItem::user("explain the borrow checker"),
+                ConversationItem::assistant("it enforces shared-xor-mutable"),
+                ConversationItem::interjection("also mention Send Now"),
+            ];
+            actor.chat_state_handle.replace_conversation(seed);
+            let before = actor.chat_state_handle.get_conversation().await;
+
+            actor.handle_recap(false).await;
+
+            let after = actor.chat_state_handle.get_conversation().await;
+            assert_eq!(
+                serde_json::to_string(&before).unwrap(),
+                serde_json::to_string(&after).unwrap(),
+                "dropping the recap must not mutate the conversation"
+            );
+            let wire = drain_recap_wire(&mut persistence_rx);
+            assert!(wire.unavailable, "manual recap must clear the spinner");
+            assert!(!wire.session_recap, "the omitted recap must not be shown");
+            assert!(
+                !wire.recap_request,
+                "the drop happens before the model call"
+            );
+        })
+        .await;
+}
+
+/// The steer can still be pending when `/recap` starts. That message is not in the snapshot yet.
+#[tokio::test(flavor = "current_thread")]
+async fn manual_recap_drops_when_running_goal_send_now_is_still_pending() {
+    let local = tokio::task::LocalSet::new();
+    local
+        .run_until(async {
+            let (gateway_tx, _grx) =
+                tokio::sync::mpsc::unbounded_channel::<xai_acp_lib::AcpClientMessage>();
+            let (persistence_tx, mut persistence_rx) =
+                tokio::sync::mpsc::unbounded_channel::<PersistenceMsg>();
+            let actor = create_test_actor(0, 256_000, 85, gateway_tx, persistence_tx).await;
+            activate_test_goal(&actor);
+            actor.chat_state_handle.replace_conversation(vec![
+                ConversationItem::user("explain the borrow checker"),
+                ConversationItem::assistant("it enforces shared-xor-mutable"),
+            ]);
+            actor.pending_interjections.push(PendingInterjection {
+                text: "steer still pending".into(),
+                attachments: Vec::new(),
+            });
+
+            actor.handle_recap(false).await;
+
+            let wire = drain_recap_wire(&mut persistence_rx);
+            assert!(wire.unavailable, "manual recap must clear the spinner");
+            assert!(!wire.session_recap, "the omitted recap must not be shown");
+            assert!(
+                !wire.recap_request,
+                "a pending steer drops the recap before the model call"
+            );
+        })
+        .await;
+}
+
+/// An automatic recap that would pass the idle gate stays silent when the running goal has a Send Now interjection.
+#[tokio::test(flavor = "current_thread")]
+async fn auto_recap_drops_silently_when_running_goal_send_now_is_an_interjection() {
+    let local = tokio::task::LocalSet::new();
+    local
+        .run_until(async {
+            let (gateway_tx, _grx) =
+                tokio::sync::mpsc::unbounded_channel::<xai_acp_lib::AcpClientMessage>();
+            let (persistence_tx, mut persistence_rx) =
+                tokio::sync::mpsc::unbounded_channel::<PersistenceMsg>();
+            let actor = create_test_actor(0, 256_000, 85, gateway_tx, persistence_tx).await;
+            activate_test_goal(&actor);
+            let seed = vec![
+                ConversationItem::user("first question"),
+                ConversationItem::assistant("first answer"),
+                ConversationItem::user("second question"),
+                ConversationItem::assistant("second answer"),
+                ConversationItem::user("third question"),
+                ConversationItem::assistant("third answer"),
+                ConversationItem::interjection("steer the goal"),
+            ];
+            let main_turns = crate::session::helpers::session_recap::main_turn_count(&seed);
+            assert!(
+                crate::session::helpers::session_recap::recap_gate(main_turns, 0, true, true)
+                    .is_ok(),
+                "the fixture must be past the auto gate aside from idle"
+            );
+            actor.chat_state_handle.replace_conversation(seed);
+            let idle_ms = crate::session::helpers::session_recap::RECAP_MIN_IDLE.as_millis() as i64;
+            actor.last_api_request_at.store(
+                chrono::Utc::now().timestamp_millis() - idle_ms - 1_000,
+                std::sync::atomic::Ordering::Relaxed,
+            );
+
+            actor.handle_recap(true).await;
+
+            let wire = drain_recap_wire(&mut persistence_rx);
+            assert!(
+                !wire.unavailable,
+                "auto recap shows no spinner and must stay silent"
+            );
+            assert!(
+                !wire.session_recap,
+                "the omitted auto recap must not be shown"
+            );
+            assert!(
+                !wire.recap_request,
+                "the drop happens before the model call"
+            );
+        })
+        .await;
+}

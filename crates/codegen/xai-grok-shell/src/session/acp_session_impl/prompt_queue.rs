@@ -331,6 +331,9 @@ impl SessionActor {
             && goal_active
             && Self::extract_bash_command(&item.prompt_blocks).is_none();
         if merge_into_goal {
+            // The accept-time bump is already behind the prompt-history await.
+            // Bump again with no await before the steer is queued.
+            self.invalidate_side_calls_for_new_prompt();
             self.enqueue_prompt_as_planner_steering(&item);
             self.enqueue_prompt_as_interjection(
                 item,
@@ -835,6 +838,8 @@ impl SessionActor {
                 && goal_active
                 && Self::extract_bash_command(&item.prompt_blocks).is_none();
             if merge_into_goal {
+                // Queued Send Now does not pass through `queue_input`, so this is its recap-epoch bump.
+                self.invalidate_side_calls_for_new_prompt();
                 self.enqueue_prompt_as_planner_steering(&item);
                 self.enqueue_prompt_as_interjection(
                     item,

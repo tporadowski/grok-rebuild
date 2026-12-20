@@ -64,6 +64,7 @@ use mcp::{
     handle_mcp_elicit_complete, handle_mcp_init_progress, handle_mcp_server_status,
     handle_mcp_servers_updated, handle_mcp_tools_changed, push_server_status_enabled,
 };
+pub(crate) use permissions::drop_auto_recap_omitting_goal_steer;
 #[cfg(test)]
 use permissions::{
     MCP_ARGS_MAX_LINE_CHARS, MCP_ARGS_MAX_LINES, build_permission_display, mcp_args_lines,
@@ -798,6 +799,13 @@ fn handle_interjection(notif: &acp::ExtNotification, app: &mut AppView) -> bool 
             }
             return false;
         }
+    }
+    if agent
+        .goal_state
+        .as_ref()
+        .is_some_and(|goal| matches!(goal.status, GoalDisplayStatus::Active))
+    {
+        drop_auto_recap_omitting_goal_steer(agent);
     }
     agent
         .scrollback

@@ -903,6 +903,14 @@ pub(super) fn push_send_now_user_block(
     }
     // Always a fresh block: at dispatch this prompt's echo cannot have landed yet, so a same-text trailing match is a stale earlier bubble
     // Claiming it would leave the send-now with no new visible message
+    // Drop before this push. The new bubble is not an interjection, so a later walk would stop on it.
+    if agent
+        .goal_state
+        .as_ref()
+        .is_some_and(|goal| matches!(goal.status, crate::app::agent::GoalDisplayStatus::Active))
+    {
+        crate::app::acp_handler::drop_auto_recap_omitting_goal_steer(agent);
+    }
     let block = match kind {
         "cron" => RenderBlock::cron_prompt(text.to_string()),
         _ => RenderBlock::user_prompt(text.to_string()),
@@ -3323,6 +3331,85 @@ mod tests {
         let before = agent.scrollback.len();
         push_send_now_user_block(agent, "p-2", "prompt", "   ", false);
         assert_eq!(agent.scrollback.len(), before + 1, "blank rows paint too");
+    }
+
+    /// An active goal's Send Now paint removes an automatic recap that would omit that message.
+    #[test]
+    fn active_goal_send_now_paint_drops_trailing_auto_recap() {
+        let mut app = test_app_with_agent();
+        let agent = app.agents.get_mut(&AgentId(0)).unwrap();
+        agent.goal_state = Some(crate::app::agent::GoalDisplayState::test_stub());
+        agent.scrollback.push_block(RenderBlock::user_prompt("ask"));
+        agent.scrollback.push_block(RenderBlock::session_event(
+            crate::scrollback::blocks::SessionEvent::Recap {
+                summary: "older auto".into(),
+                auto: true,
+            },
+        ));
+        agent
+            .scrollback
+            .push_block(RenderBlock::user_prompt("latest"));
+        agent.scrollback.push_block(RenderBlock::session_event(
+            crate::scrollback::blocks::SessionEvent::Recap {
+                summary: "would omit the steer".into(),
+                auto: true,
+            },
+        ));
+        agent.scrollback.push_block(RenderBlock::session_event(
+            crate::scrollback::blocks::SessionEvent::Recap {
+                summary: "manual stays".into(),
+                auto: false,
+            },
+        ));
+        push_send_now_user_block(agent, "p-steer", "prompt", "steer now", false);
+        assert_eq!(user_prompt_count(agent, "steer now"), 1);
+        let recaps: Vec<(String, bool)> = (0..agent.scrollback.len())
+            .filter_map(|idx| {
+                let block = agent.scrollback.get(idx).map(|entry| &entry.block)?;
+                let RenderBlock::SessionEvent(event) = block else {
+                    return None;
+                };
+                match &event.event {
+                    crate::scrollback::blocks::SessionEvent::Recap { summary, auto } => {
+                        Some((summary.clone(), *auto))
+                    }
+                    _ => None,
+                }
+            })
+            .collect();
+        assert_eq!(
+            recaps,
+            vec![("older auto".into(), true), ("manual stays".into(), false),]
+        );
+    }
+
+    /// Send Now paint with no active goal leaves the automatic recap in place.
+    #[test]
+    fn inactive_goal_send_now_paint_keeps_auto_recap() {
+        let mut app = test_app_with_agent();
+        let agent = app.agents.get_mut(&AgentId(0)).unwrap();
+        agent
+            .scrollback
+            .push_block(RenderBlock::user_prompt("latest"));
+        agent.scrollback.push_block(RenderBlock::session_event(
+            crate::scrollback::blocks::SessionEvent::Recap {
+                summary: "still shown".into(),
+                auto: true,
+            },
+        ));
+        push_send_now_user_block(agent, "p-steer", "prompt", "steer now", false);
+        assert_eq!(user_prompt_count(agent, "steer now"), 1);
+        let kept = (0..agent.scrollback.len()).any(|idx| {
+            matches!(
+                agent.scrollback.get(idx).map(|entry| &entry.block),
+                Some(RenderBlock::SessionEvent(event))
+                    if matches!(
+                        &event.event,
+                        crate::scrollback::blocks::SessionEvent::Recap { auto: true, .. }
+                    )
+            )
+        });
+        assert!(kept, "an inactive goal keeps the automatic recap");
     }
 
     /// Stacked send-nows: each adoption reuses its own id-keyed block.

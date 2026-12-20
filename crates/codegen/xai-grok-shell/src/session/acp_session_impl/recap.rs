@@ -309,6 +309,18 @@ impl SessionActor {
             return;
         }
 
+        // Send Now into a running goal is an interjection. The transcript omits it, so the recap would leave that message out.
+        if self.recap_omits_running_goal_send_now(&conversation) {
+            tracing::info!(
+                auto,
+                "skipping recap: would omit a Send Now message in the running goal"
+            );
+            if !auto {
+                self.emit_recap_unavailable().await;
+            }
+            return;
+        }
+
         // Serialize recap work: the watermark alone cannot exclude concurrent manual re-recaps once last == main_turns (in-flight or finished)
         // Claim after the gate with no await between check and set; LocalSet and Cell make that atomic for concurrent spawn_local Recap cmds
         if self.recap_in_flight.get() {
@@ -429,14 +441,15 @@ impl SessionActor {
             return;
         }
 
-        // New prompt while generating: keep artifact, skip display, leave watermark.
+        // New prompt, or a Send Now the transcript would omit: keep artifact, skip display, leave watermark.
         // Applies to manual `/recap` too: spinner-less clients (e.g. Grok Desktop) would otherwise append the late recap mid-turn.
-        if self.recap_was_cancelled(recap_epoch) {
+        if let Some(error) = self.fresh_recap_drop_error(recap_epoch).await {
             tracing::info!(
                 auto,
                 recap_epoch,
                 current_epoch = self.recap_epoch.get(),
-                "session recap cancelled (new prompt while generating; not shown)"
+                error,
+                "session recap dropped (not shown)"
             );
             self.persist_recap_request_artifact(
                 chat_history_for_artifact,
@@ -447,7 +460,7 @@ impl SessionActor {
                 started_at,
                 Some(summary.as_str()),
                 Some(raw_response.as_str()),
-                Some("cancelled: new prompt while recap generating"),
+                Some(error),
             );
             self.drop_recap_after_cancel(auto).await;
             return;
@@ -460,6 +473,21 @@ impl SessionActor {
                 summary_bytes = summary.len(),
                 "session recap suppressed (auto long-tail; artifact saved, not shown)"
             );
+            if let Some(error) = self.fresh_recap_drop_error(recap_epoch).await {
+                self.persist_recap_request_artifact(
+                    chat_history_for_artifact,
+                    &model,
+                    auto,
+                    &x_grok_req_id,
+                    &x_grok_conv_id,
+                    started_at,
+                    Some(summary.as_str()),
+                    Some(raw_response.as_str()),
+                    Some(error),
+                );
+                self.drop_recap_after_cancel(auto).await;
+                return;
+            }
             self.persist_recap_request_artifact(
                 chat_history_for_artifact,
                 &model,
@@ -477,6 +505,22 @@ impl SessionActor {
         }
 
         tracing::info!(auto, chars = summary.len(), "session recap generated");
+        let live = self.chat_state_handle.get_conversation().await;
+        if let Some(error) = self.recap_drop_error(recap_epoch, &live) {
+            self.persist_recap_request_artifact(
+                chat_history_for_artifact,
+                &model,
+                auto,
+                &x_grok_req_id,
+                &x_grok_conv_id,
+                started_at,
+                Some(summary.as_str()),
+                Some(raw_response.as_str()),
+                Some(error),
+            );
+            self.drop_recap_after_cancel(auto).await;
+            return;
+        }
         self.persist_recap_request_artifact(
             chat_history_for_artifact,
             &model,
@@ -488,7 +532,11 @@ impl SessionActor {
             Some(raw_response.as_str()),
             None,
         );
-        // Final cancel check immediately before mark and emit (no await between)
+        // Final omit check immediately before mark and emit (no await between this and try_commit).
+        if self.recap_omits_running_goal_send_now(&live) || self.recap_was_cancelled(recap_epoch) {
+            self.drop_recap_after_cancel(auto).await;
+            return;
+        }
         if !self.try_commit_recap(recap_epoch, main_turns) {
             if !auto {
                 self.emit_recap_unavailable().await;
@@ -550,6 +598,41 @@ impl SessionActor {
 
     pub(crate) fn recap_was_cancelled(&self, epoch: u64) -> bool {
         self.recap_epoch.get() != epoch
+    }
+
+    /// True when a recap of `conversation` would leave out a Send Now message merged into the running goal.
+    pub(crate) fn recap_omits_running_goal_send_now(
+        &self,
+        conversation: &[ConversationItem],
+    ) -> bool {
+        let goal_active = self.goal_tracker.lock().status()
+            == Some(crate::session::goal_tracker::GoalStatus::Active);
+        crate::session::helpers::session_recap::recap_omits_goal_send_now(
+            goal_active,
+            conversation,
+            !self.pending_interjections.is_empty(),
+        )
+    }
+
+    /// Epoch mismatch keeps the existing cancel text. A matching epoch with an omitted Send Now uses the drop text.
+    fn recap_drop_error(
+        &self,
+        recap_epoch: u64,
+        conversation: &[ConversationItem],
+    ) -> Option<&'static str> {
+        if self.recap_was_cancelled(recap_epoch) {
+            Some("cancelled: new prompt while recap generating")
+        } else if self.recap_omits_running_goal_send_now(conversation) {
+            Some("dropped: recap would omit a Send Now message in the running goal")
+        } else {
+            None
+        }
+    }
+
+    /// Re-read the conversation so a steer drained during the model call is visible, then [`Self::recap_drop_error`].
+    async fn fresh_recap_drop_error(&self, recap_epoch: u64) -> Option<&'static str> {
+        let conversation = self.chat_state_handle.get_conversation().await;
+        self.recap_drop_error(recap_epoch, &conversation)
     }
 
     /// If still live, advance watermark and clear in-flight; else clear only.

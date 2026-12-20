@@ -354,3 +354,103 @@
             "an interjection from another pane must render"
         );
     }
+
+    fn recap_flags(scrollback: &ScrollbackState) -> Vec<(String, bool)> {
+        (0..scrollback.len())
+            .filter_map(|idx| {
+                let block = scrollback.get(idx).map(|entry| &entry.block)?;
+                let RenderBlock::SessionEvent(event) = block else {
+                    return None;
+                };
+                match &event.event {
+                    SessionEvent::Recap { summary, auto } => Some((summary.clone(), *auto)),
+                    _ => None,
+                }
+            })
+            .collect()
+    }
+
+    #[test]
+    fn active_goal_interjection_drops_auto_recap_after_the_last_human_prompt() {
+        let mut app = make_app_with_agent("sess-view");
+        {
+            let agent = app.agents.get_mut(&AgentId(0)).unwrap();
+            agent.goal_state = Some(GoalDisplayState::test_stub());
+            agent
+                .scrollback
+                .push_block(RenderBlock::user_prompt("earlier"));
+            agent
+                .scrollback
+                .push_block(RenderBlock::session_event(SessionEvent::Recap {
+                    summary: "older auto".into(),
+                    auto: true,
+                }));
+            agent
+                .scrollback
+                .push_block(RenderBlock::user_prompt("latest"));
+            agent
+                .scrollback
+                .push_block(RenderBlock::session_event(SessionEvent::Recap {
+                    summary: "tail auto".into(),
+                    auto: true,
+                }));
+            agent
+                .scrollback
+                .push_block(RenderBlock::session_event(SessionEvent::Recap {
+                    summary: "manual stays".into(),
+                    auto: false,
+                }));
+            agent
+                .scrollback
+                .push_block(RenderBlock::interjection_prompt("prior steer"));
+        }
+
+        assert!(handle_ext_notification(
+            &interjection_broadcast("sess-view", "send now steer"),
+            &mut app,
+        ));
+
+        let agent = app.agents.get(&AgentId(0)).unwrap();
+        assert_eq!(
+            last_interjection_text(&agent.scrollback).as_deref(),
+            Some("send now steer"),
+        );
+        assert_eq!(
+            recap_flags(&agent.scrollback),
+            vec![
+                ("older auto".into(), true),
+                ("manual stays".into(), false),
+            ],
+        );
+    }
+
+    #[test]
+    fn inactive_goal_interjection_keeps_auto_recap() {
+        let mut app = make_app_with_agent("sess-view");
+        {
+            let agent = app.agents.get_mut(&AgentId(0)).unwrap();
+            let mut goal = GoalDisplayState::test_stub();
+            goal.status = GoalDisplayStatus::UserPaused;
+            agent.goal_state = Some(goal);
+            agent
+                .scrollback
+                .push_block(RenderBlock::user_prompt("latest"));
+            agent
+                .scrollback
+                .push_block(RenderBlock::session_event(SessionEvent::Recap {
+                    summary: "still shown".into(),
+                    auto: true,
+                }));
+        }
+
+        assert!(handle_ext_notification(
+            &interjection_broadcast("sess-view", "after the goal"),
+            &mut app,
+        ));
+
+        let agent = app.agents.get(&AgentId(0)).unwrap();
+        assert_eq!(
+            recap_flags(&agent.scrollback),
+            vec![("still shown".into(), true)],
+        );
+    }

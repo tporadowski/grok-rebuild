@@ -108,6 +108,90 @@ async fn goal_send_now_routes_text_and_image_as_planner_steering_and_interjectio
         .await;
 }
 
+/// Composer Send Now into a running goal bumps the recap epoch again at the merge.
+/// The accept-time bump is already one behind the prompt-history await.
+#[tokio::test]
+async fn goal_send_now_bumps_recap_epoch_twice_before_the_steer_is_queued() {
+    let local = tokio::task::LocalSet::new();
+    local
+        .run_until(async {
+            let (actor, _rx) = build_actor().await;
+            {
+                let mut state = actor.state.lock().await;
+                state.pending_inputs.push_back(user_item("running", "A"));
+                state.running_task = Some(running_task_stub("running"));
+            }
+            actor.goal_tracker.lock().create_goal(
+                "goal".into(),
+                "objective".into(),
+                None,
+                0,
+                "2026-01-01T00:00:00Z".into(),
+                None,
+            );
+            let cancel = tokio_util::sync::CancellationToken::new();
+            actor.goal_tracker.lock().start_planner_run(cancel);
+            let epoch0 = actor.recap_epoch.get();
+            let (respond_to, _response_rx) = tokio::sync::oneshot::channel();
+            let cancelled = actor
+                .queue_input(QueueInputRequest {
+                    send_now: true,
+                    ..queue_input_request(
+                        vec![acp::ContentBlock::Text(acp::TextContent::new("steer"))],
+                        "steer-now",
+                        respond_to,
+                    )
+                })
+                .await;
+
+            assert!(!cancelled);
+            assert_eq!(actor.recap_epoch.get(), epoch0.wrapping_add(2));
+            let run = actor.goal_tracker.lock().take_planner_run();
+            assert_eq!(
+                run.map(|planner| planner.steering),
+                Some(vec!["steer".to_string()])
+            );
+            let interjections = actor.pending_interjections.drain_all();
+            assert_eq!(interjections.len(), 1);
+            assert_eq!(
+                interjections.first().map(|inj| inj.text.as_str()),
+                Some("steer")
+            );
+        })
+        .await;
+}
+
+/// Send Now with no running goal keeps the single accept-time bump.
+#[tokio::test]
+async fn send_now_without_a_goal_bumps_recap_epoch_once() {
+    let local = tokio::task::LocalSet::new();
+    local
+        .run_until(async {
+            let (actor, _rx) = build_actor().await;
+            {
+                let mut state = actor.state.lock().await;
+                state.pending_inputs.push_back(user_item("running", "A"));
+                state.running_task = Some(running_task_stub("running"));
+            }
+            let epoch0 = actor.recap_epoch.get();
+            let (respond_to, _response_rx) = tokio::sync::oneshot::channel();
+            let _ = actor
+                .queue_input(QueueInputRequest {
+                    send_now: true,
+                    ..queue_input_request(
+                        vec![acp::ContentBlock::Text(acp::TextContent::new("next"))],
+                        "next-now",
+                        respond_to,
+                    )
+                })
+                .await;
+
+            assert_eq!(actor.recap_epoch.get(), epoch0.wrapping_add(1));
+            assert!(actor.pending_interjections.is_empty());
+        })
+        .await;
+}
+
 /// Draining an image-bearing interjection injects structured `ContentPart::Image` parts (base64 data URLs) on the synthetic user message.
 /// The message keeps `SyntheticReason::Interjection`.
 #[tokio::test]

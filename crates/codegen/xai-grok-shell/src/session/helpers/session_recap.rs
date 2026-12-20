@@ -7,7 +7,7 @@
 
 use std::time::Duration;
 
-use crate::sampling::ConversationItem;
+use crate::sampling::{ConversationItem, SyntheticReason};
 use crate::session::helpers::chat::floor_char_boundary;
 use xai_chat_state::{compaction_utils, estimate_conversation_tokens, estimate_item_tokens};
 
@@ -112,6 +112,34 @@ pub(crate) fn recap_transcript(
     }
     blocks.reverse();
     Some(blocks.join("\n\n"))
+}
+
+/// A running goal's Send Now message is planner steering plus a mid-turn interjection.
+/// [`recap_transcript`] keeps human user turns only, so that message would be missing.
+/// Pending steering counts: the interjection may not be in the conversation yet.
+/// A later human turn clears it. An inactive goal does not suppress recaps.
+pub(crate) fn recap_omits_goal_send_now(
+    goal_active: bool,
+    conversation: &[ConversationItem],
+    pending_steer: bool,
+) -> bool {
+    if !goal_active {
+        return false;
+    }
+    if pending_steer {
+        return true;
+    }
+    let mut steer_after_human = false;
+    for item in conversation {
+        if let ConversationItem::User(user) = item {
+            if user.synthetic_reason.is_human() {
+                steer_after_human = false;
+            } else if user.synthetic_reason == SyntheticReason::Interjection {
+                steer_after_human = true;
+            }
+        }
+    }
+    steer_after_human
 }
 
 fn keep_head(text: &str, max: usize) -> String {
@@ -638,6 +666,39 @@ mod tests {
                 TRANSCRIPT_MAX
             ),
             None
+        );
+    }
+
+    #[test]
+    fn recap_omits_goal_send_now_only_for_a_steer_after_the_last_human_turn() {
+        let human = ConversationItem::user("explain the gate");
+        let reply = ConversationItem::assistant("it checks idle");
+        let steer = ConversationItem::interjection("also cover send now");
+        let later = ConversationItem::user("next question");
+
+        assert!(
+            !recap_omits_goal_send_now(false, &[human.clone(), reply.clone(), steer.clone()], true),
+            "an inactive goal keeps recaps, even with a pending steer"
+        );
+        assert!(
+            recap_omits_goal_send_now(true, &[human.clone(), reply.clone()], true),
+            "a pending Send Now is not in the transcript yet"
+        );
+        assert!(
+            recap_omits_goal_send_now(true, &[human.clone(), reply.clone(), steer.clone()], false),
+            "an interjection after the last human turn is omitted from the transcript"
+        );
+        assert!(
+            !recap_omits_goal_send_now(true, &[human.clone(), reply.clone()], false),
+            "a running goal with only human turns still recaps"
+        );
+        assert!(
+            !recap_omits_goal_send_now(true, &[human.clone(), steer.clone(), later.clone()], false),
+            "a later human turn clears the omitted steer"
+        );
+        assert!(
+            !recap_omits_goal_send_now(true, &[steer, later], false),
+            "an interjection ahead of the latest human turn does not suppress"
         );
     }
 

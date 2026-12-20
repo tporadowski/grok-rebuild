@@ -1319,6 +1319,83 @@ async fn interject_queued_prompt_noop_without_running_turn() {
         .await;
 }
 
+/// Queued Send Now into a running goal bumps the recap epoch once, at the merge.
+#[tokio::test]
+async fn interject_queued_prompt_during_goal_bumps_recap_epoch() {
+    let local = tokio::task::LocalSet::new();
+    local
+        .run_until(async {
+            let (actor, _rx) = build_actor().await;
+            {
+                let mut state = actor.state.lock().await;
+                state.pending_inputs.push_back(user_item("running", "A"));
+                state.running_task = Some(running_task_stub("running"));
+                state.pending_inputs.push_back(user_item("p1", "A"));
+            }
+            actor.goal_tracker.lock().create_goal(
+                "goal".into(),
+                "objective".into(),
+                None,
+                0,
+                "2026-01-01T00:00:00Z".into(),
+                None,
+            );
+            let epoch0 = actor.recap_epoch.get();
+
+            let outcome = actor
+                .handle_interject_queued_prompt("p1", 0, None, None)
+                .await;
+
+            assert!(!outcome.cancel_running_turn);
+            assert!(outcome.mutated);
+            assert_eq!(actor.recap_epoch.get(), epoch0.wrapping_add(1));
+            let state = actor.state.lock().await;
+            assert!(
+                ids(&actor.build_queue_wire(&state)).is_empty(),
+                "the steered row leaves the queue; the running turn is not a queued row"
+            );
+            let pending: Vec<String> = state
+                .pending_inputs
+                .iter()
+                .map(|item| item.prompt_id.clone())
+                .collect();
+            assert_eq!(pending, vec!["running".to_string()]);
+            drop(state);
+            let interjections = actor.pending_interjections.drain_all();
+            assert_eq!(interjections.len(), 1);
+            assert_eq!(
+                interjections.first().map(|inj| inj.text.as_str()),
+                Some("text for p1")
+            );
+        })
+        .await;
+}
+
+/// Queued Send Now with no running goal does not bump the recap epoch.
+#[tokio::test]
+async fn interject_queued_prompt_without_goal_leaves_recap_epoch() {
+    let local = tokio::task::LocalSet::new();
+    local
+        .run_until(async {
+            let (actor, _rx) = build_actor().await;
+            {
+                let mut state = actor.state.lock().await;
+                state.pending_inputs.push_back(user_item("running", "A"));
+                state.running_task = Some(running_task_stub("running"));
+                state.pending_inputs.push_back(user_item("p1", "A"));
+            }
+            let epoch0 = actor.recap_epoch.get();
+
+            let _ = actor
+                .handle_interject_queued_prompt("p1", 0, None, None)
+                .await;
+
+            assert_eq!(actor.recap_epoch.get(), epoch0);
+            assert!(actor.pending_interjections.is_empty());
+        })
+        .await;
+}
+
 /// A stale `expected_version` interject is a benign no-op (mirrors remove): the prompt stays queued and no interjection is buffered.
 #[tokio::test]
 async fn interject_queued_prompt_stale_version_noop() {
