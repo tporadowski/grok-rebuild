@@ -1115,6 +1115,27 @@ impl ScrollbackState {
             .rendered_row_of_logical_line_byte(entry_area_width, line_in_entry, byte_in_line)
     }
 
+    /// Last non-empty assistant reply in `range`.
+    /// A tool, thought, subagent, or background task after that reply is not the reply.
+    /// Hidden rows are skipped so the highlight can land on a row `j`/`k` can reach.
+    fn last_reply_in_range(&self, range: Range<usize>) -> Option<usize> {
+        for idx in range.rev() {
+            if self.is_entry_hidden(idx) {
+                continue;
+            }
+            let Some((_, entry)) = self.entries.get_index(idx) else {
+                continue;
+            };
+            if let RenderBlock::AgentMessage(msg) = &entry.block
+                && !msg.is_empty()
+                && entry.block.is_selectable()
+            {
+                return Some(idx);
+            }
+        }
+        None
+    }
+
     /// Handle follow mode auto-scroll (call during rendering). Only follow if current turn is "running" (no end-of-turn
     /// marker). In SingleTurn mode, only follow if viewing the running turn. In AllTurns mode, only follow if at the
     /// bottom viewing running content.
@@ -1125,19 +1146,25 @@ impl ScrollbackState {
 
         self.follow_scroll_to_bottom();
 
-        // Auto-select the last selectable entry when following.
-        // With follow_auto_select: only move selection when it's already at the tail (tracking new content) or when nothing is selected
-        // This prevents overriding the user's selection when they fold or unfold a block in the middle while follow mode is on
+        // Nothing selected yet is a session just opened onto this transcript.
+        // Highlight the last reply. A trailing tool used to take that highlight.
+        // With follow_auto_select: a selection already on the tail stays on the tail.
+        // A selection in the middle (a fold, a manual move) is left alone.
         let range = self.visible_entry_range();
         if !range.is_empty() {
             let last_selectable = self.find_last_selectable_in_range(range);
-            let should_select = self.selected.is_none()
-                || (self.appearance.scrollback.scroll.follow_auto_select
-                    && self.selected == last_selectable);
-            if should_select {
+            let opened_unselected = self.selected.is_none();
+            let tracking_tail = self.appearance.scrollback.scroll.follow_auto_select
+                && self.selected == last_selectable;
+            if opened_unselected || tracking_tail {
                 // Re-query in case entries were added since we last checked
                 let range = self.visible_entry_range();
-                self.selected = self.find_last_selectable_in_range(range);
+                self.selected = if opened_unselected {
+                    self.last_reply_in_range(range.clone())
+                        .or_else(|| self.find_last_selectable_in_range(range))
+                } else {
+                    self.find_last_selectable_in_range(range)
+                };
                 self.sync_current_turn();
             }
         }
@@ -1571,6 +1598,86 @@ mod tests {
         assert!(state.is_follow_mode());
         assert!(state.prev_response());
         assert_eq!(state.selected(), Some(2));
+    }
+
+    #[test]
+    fn opening_while_following_selects_the_last_reply() {
+        let mut state = ScrollbackState::new();
+        assert!(state.is_follow_mode());
+        assert_eq!(state.selected(), None);
+        state.push_block(user_block("Q1")); // 0
+        state.push_block(agent_block("Earlier")); // 1
+        state.push_block(tool_block("ls")); // 2
+        state.push_block(agent_block("The answer")); // 3
+        state.push_block(RenderBlock::thinking("still thinking")); // 4
+        state.push_block(tool_block("cargo build")); // 5
+        state.push_block(RenderBlock::system("turn done")); // 6
+        state.prepare_layout(80, 8);
+
+        assert!(state.is_follow_mode());
+        assert_eq!(state.scroll_offset(), state.max_scroll_offset());
+        assert_eq!(state.selected(), Some(3));
+    }
+
+    #[test]
+    fn opening_while_following_skips_an_empty_reply_placeholder() {
+        let mut state = ScrollbackState::new();
+        state.push_block(user_block("Q1"));
+        state.push_block(agent_block("Done"));
+        state.start_streaming_agent();
+        state.prepare_layout(80, 6);
+
+        assert!(state.is_follow_mode());
+        assert_eq!(state.selected(), Some(1));
+    }
+
+    #[test]
+    fn opening_while_following_without_a_reply_selects_the_tail() {
+        let mut state = ScrollbackState::new();
+        state.push_block(user_block("Q1"));
+        state.push_block(tool_block("ls"));
+        state.prepare_layout(80, 6);
+
+        assert!(state.is_follow_mode());
+        assert_eq!(state.selected(), Some(1));
+    }
+
+    #[test]
+    fn opening_while_following_in_one_turn_stays_inside_that_turn() {
+        let mut state = ScrollbackState::new();
+        state.view_mode = ViewMode::SingleTurn;
+        state.push_block(user_block("Q1"));
+        state.push_block(agent_block("A1"));
+        state.push_block(user_block("Q2"));
+        state.push_block(agent_block("A2"));
+        state.push_block(tool_block("ls"));
+        state.prepare_layout(80, 6);
+
+        assert_eq!(state.selected(), Some(3));
+        assert!(state.is_follow_mode());
+    }
+
+    #[test]
+    fn follow_leaves_a_tail_selection_on_the_latest_entry() {
+        let mut state = ScrollbackState::new();
+        state.push_block(user_block("Q1"));
+        state.push_block(agent_block("The answer"));
+        state.push_block(tool_block("cargo build"));
+        state.prepare_layout(80, 6);
+        assert_eq!(state.selected(), Some(1));
+
+        state.set_selected(Some(2));
+        state.prepare_layout(80, 6);
+        assert_eq!(state.selected(), Some(2));
+        assert!(state.is_follow_mode());
+
+        state.push_block(tool_block("next"));
+        state.prepare_layout(80, 6);
+        assert_eq!(
+            state.selected(),
+            Some(2),
+            "a selection that is no longer the tail stays put"
+        );
     }
 
     #[test]

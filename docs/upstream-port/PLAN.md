@@ -56,6 +56,14 @@ Never decompile the official `grok` binary and never paste recovered pseudocode 
 
 Append new entries as `D-019`, `D-020`, and so on. Do not renumber.
 
+### D-398 — Opening a followed session selects the last reply
+
+`v99-x09`. A fresh transcript starts with follow on and no selection. Opening a session fills that transcript, then the first layout calls `handle_follow_mode`. That pass highlighted the last selectable row, so a tool, thought, subagent, or background task after the reply took the highlight.
+
+The empty-selection pass now highlights the last non-empty assistant message in the visible range. A transcript with no such message still highlights the last selectable row. Follow stays on, so the viewport remains at the latest output. An empty streaming placeholder is not a reply.
+
+`response_anchor_in_range` stops at a trailing tool, and `prev_response` turns follow off. A selection already on the tail stays on the tail (`follow_auto_select`). End, PageDown, and send-now still use `goto_bottom`, which keeps the last selectable row. `on_activate` has no caller.
+
 ### D-397 — An unsent upgrade retry does not survive reconnect
 
 `v99-x07`. The credit-limit recheck paints `Subscription upgraded to {tier}. Retrying…` and queues the stashed prompt. The drain sends that prompt only when the session can start a turn. A reconnect keeps the line when that drain already painted the user prompt and the send was acknowledged (`prompt_ack` clear). A line with no following user prompt was never sent. A line whose user prompt is still the unacked in-flight row was not accepted. A line painted on the reload staging transcript was not sent either: `loading_replay` blocks the drain. Those lines are removed when the reload window closes. The queued prompt stays. An acknowledged send keeps the line.
@@ -1756,7 +1764,7 @@ Refresh these numbers at the end of a session.
 
 Catalog rows: 1287. Pending: 255. Skipped: 10. Done: 799. Already: 124. Deferred: 99.
 
-**Next:** `v99-x09`.
+**Next:** `v99-x13`.
 
 ## Waves
 
@@ -2927,7 +2935,7 @@ id | status | wave | kind | flag | covered | note
 - v99-x05 | already | W14 | Bug Fixes |  |  | **Prompts with attachments** now replay their blocks in the original order after a session reload.
 - v99-x06 | deferred | W14 | Bug Fixes |  |  | **Startup errors** from the background service now give clearer messages when the log tail has no readable lines.
 - v99-x07 | done | W14 | Bug Fixes |  |  | **A reconnect** no longer leaves a "Subscription upgraded... Retrying" line when the message was not sent.
-- v99-x09 | pending | W14 | Bug Fixes |  |  | **Opening a session while following the latest output** now selects the last reply.
+- v99-x09 | done | W14 | Bug Fixes |  |  | **Opening a session while following the latest output** now selects the last reply.
 - v99-x11 | deferred | W14 | Bug Fixes |  |  | **Messages you type while a `&` send is starting** now go to the cloud session.
 - v99-x13 | pending | W14 | Bug Fixes |  |  | **Fixed duplicate display** of linked files when echoing a prompt that names a file.
 - v99-x15 | pending | W14 | Bug Fixes |  |  | **Send Now** now tells the user when a copy of the row was also queued and could not be cancelled.
