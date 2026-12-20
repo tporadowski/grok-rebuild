@@ -37,12 +37,22 @@ pub struct ParsedTokenOutput {
     pub issuer: Option<String>,
 }
 
+/// Exit 127 is the status a shell reports when it cannot exec the command it was asked to run.
+fn nonzero_status_message(status: &std::process::ExitStatus) -> String {
+    if status.code() == Some(127) {
+        format!("exited with {status}. The shell could not find or start the command.")
+    } else {
+        format!("exited with {status}")
+    }
+}
+
 /// Accepts a bare token or JSON `{access_token, expires_in, issuer, ...}`.
 /// A non-zero exit, non-UTF-8 or empty stdout, an empty `access_token`, or JSON-object output that is not a valid token payload are all errors.
+/// Exit status 127 is the shell failing to find or start the command.
 /// A malformed mint fails closed instead of putting garbage on the wire.
 pub fn parse_token_output(output: &std::process::Output) -> anyhow::Result<ParsedTokenOutput> {
     if !output.status.success() {
-        anyhow::bail!("exited with {}", output.status);
+        anyhow::bail!("{}", nonzero_status_message(&output.status));
     }
     let stdout = std::str::from_utf8(&output.stdout)
         .map_err(|_| anyhow::anyhow!("produced non-UTF-8 output on stdout"))?
@@ -141,5 +151,43 @@ mod tests {
         // An interior control character is rejected on both paths, so a malformed token can never reach an HTTP header
         assert!(parse_token_output(&ok("{\"access_token\":\"tok\\ninjected\"}")).is_err());
         assert!(parse_token_output(&ok("tok\ninjected")).is_err());
+    }
+
+    /// A shell that cannot exec the configured command exits 127. That failure names the cause.
+    /// Another nonzero status stays the status alone.
+    #[test]
+    fn parse_token_output_explains_shell_exit_127() {
+        let missing = std::process::Command::new("sh")
+            .args(["-c", "/nonexistent/grok-v101-x03-binary"])
+            .output()
+            .expect("sh runs");
+        assert_eq!(missing.status.code(), Some(127));
+        let msg = match parse_token_output(&missing) {
+            Err(err) => err.to_string(),
+            Ok(_) => panic!("exit 127 must fail the parse"),
+        };
+        assert!(
+            msg.contains("exit status: 127"),
+            "status must stay in the error, got {msg}"
+        );
+        assert!(
+            msg.contains("The shell could not find or start the command."),
+            "got {msg}"
+        );
+
+        let other = std::process::Command::new("sh")
+            .args(["-c", "exit 1"])
+            .output()
+            .expect("sh runs");
+        assert_eq!(other.status.code(), Some(1));
+        let msg = match parse_token_output(&other) {
+            Err(err) => err.to_string(),
+            Ok(_) => panic!("exit 1 must fail the parse"),
+        };
+        assert!(msg.contains("exited with"), "got {msg}");
+        assert!(
+            !msg.contains("could not find or start"),
+            "a real nonzero exit is the command's own status, got {msg}"
+        );
     }
 }

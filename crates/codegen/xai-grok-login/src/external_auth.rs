@@ -197,7 +197,16 @@ mod tests {
         // `sh -c` on a missing path is a fast non-zero exit, not a hang, so it
         // must classify as `Failed` (retryable), never `TimedOut`.
         match run_external_refresh("/nonexistent/binary").await {
-            Err(ExternalRefreshError::Failed(_)) => {}
+            Err(ExternalRefreshError::Failed(message)) => {
+                assert!(
+                    message.contains("The shell could not find or start the command."),
+                    "a shell exit 127 must explain the failed start, got {message}"
+                );
+                assert!(
+                    message.contains("127"),
+                    "the status stays in the message, got {message}"
+                );
+            }
             other => panic!("expected Failed, got {other:?}"),
         }
     }
