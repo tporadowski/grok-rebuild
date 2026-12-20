@@ -56,6 +56,10 @@ Never decompile the official `grok` binary and never paste recovered pseudocode 
 
 Append new entries as `D-019`, `D-020`, and so on. Do not renumber.
 
+### D-369 — marketplace list, remove, and update are one line
+
+`v97-x02`. Plain `marketplace list` pads each name to the longest, then two spaces, the word `local`, three spaces, and the path or git URL. That middle word is `local` for a directory and for a git URL. JSON still reports `kind` as `local` or `git`, and a missing branch is `null`. An empty list or an update with no sources prints `No marketplaces configured.` `marketplace remove` prints `✓ Removed marketplace <name>`. A name, URL, or path that matches nothing prints `No marketplace matches "<input>".` and, when any source is configured, ` Available: <names>`. `marketplace update` prints `✓ Updated marketplace <name>: N plugin(s) indexed` for each source it could read. A source with no plugins prints `<name>: no installable plugins found` on stderr. A git refresh that fails prints `<name>: ` plus the git error on stderr. Success lines stay on stdout. Any of those failures exits 1, and the process does not add an `Error:` prefix. Update still selects by source name.
+
 ### D-368 — marketplace add lists plugins before it saves
 
 `v97-f07`. `grok plugin marketplace add` reads the source unless `--force` is set. A local directory is scanned in place. A git URL prints `Fetching plugins from <url>...` and is cloned into the marketplace cache. The names are whatever `scan_marketplace` returns: an index selects the entries, otherwise each `plugins/<name>/` directory counts, and a manifest name replaces the directory name. Success prints `✓ Added marketplace <name> (N plugin|plugins)`, each name indented two spaces, then `Tip: use /plugins in interactive mode to install plugins from this marketplace.` An empty source is not written. Its stderr is `No installable plugins found in <path-or-url>` and `Re-run with --force to add it anyway.` A git read that cannot be fetched adds `git clone failed: …` and `Not adding "<url>": the git repository there could not be fetched. Re-run with --force to add it anyway (e.g. a host only reachable on VPN).` `--force` skips the read, writes the source, and prints the checkmark and tip with no count. These lines are the command's own stdout and stderr, with no `Error:` prefix.
@@ -1628,7 +1632,7 @@ Refresh these numbers at the end of a session.
 
 Catalog rows: 1287. Pending: 287. Skipped: 10. Done: 769. Already: 122. Deferred: 99.
 
-**Next:** `v97-x02`.
+**Next:** `v97-x06`.
 
 ## Waves
 
@@ -2556,7 +2560,7 @@ id | status | wave | kind | flag | covered | note
 - v92-f01 | done | W2 | Features |  |  | **Positional prompts without -p** now run headless and print their reply when the process has no terminal for the TUI.
 - v97-f06 | done | W2 | Features |  |  | **`grok plugin marketplace add --git-ref`** pins a source to a branch, tag, or commit.
 - v97-f07 | done | W2 | Features |  |  | **`grok plugin marketplace add`** lists the source's plugins and refuses a source that has none.
-- v97-x02 | pending | W2 | Bug Fixes |  |  | **`grok plugin marketplace`** list, remove, and update print one-line results, and a failed update exits 1.
+- v97-x02 | done | W2 | Bug Fixes |  |  | **`grok plugin marketplace`** list, remove, and update print one-line results, and a failed update exits 1.
 - v97-x06 | pending | W2 | Bug Fixes |  |  | **`grok plugin marketplace update`** now accepts a git URL or path as well as a name.
 - v98-f01 | pending | W2 | Features |  |  | **grok plugin marketplace list --format json** now works and includes gitUrl, gitRef and scope.
 - v98-f02 | pending | W2 | Features |  |  | **Repeated flags** are now accepted; switches turn on, single-value flags keep the last value, and tool lists join.
