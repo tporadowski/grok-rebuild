@@ -70,6 +70,30 @@ pub(crate) fn live_session_ids(app: &AppView) -> HashSet<SessionId> {
         .filter_map(|id| SessionId::new(id.0.to_string()).ok())
         .collect()
 }
+/// Tabs a session picker may mark `open`: Enter would switch to them.
+/// A non-replaying loading placeholder is omitted, matching `focus_if_session_already_open`.
+pub(crate) fn open_picker_tabs<'a>(
+    agents: impl IntoIterator<Item = &'a AgentView>,
+) -> Vec<crate::views::session_picker::OpenPickerTab> {
+    agents.into_iter().filter_map(open_picker_tab).collect()
+}
+pub(crate) fn open_picker_tab(
+    agent: &AgentView,
+) -> Option<crate::views::session_picker::OpenPickerTab> {
+    let session_id = agent.session.session_id.as_ref()?.0.to_string();
+    let focusable = crate::views::session_picker::agent_tab_enter_would_focus(
+        Some(session_id.as_str()),
+        agent.conversation_entry,
+        agent.loading_placeholder_id.is_some(),
+        agent.session.loading_replay,
+        session_id.as_str(),
+        agent.conversation_entry,
+    );
+    focusable.then_some(crate::views::session_picker::OpenPickerTab {
+        session_id,
+        conversation_entry: agent.conversation_entry,
+    })
+}
 pub(crate) fn drain(app: &mut AppView) -> Vec<Effect> {
     if !app.workspace_dashboard_enabled {
         app.workspace_membership.disable();

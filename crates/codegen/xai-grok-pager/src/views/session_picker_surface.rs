@@ -44,6 +44,8 @@ pub struct SessionPickerSurface {
     pub next_cursor: Option<String>,
     /// A continuation page is already in flight.
     pub paging: bool,
+    /// Host rule for the open badge. The paint computes the tab list from live agents.
+    pub(crate) focus_host: crate::views::session_picker::PickerFocusHost,
 }
 
 impl SessionPickerSurface {
@@ -66,6 +68,7 @@ impl SessionPickerSurface {
             pending_delete: None,
             next_cursor: None,
             paging: false,
+            focus_host: crate::views::session_picker::PickerFocusHost::Dashboard { sticky_chat: false },
         }
     }
 }
@@ -94,6 +97,8 @@ pub(crate) struct SessionPickerRenderCtx<'a> {
     pub(crate) source_filter: crate::views::session_picker::SourceFilter,
     pub(crate) pending_delete: bool,
     pub(crate) chat_mode: bool,
+    /// Tabs Enter would switch to, and which host rule this paint uses.
+    pub(crate) open_sessions: crate::views::session_picker::OpenSessionRows<'a>,
 }
 
 pub(crate) fn render_session_picker(
@@ -301,6 +306,7 @@ fn render_simple_session_picker_modal(
         &filtered,
         ctx.state,
         content.width,
+        ctx.open_sessions,
     );
     let fields: Vec<Vec<PickerField<'_>>> = built
         .iter()

@@ -648,6 +648,21 @@ fn session_summaries(params: &WelcomeRenderParams<'_>, picker: &PickerState) -> 
         params.session_picker_source_filter,
     )
     .into_iter()
-    .filter_map(|index| entries.get(index).map(|entry| entry.summary.clone()))
+    .filter_map(|index| {
+        let entry = entries.get(index)?;
+        let mut summary = entry.summary.clone();
+        let open = params.open_sessions.row_badge(
+            &entry.source,
+            &entry.id,
+            entry.source == "conversation",
+        );
+        if !open.is_empty() {
+            if !summary.is_empty() {
+                summary.push(' ');
+            }
+            summary.push_str(open);
+        }
+        Some(summary)
+    })
     .collect()
 }

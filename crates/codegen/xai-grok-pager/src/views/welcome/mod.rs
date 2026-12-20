@@ -766,6 +766,8 @@ pub struct WelcomeRenderParams<'a> {
     /// In-TUI ACK confirm pending for Local.
     #[cfg(feature = "local-workspace")]
     pub workspace_mode_ack_pending: bool,
+    /// Sessions Enter would switch to on the welcome resume list.
+    pub open_sessions: crate::views::session_picker::OpenSessionRows<'a>,
 }
 
 /// Render the welcome screen.
@@ -2066,6 +2068,7 @@ fn render_welcome_done(
                 pending_delete: p.session_picker_pending_delete,
                 chat_mode: p.chat_mode,
                 cwd: p.cwd,
+                open_sessions: p.open_sessions,
             },
         );
         (vec![], Some(hit_areas))
@@ -2522,7 +2525,13 @@ pub(crate) fn render_session_picker_body(
         crate::app::app_view::filter_session_entries(ctx.sessions, filter_query, ctx.source_filter);
 
     let content_width = area.width; // approximate for truncation
-    let built = build_session_entry_data(entries_data, &filtered_indices, ctx.state, content_width);
+    let built = build_session_entry_data(
+        entries_data,
+        &filtered_indices,
+        ctx.state,
+        content_width,
+        ctx.open_sessions,
+    );
 
     // Build PickerEntry refs that borrow from `built`.
     let fields_vecs: Vec<Vec<PickerField>> = built
@@ -2562,7 +2571,7 @@ pub(crate) fn render_session_picker_body(
                     summary_lines: &[],
                     dimmed: false,
                     indent: 0,
-                    badge: b.badge,
+                    badge: b.badge_label.as_str(),
                     badge_color: None,
                     collapsible: b.collapsible,
                     underline_last_desc: false,
@@ -2587,6 +2596,7 @@ pub(crate) fn render_session_picker_body(
             ctx.state,
             content_start,
             content_width.saturating_sub(4) as usize,
+            ctx.open_sessions,
         )
     } else {
         Vec::new()
@@ -2642,7 +2652,7 @@ pub(crate) fn render_session_picker_body(
             summary_lines: &[],
             dimmed: false,
             indent: 1,
-            badge: if has_snippet { "match" } else { "" },
+            badge: b.badge_label.as_str(),
             badge_color: Some(theme.accent_user),
             collapsible: true,
             underline_last_desc: false,
@@ -3178,6 +3188,7 @@ mod tests {
             workspace_mode_startup_locked: false,
             #[cfg(feature = "local-workspace")]
             workspace_mode_ack_pending: false,
+            open_sessions: crate::views::session_picker::OpenSessionRows::none(),
         }
     }
 
@@ -3759,6 +3770,7 @@ mod tests {
                     source_filter: crate::views::session_picker::SourceFilter::default(),
                     pending_delete: false,
                     chat_mode: true,
+                    open_sessions: crate::views::session_picker::OpenSessionRows::none(),
                 },
             );
             (0..area.height)
@@ -3832,6 +3844,7 @@ mod tests {
                 source_filter: crate::views::session_picker::SourceFilter::Headless,
                 pending_delete: false,
                 chat_mode: false,
+                open_sessions: crate::views::session_picker::OpenSessionRows::none(),
             },
         );
         let screen = (0..area.height)
@@ -3866,7 +3879,7 @@ mod tests {
         ];
         let indices: Vec<usize> = (0..entries.len()).collect();
         let state = PickerState::default();
-        let built = build_session_entry_data(&entries, &indices, &state, 80);
+        let built = build_session_entry_data(&entries, &indices, &state, 80, crate::views::session_picker::OpenSessionRows::none());
         let fields_vecs: Vec<Vec<crate::views::picker::PickerField>> =
             built.iter().map(|_| Vec::new()).collect();
 
@@ -3903,7 +3916,7 @@ mod tests {
         ];
         let indices: Vec<usize> = (0..entries.len()).collect();
         let state = PickerState::default();
-        let built = build_session_entry_data(&entries, &indices, &state, 80);
+        let built = build_session_entry_data(&entries, &indices, &state, 80, crate::views::session_picker::OpenSessionRows::none());
         let fields_vecs: Vec<Vec<crate::views::picker::PickerField>> =
             built.iter().map(|_| Vec::new()).collect();
 
@@ -3934,7 +3947,7 @@ mod tests {
         ];
         let indices: Vec<usize> = (0..entries.len()).collect();
         let state = PickerState::default();
-        let built = build_session_entry_data(&entries, &indices, &state, 80);
+        let built = build_session_entry_data(&entries, &indices, &state, 80, crate::views::session_picker::OpenSessionRows::none());
         let fields_vecs: Vec<Vec<crate::views::picker::PickerField>> =
             built.iter().map(|_| Vec::new()).collect();
 
@@ -3950,7 +3963,7 @@ mod tests {
         let entries: Vec<SessionPickerEntry> = vec![];
         let indices: Vec<usize> = vec![];
         let state = PickerState::default();
-        let built = build_session_entry_data(&entries, &indices, &state, 80);
+        let built = build_session_entry_data(&entries, &indices, &state, 80, crate::views::session_picker::OpenSessionRows::none());
         let fields_vecs: Vec<Vec<crate::views::picker::PickerField>> = vec![];
 
         let (result, non_sel) =
@@ -3965,7 +3978,7 @@ mod tests {
         let entries = vec![make_entry("s1", "Fix auth", "xai")];
         let indices: Vec<usize> = vec![0];
         let state = PickerState::default();
-        let built = build_session_entry_data(&entries, &indices, &state, 80);
+        let built = build_session_entry_data(&entries, &indices, &state, 80, crate::views::session_picker::OpenSessionRows::none());
         let fields_vecs: Vec<Vec<crate::views::picker::PickerField>> =
             built.iter().map(|_| Vec::new()).collect();
 
@@ -4011,6 +4024,7 @@ mod tests {
                     source_filter: crate::views::session_picker::SourceFilter::default(),
                     pending_delete,
                     chat_mode: false,
+                    open_sessions: crate::views::session_picker::OpenSessionRows::none(),
                 },
             );
             (0..area.height)

@@ -305,6 +305,12 @@ pub(crate) fn render_dashboard(
         if surface.loading {
             state.painted_animations.mark(Animation::Spinner);
         }
+        let focus_host = surface.focus_host;
+        let open_tabs = crate::app::workspace_sync::open_picker_tabs(agents.values());
+        let open_sessions = crate::views::session_picker::OpenSessionRows {
+            tabs: &open_tabs,
+            host: focus_host,
+        };
         let hit_areas = crate::views::session_picker_surface::render_session_picker(
             area,
             buf,
@@ -328,6 +334,7 @@ pub(crate) fn render_dashboard(
                 source_filter: surface.source_filter,
                 pending_delete: false,
                 chat_mode: false,
+                open_sessions,
             },
         );
         surface.state.hit_areas = (hit_areas.search_bar.width > 0).then_some(hit_areas);

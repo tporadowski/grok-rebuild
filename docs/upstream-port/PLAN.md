@@ -1640,7 +1640,7 @@ Refresh these numbers at the end of a session.
 
 Catalog rows: 1287. Pending: 287. Skipped: 10. Done: 769. Already: 122. Deferred: 99.
 
-**Next:** `v97-f01`.
+**Next:** `v97-f09`.
 
 ## Waves
 
@@ -2929,7 +2929,7 @@ id | status | wave | kind | flag | covered | note
 - v92-x03 | deferred | W8 | Bug Fixes |  |  | **Session resume errors** now give the same helpful instruction on every route instead of suggesting the TUI picker.
 - v95-x05 | done | W8 | Bug Fixes |  |  | **Dashboard** now shows `Esc:back` when Esc returns to the screen you opened it from.
 - v95-x07 | done | W8 | Bug Fixes |  |  | **Messages sent from the welcome screen** after `/cd` on the dashboard now run in the new folder.
-- v97-f01 | pending | W8 | Features |  |  | **Session pickers** now indicate which sessions are already open.
+- v97-f01 | done | W8 | Features |  |  | **Session pickers** now indicate which sessions are already open.
 - v97-f09 | pending | W8 | Features |  |  | **`--resume=-1`** now resumes the most recent session.
 - v97-x01 | pending | W8 | Bug Fixes |  |  | **The dashboard** lists the session a `/fork` came from after you quit and reopen.
 - v97-x05 | pending | W8 | Bug Fixes |  |  | **The dashboard** scrolls by the lines the wheel or trackpad sends.

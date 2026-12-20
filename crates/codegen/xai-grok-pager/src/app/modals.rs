@@ -1718,6 +1718,7 @@ impl AgentView {
         buf: &mut Buffer,
         theme: Theme,
         compact: bool,
+        open_sessions: crate::views::session_picker::OpenSessionRows<'_>,
     ) {
         if let Some(ref mut active_modal) = self.active_modal {
             use crate::views::modal_window::{
@@ -2030,6 +2031,7 @@ impl AgentView {
                         &filtered_indices,
                         state,
                         content_area.width,
+                        open_sessions,
                     );
                     let fields_vecs: Vec<Vec<PickerField>> = built
                         .iter()
@@ -2067,6 +2069,7 @@ impl AgentView {
                             state,
                             content_start,
                             content_area.width.saturating_sub(4) as usize,
+                            open_sessions,
                         )
                     } else {
                         Vec::new()
@@ -2123,7 +2126,7 @@ impl AgentView {
                             summary_lines: &[],
                             dimmed: false,
                             indent: 1,
-                            badge: if has_snippet { "match" } else { "" },
+                            badge: b.badge_label.as_str(),
                             badge_color: Some(theme.accent_user),
                             collapsible: true,
                             underline_last_desc: false,
@@ -2728,7 +2731,13 @@ mod session_picker_delete_tests {
         }
         let area = ratatui::layout::Rect::new(0, 0, 100, 28);
         let mut buf = ratatui::buffer::Buffer::empty(area);
-        agent.draw_active_modal(area, &mut buf, theme, false);
+        agent.draw_active_modal(
+            area,
+            &mut buf,
+            theme,
+            false,
+            crate::views::session_picker::OpenSessionRows::none(),
+        );
         let content = (0..buf.area.height).fold(String::new(), |mut text, y| {
             for x in 0..buf.area.width {
                 if let Some(cell) = buf.cell((x, y)) {
@@ -2748,7 +2757,13 @@ mod session_picker_delete_tests {
             state.search_active = false;
         }
         let mut listed = ratatui::buffer::Buffer::empty(area);
-        agent.draw_active_modal(area, &mut listed, theme, false);
+        agent.draw_active_modal(
+            area,
+            &mut listed,
+            theme,
+            false,
+            crate::views::session_picker::OpenSessionRows::none(),
+        );
         let listed_text = (0..listed.area.height).fold(String::new(), |mut text, y| {
             for x in 0..listed.area.width {
                 if let Some(cell) = listed.cell((x, y)) {
@@ -2830,7 +2845,13 @@ mod session_picker_delete_tests {
 
                     let area = ratatui::layout::Rect::new(0, 0, width, 28);
                     let mut buf = ratatui::buffer::Buffer::empty(area);
-                    agent.draw_active_modal(area, &mut buf, theme, false);
+                    agent.draw_active_modal(
+            area,
+            &mut buf,
+            theme,
+            false,
+            crate::views::session_picker::OpenSessionRows::none(),
+        );
                     let content = (0..area.height).fold(String::new(), |mut text, y| {
                         for x in 0..area.width {
                             if let Some(cell) = buf.cell((x, y)) {
@@ -3636,7 +3657,13 @@ mod command_palette_vim_input_tests {
             }
             let area = Rect::new(0, 0, 80, 24);
             let mut buf = Buffer::empty(area);
-            agent.draw_active_modal(area, &mut buf, crate::theme::Theme::current(), false);
+            agent.draw_active_modal(
+            area,
+            &mut buf,
+            crate::theme::Theme::current(),
+            false,
+            crate::views::session_picker::OpenSessionRows::none(),
+        );
 
             let theme = crate::theme::Theme::current();
             let search_bar = match agent.active_modal.as_ref() {
@@ -3771,7 +3798,13 @@ mod palette_width_tests {
 
     fn painted_width(agent: &mut AgentView, area: Rect) -> u16 {
         let mut buf = Buffer::empty(area);
-        agent.draw_active_modal(area, &mut buf, Theme::current(), false);
+        agent.draw_active_modal(
+            area,
+            &mut buf,
+            Theme::current(),
+            false,
+            crate::views::session_picker::OpenSessionRows::none(),
+        );
         let popup = match agent.active_modal.as_ref() {
             Some(ActiveModal::Settings { state }) => state.window.popup_area,
             Some(ActiveModal::CommandPalette { window, .. }) => window.popup_area,

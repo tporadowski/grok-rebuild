@@ -622,7 +622,15 @@ pub fn draw_active_modal(
     theme: Theme,
     compact: bool,
 ) {
-    v.draw_active_modal(area, buf, theme, compact);
+    let tabs = crate::app::workspace_sync::open_picker_tabs(std::iter::once(&*v));
+    let open = crate::views::session_picker::OpenSessionRows {
+        tabs: &tabs,
+        host: crate::views::session_picker::PickerFocusHost::AgentResume {
+            sticky_chat: v.app_chat_mode,
+            history_as_build: false,
+        },
+    };
+    v.draw_active_modal(area, buf, theme, compact, open);
 }
 
 /// [`AgentView::drain_blocked`].
@@ -866,18 +874,25 @@ pub fn filter_session_entries(
     crate::views::session_picker::filter_session_entries(entries, query, source_filter)
 }
 
+/// Tabs Enter would switch to for this minimal-mode agent.
+pub fn open_picker_tabs(agent: &AgentView) -> Vec<crate::views::session_picker::OpenPickerTab> {
+    crate::app::workspace_sync::open_picker_tabs(std::iter::once(agent))
+}
+
 /// [`crate::views::session_picker::build_session_entry_data`].
 pub fn build_session_entry_data(
     entries_data: &[SessionPickerEntry],
     filtered_indices: &[usize],
     state: &PickerState,
     content_width: u16,
+    open: crate::views::session_picker::OpenSessionRows<'_>,
 ) -> Vec<SessionEntryData> {
     crate::views::session_picker::build_session_entry_data(
         entries_data,
         filtered_indices,
         state,
         content_width,
+        open,
     )
 }
 

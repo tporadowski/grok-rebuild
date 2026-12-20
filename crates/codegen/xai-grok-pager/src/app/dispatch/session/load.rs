@@ -90,18 +90,15 @@ pub(in crate::app::dispatch) fn focus_if_session_already_open(
     use crate::views::dashboard::DashboardRowId;
     let expected_conversation_entry = session_opens_as_chat(app, chat_kind);
     let existing_id = app.agents.iter().find_map(|(id, a)| {
-        let sid_ok = a
-            .session
-            .session_id
-            .as_ref()
-            .is_some_and(|sid| &*sid.0 == session_id);
-        if !sid_ok || a.conversation_entry != expected_conversation_entry {
-            return None;
-        }
-        if a.loading_placeholder_id.is_some() && !a.session.loading_replay {
-            return None;
-        }
-        Some(*id)
+        crate::views::session_picker::agent_tab_enter_would_focus(
+            a.session.session_id.as_ref().map(|sid| &*sid.0),
+            a.conversation_entry,
+            a.loading_placeholder_id.is_some(),
+            a.session.loading_replay,
+            session_id,
+            expected_conversation_entry,
+        )
+        .then_some(*id)
     })?;
     if let Some(agent) = app.agents.get_mut(&existing_id) {
         agent.close_subagent_fullscreen();
@@ -124,14 +121,16 @@ pub(in crate::app::dispatch) fn focus_if_session_already_open(
 /// True for a conversation-entry row, or under sticky `--chat` without the local-disk history bypass.
 /// Gateway resumes (no bypass) are Chat; history-bypass local-disk rows stay Build.
 pub(in crate::app::dispatch) fn session_opens_as_chat(app: &AppView, chat_kind: bool) -> bool {
-    if chat_kind {
-        return true;
-    }
-    #[cfg(feature = "local-workspace")]
-    if app.welcome_history_load_as_build {
-        return false;
-    }
-    app.chat_mode
+    crate::views::session_picker::enter_expected_conversation_entry(
+        crate::views::session_picker::PickerFocusHost::AgentResume {
+            sticky_chat: app.chat_mode,
+            #[cfg(feature = "local-workspace")]
+            history_as_build: app.welcome_history_load_as_build,
+            #[cfg(not(feature = "local-workspace"))]
+            history_as_build: false,
+        },
+        chat_kind,
+    )
 }
 fn dispatch_load_session_ungated(
     app: &mut AppView,

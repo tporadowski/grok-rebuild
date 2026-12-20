@@ -244,8 +244,16 @@ fn resume_body_rows(agent: &AgentView, width: u16) -> u16 {
         minimal_api::effective_filter_query(state.query(), entries_query.as_deref());
     let filtered =
         minimal_api::filter_session_entries(entries.as_deref(), filter_query, *source_filter);
+    let open_tabs = minimal_api::open_picker_tabs(agent);
+    let open = xai_grok_pager::views::session_picker::OpenSessionRows {
+        tabs: &open_tabs,
+        host: xai_grok_pager::views::session_picker::PickerFocusHost::AgentResume {
+            sticky_chat: agent.app_chat_mode,
+            history_as_build: false,
+        },
+    };
     let built =
-        minimal_api::build_session_entry_data(entries_data, &filtered, state, content_width);
+        minimal_api::build_session_entry_data(entries_data, &filtered, state, content_width, open);
     let fields_vecs: Vec<Vec<PickerField>> = built
         .iter()
         .map(|b| {
@@ -282,6 +290,14 @@ fn render_resume(
 ) -> Option<(u16, u16)> {
     let cwd = agent.session.cwd.to_string_lossy().to_string();
     let chat_mode = agent.app_chat_mode;
+    let open_tabs = minimal_api::open_picker_tabs(agent);
+    let open = xai_grok_pager::views::session_picker::OpenSessionRows {
+        tabs: &open_tabs,
+        host: xai_grok_pager::views::session_picker::PickerFocusHost::AgentResume {
+            sticky_chat: chat_mode,
+            history_as_build: false,
+        },
+    };
     let Some(ActiveModal::SessionPicker {
         entries,
         state,
@@ -308,7 +324,7 @@ fn render_resume(
     let filtered =
         minimal_api::filter_session_entries(entries.as_deref(), filter_query, *source_filter);
     let built =
-        minimal_api::build_session_entry_data(entries_data, &filtered, state, content_width);
+        minimal_api::build_session_entry_data(entries_data, &filtered, state, content_width, open);
     let fields_vecs: Vec<Vec<PickerField>> = built
         .iter()
         .map(|b| {

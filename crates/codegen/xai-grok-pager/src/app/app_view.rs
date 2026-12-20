@@ -4809,6 +4809,30 @@ impl AppView {
         let hardware_cursor = self.hardware_cursor_style();
         let welcome_frame = matches!(self.active_view, ActiveView::Welcome)
             .then(|| self.current_welcome_click_frame());
+        let sticky_chat = self.chat_mode;
+        #[cfg(feature = "local-workspace")]
+        let history_as_build = self.welcome_history_load_as_build;
+        #[cfg(not(feature = "local-workspace"))]
+        let history_as_build = false;
+        let open_tabs = crate::app::workspace_sync::open_picker_tabs(self.agents.values());
+        if let Some(surface) = self.dashboard_session_picker.as_mut() {
+            surface.focus_host =
+                crate::views::session_picker::PickerFocusHost::Dashboard { sticky_chat };
+        }
+        let welcome_open = crate::views::session_picker::OpenSessionRows {
+            tabs: &open_tabs,
+            host: crate::views::session_picker::PickerFocusHost::Welcome {
+                sticky_chat,
+                history_as_build,
+            },
+        };
+        let agent_open = crate::views::session_picker::OpenSessionRows {
+            tabs: &open_tabs,
+            host: crate::views::session_picker::PickerFocusHost::AgentResume {
+                sticky_chat,
+                history_as_build,
+            },
+        };
         crate::app::dispatch::sync_dashboard_esc_return(self);
         let Self {
             active_view,
@@ -4993,6 +5017,7 @@ impl AppView {
                                 welcome_announcement_expanded: self.welcome_announcement.expanded,
                                 upgrade_cta: hero_cta.map(|(_owner, label, _)| label),
                                 privacy_banner,
+                                open_sessions: welcome_open,
                                 #[cfg(feature = "local-workspace")]
                                 workspace_mode: self.welcome_workspace_mode,
                                 #[cfg(feature = "local-workspace")]
@@ -5233,6 +5258,7 @@ impl AppView {
                                             .workspace_dashboard_enabled,
                                         overlay_header,
                                         overlay_stop_label: None,
+                                        open_sessions: agent_open,
                                     },
                                 );
                                 if let Some(modal) = self.import_claude_modal.as_mut() {
@@ -5366,6 +5392,7 @@ impl AppView {
                                                         AppRenderParams {
                                                             workspace_dashboard_enabled: self
                                                                 .workspace_dashboard_enabled,
+                                                            open_sessions: agent_open,
                                                             ..Default::default()
                                                         },
                                                     )

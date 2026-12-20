@@ -89,7 +89,7 @@ Use the `/resume` command to browse and resume previous sessions:
 /resume
 ```
 
-This opens a session picker that lists recent sessions for the current workspace. Select a session to resume it. The command takes no arguments.
+This opens a session picker that lists recent sessions for the current workspace. Select a session to resume it. The command takes no arguments. The welcome list, `/resume`, and the dashboard session picker mark a session that is already open with `open` beside its title. Enter switches to that tab.
 
 Typing in the picker filters the list by title and also searches your conversation content as you type; content matches appear under an "Extended search results" heading. Press `Ctrl+/` to search immediately without the brief pause.
 

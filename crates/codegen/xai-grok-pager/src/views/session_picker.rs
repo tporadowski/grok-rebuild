@@ -142,8 +142,161 @@ pub struct SessionEntryData {
     pub field_data: Vec<(String, String)>,
     /// Short snippet preview for content search hits (always visible).
     pub snippet_preview: Option<String>,
+    /// Source badge (`chat`, `codex`, …). Empty when the row has none.
     pub badge: &'static str,
+    /// `open` when Enter would switch to this session's tab. Empty otherwise.
+    pub open_badge: &'static str,
+    /// Source and open badges joined for painting. Content rows use `match` as the source half.
+    pub badge_label: String,
     pub collapsible: bool,
+}
+/// Painted word for a session Enter would switch to.
+pub(crate) const OPEN_SESSION_BADGE: &str = "open";
+/// One in-memory tab Enter can switch to.
+/// A loading placeholder that is not replaying is omitted: Enter reloads that session.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpenPickerTab {
+    pub session_id: String,
+    pub conversation_entry: bool,
+}
+/// How this picker turns a row into the conversation-entry bit Enter passes to focus.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PickerFocusHost {
+    /// `/resume` on an agent. `history_as_build` is the current welcome-history bypass.
+    AgentResume {
+        sticky_chat: bool,
+        history_as_build: bool,
+    },
+    /// Welcome list. A non-conversation pick while sticky chat is on forces a Build load.
+    Welcome {
+        sticky_chat: bool,
+        history_as_build: bool,
+    },
+    /// Dashboard resume always loads a Build tab when local-workspace is on.
+    Dashboard { sticky_chat: bool },
+}
+impl Default for PickerFocusHost {
+    fn default() -> Self {
+        Self::AgentResume {
+            sticky_chat: false,
+            history_as_build: false,
+        }
+    }
+}
+/// Open tabs plus the host rule for one picker paint.
+#[derive(Debug, Clone, Copy)]
+pub struct OpenSessionRows<'a> {
+    pub tabs: &'a [OpenPickerTab],
+    pub host: PickerFocusHost,
+}
+impl<'a> Default for OpenSessionRows<'a> {
+    fn default() -> Self {
+        Self::none()
+    }
+}
+impl<'a> OpenSessionRows<'a> {
+    pub(crate) const fn none() -> Self {
+        Self {
+            tabs: &[],
+            host: PickerFocusHost::AgentResume {
+                sticky_chat: false,
+                history_as_build: false,
+            },
+        }
+    }
+    /// `open` when Enter on this row would switch to a tab. Foreign rows start a new session.
+    pub(crate) fn row_badge(&self, source: &str, session_id: &str, chat_kind: bool) -> &'static str {
+        if crate::app::is_foreign_picker_source(source) {
+            return "";
+        }
+        let chat_kind = match self.host {
+            // Dashboard picks ignore the row source and load Build.
+            PickerFocusHost::Dashboard { .. } => false,
+            PickerFocusHost::AgentResume { .. } | PickerFocusHost::Welcome { .. } => chat_kind,
+        };
+        let expected = enter_expected_conversation_entry(self.host, chat_kind);
+        if self.tabs.iter().any(|tab| {
+            tab.session_id == session_id && tab.conversation_entry == expected
+        }) {
+            OPEN_SESSION_BADGE
+        } else {
+            ""
+        }
+    }
+}
+/// Join the source badge and the open badge the way the row paints them.
+pub(crate) fn compose_picker_badges(source: &str, open: &str) -> String {
+    match (source.is_empty(), open.is_empty()) {
+        (true, true) => String::new(),
+        (false, true) => source.to_string(),
+        (true, false) => open.to_string(),
+        (false, false) => format!("{source} {open}"),
+    }
+}
+/// Same agent scan as `focus_if_session_already_open` before it switches tabs.
+pub(crate) fn agent_tab_enter_would_focus(
+    session_id: Option<&str>,
+    conversation_entry: bool,
+    loading_placeholder: bool,
+    loading_replay: bool,
+    target_session_id: &str,
+    expected_conversation_entry: bool,
+) -> bool {
+    if session_id != Some(target_session_id) || conversation_entry != expected_conversation_entry {
+        return false;
+    }
+    if loading_placeholder && !loading_replay {
+        return false;
+    }
+    true
+}
+/// Conversation-entry bit focus will see for this host.
+/// Welcome and the dashboard apply their pre-focus bypass here. Agent `/resume` uses the
+/// flag as it stands. `session_opens_as_chat` calls this with `AgentResume`.
+pub(crate) fn enter_expected_conversation_entry(host: PickerFocusHost, chat_kind: bool) -> bool {
+    if chat_kind {
+        return true;
+    }
+    let (sticky_chat, history_as_build) = match host {
+        PickerFocusHost::AgentResume {
+            sticky_chat,
+            history_as_build,
+        } => (sticky_chat, history_as_build),
+        PickerFocusHost::Welcome {
+            sticky_chat,
+            history_as_build,
+        } => {
+            // Welcome sets the bypass before focus when sticky chat picks a non-conversation row.
+            #[cfg(feature = "local-workspace")]
+            {
+                (sticky_chat, history_as_build || sticky_chat)
+            }
+            #[cfg(not(feature = "local-workspace"))]
+            {
+                let _ = history_as_build;
+                (sticky_chat, false)
+            }
+        }
+        PickerFocusHost::Dashboard { sticky_chat } => {
+            // Dashboard sets the bypass, then focuses with chat_kind false.
+            #[cfg(feature = "local-workspace")]
+            {
+                let _ = sticky_chat;
+                (false, true)
+            }
+            #[cfg(not(feature = "local-workspace"))]
+            {
+                (sticky_chat, false)
+            }
+        }
+    };
+    #[cfg(feature = "local-workspace")]
+    if history_as_build {
+        return false;
+    }
+    #[cfg(not(feature = "local-workspace"))]
+    let _ = history_as_build;
+    sticky_chat
 }
 #[derive(Debug, Clone)]
 pub(crate) enum SessionPickerPendingNotice {
@@ -672,6 +825,7 @@ pub(crate) fn build_session_entry_data(
     filtered_indices: &[usize],
     state: &PickerState,
     content_width: u16,
+    open: OpenSessionRows<'_>,
 ) -> Vec<SessionEntryData> {
     use crate::render::line_utils::truncate_str;
     filtered_indices
@@ -687,6 +841,8 @@ pub(crate) fn build_session_entry_data(
                     field_data: Vec::new(),
                     snippet_preview: None,
                     badge: "",
+                    open_badge: "",
+                    badge_label: String::new(),
                     collapsible: false,
                 };
             };
@@ -742,6 +898,8 @@ pub(crate) fn build_session_entry_data(
                     }
                 }
             }
+            let badge = crate::app::badge_for_picker_source(&entry.source);
+            let open_badge = open.row_badge(&entry.source, &entry.id, entry.source == "conversation");
             SessionEntryData {
                 summary,
                 right_text,
@@ -749,7 +907,9 @@ pub(crate) fn build_session_entry_data(
                 is_expanded,
                 field_data,
                 snippet_preview: None,
-                badge: crate::app::badge_for_picker_source(&entry.source),
+                badge,
+                open_badge,
+                badge_label: compose_picker_badges(badge, open_badge),
                 collapsible,
             }
         })
@@ -790,7 +950,7 @@ pub(crate) fn build_visible_picker_entries<'a>(
             summary_lines: &[],
             dimmed: false,
             indent: 0,
-            badge: row.badge,
+            badge: row.badge_label.as_str(),
             badge_color: None,
             collapsible: row.collapsible,
             underline_last_desc: false,
@@ -843,7 +1003,7 @@ pub(crate) fn build_grouped_picker_entries<'a>(
                 summary_lines: &[],
                 dimmed: false,
                 indent: 1,
-                badge: b.badge,
+                badge: b.badge_label.as_str(),
                 badge_color: None,
                 collapsible: b.collapsible,
                 underline_last_desc: false,
@@ -959,6 +1119,7 @@ pub(crate) fn build_content_entry_data(
     state: &PickerState,
     content_start: usize,
     snippet_width: usize,
+    open: OpenSessionRows<'_>,
 ) -> Vec<SessionEntryData> {
     let fuzzy_ids: HashSet<&str> = entries_data
         .iter()
@@ -1003,6 +1164,15 @@ pub(crate) fn build_content_entry_data(
                 let fitted = fit_resume_search_snippet(line, snippet_width);
                 (!fitted.is_empty()).then_some(fitted)
             });
+            let chat_kind = entries_data
+                .iter()
+                .any(|entry| entry.id == h.session_id && entry.source == "conversation");
+            let badge = if snippet_preview.is_some() {
+                "match"
+            } else {
+                ""
+            };
+            let open_badge = open.row_badge("", &h.session_id, chat_kind);
             SessionEntryData {
                 summary,
                 right_text,
@@ -1010,7 +1180,9 @@ pub(crate) fn build_content_entry_data(
                 is_expanded,
                 field_data,
                 snippet_preview,
-                badge: "",
+                badge,
+                open_badge,
+                badge_label: compose_picker_badges(badge, open_badge),
                 collapsible: true,
             }
         })
@@ -1336,7 +1508,7 @@ mod tests {
         let entries = vec![make_entry("s0", "repo-b"), make_entry("s1", "repo-a")];
         let indices = vec![0, 1];
         let state = PickerState::default();
-        let built = build_session_entry_data(&entries, &indices, &state, 80);
+        let built = build_session_entry_data(&entries, &indices, &state, 80, OpenSessionRows::none());
         let fields: Vec<Vec<PickerField>> = built.iter().map(|_| Vec::new()).collect();
         let (rows, non_sel) = build_visible_picker_entries(
             false,
@@ -1430,6 +1602,7 @@ mod tests {
             source_filter: SourceFilter::Grok,
             pending_delete: false,
             chat_mode: false,
+            open_sessions: OpenSessionRows::none(),
         };
         let _ = crate::views::session_picker_surface::render_session_picker(
             area,
@@ -1485,6 +1658,7 @@ mod tests {
             source_filter: SourceFilter::Grok,
             pending_delete: false,
             chat_mode: false,
+            open_sessions: OpenSessionRows::none(),
         };
         let _ = crate::views::session_picker_surface::render_session_picker(
             area,
@@ -1932,7 +2106,7 @@ mod tests {
             ]
         ));
         let state = PickerState::default();
-        let content = build_content_entry_data(&hits, &entries, &[0], &state, 2, 80);
+        let content = build_content_entry_data(&hits, &entries, &[0], &state, 2, 80, OpenSessionRows::none());
         assert_eq!(content.len(), 1);
         assert_eq!(at(&content, 0).summary, "shared");
     }
@@ -1955,7 +2129,7 @@ mod tests {
         wide.snippet = Some(format!("{cjk}[cargo]"));
         let state = PickerState::default();
         let hits = [late, wide];
-        let content = build_content_entry_data(&hits, &[], &[], &state, 0, 24);
+        let content = build_content_entry_data(&hits, &[], &[], &state, 0, 24, OpenSessionRows::none());
         for (entry, label) in content.iter().zip(["late", "wide"]) {
             let preview = entry
                 .snippet_preview
@@ -2070,7 +2244,13 @@ mod tests {
         });
         let mut state = PickerState::default();
         state.expanded.insert(0);
-        let built = build_session_entry_data(std::slice::from_ref(&entry), &[0], &state, 48);
+        let built = build_session_entry_data(
+            std::slice::from_ref(&entry),
+            &[0],
+            &state,
+            48,
+            OpenSessionRows::none(),
+        );
         let prompt = built[0]
             .field_data
             .iter()
@@ -2262,7 +2442,7 @@ mod tests {
         entry.last_turn_summary = Some("Wired retries into billing".into());
         let mut state = PickerState::default();
         state.expanded.insert(0);
-        let built = build_session_entry_data(&[entry], &[0], &state, 80);
+        let built = build_session_entry_data(&[entry], &[0], &state, 80, OpenSessionRows::none());
         let has = |label: &str, value: &str| {
             at(&built, 0)
                 .field_data
@@ -2274,7 +2454,7 @@ mod tests {
         let bare = make_entry("s_bare", "repo");
         let mut state = PickerState::default();
         state.expanded.insert(0);
-        let built = build_session_entry_data(&[bare], &[0], &state, 80);
+        let built = build_session_entry_data(&[bare], &[0], &state, 80, OpenSessionRows::none());
         assert!(
             !at(&built, 0)
                 .field_data
@@ -2289,11 +2469,314 @@ mod tests {
         entry.source = "codex".into();
         let mut state = PickerState::default();
         state.expanded.insert(0);
-        let built = build_session_entry_data(&[entry], &[0], &state, 80);
+        let built = build_session_entry_data(&[entry], &[0], &state, 80, OpenSessionRows::none());
         assert_eq!(at(&built, 0).badge, "codex");
         assert!(!at(&built, 0).collapsible);
         assert!(!at(&built, 0).is_expanded);
         assert!(at(&built, 0).field_data.is_empty());
+    }
+    /// `open` is painted only for a tab Enter would switch to. A loaded id in the other lane, a
+    /// non-replaying placeholder, and a foreign row stay unmarked.
+    #[test]
+    fn open_session_badge_marks_only_tabs_enter_would_switch_to() {
+        use crate::app::agent_view::test_agent_view;
+        use crate::scrollback::EntryId;
+
+        let build_id = "sess-build";
+        let chat_id = "sess-chat";
+        let closed_id = "sess-closed";
+        let placeholder_id = "sess-placeholder";
+        let replay_id = "sess-replay";
+        let cwd = std::path::PathBuf::from("/repo");
+
+        let mut build = test_agent_view(Some(build_id), cwd.clone());
+        build.conversation_entry = false;
+        let mut chat = test_agent_view(Some(chat_id), cwd.clone());
+        chat.conversation_entry = true;
+        let mut placeholder = test_agent_view(Some(placeholder_id), cwd.clone());
+        placeholder.conversation_entry = false;
+        placeholder.loading_placeholder_id = Some(EntryId::new(1));
+        placeholder.session.loading_replay = false;
+        let mut replay = test_agent_view(Some(replay_id), cwd.clone());
+        replay.conversation_entry = false;
+        replay.loading_placeholder_id = Some(EntryId::new(2));
+        replay.session.loading_replay = true;
+        let unnamed = test_agent_view(None, cwd);
+
+        let tabs = crate::app::workspace_sync::open_picker_tabs([
+            &build,
+            &chat,
+            &placeholder,
+            &replay,
+            &unnamed,
+        ]);
+        assert!(
+            tabs.iter()
+                .any(|tab| tab.session_id == build_id && !tab.conversation_entry),
+            "build tab {tabs:?}"
+        );
+        assert!(
+            tabs.iter()
+                .any(|tab| tab.session_id == chat_id && tab.conversation_entry),
+            "chat tab {tabs:?}"
+        );
+        assert!(
+            tabs.iter()
+                .any(|tab| tab.session_id == replay_id && !tab.conversation_entry),
+            "a replaying placeholder stays focusable {tabs:?}"
+        );
+        assert!(
+            !tabs.iter().any(|tab| tab.session_id == placeholder_id),
+            "a non-replaying placeholder is not a switch target {tabs:?}"
+        );
+        assert_eq!(tabs.len(), 3, "{tabs:?}");
+
+        fn local(id: &str) -> SessionPickerEntry {
+            let mut entry = make_entry(id, "repo");
+            entry.source = "local".into();
+            entry
+        }
+        fn painted(
+            entry: &SessionPickerEntry,
+            tabs: &[OpenPickerTab],
+            host: PickerFocusHost,
+        ) -> SessionEntryData {
+            let open = OpenSessionRows { tabs, host };
+            build_session_entry_data(
+                std::slice::from_ref(entry),
+                &[0],
+                &PickerState::default(),
+                80,
+                open,
+            )
+            .into_iter()
+            .next()
+            .expect("one row")
+        }
+        fn content_painted(
+            hit: &xai_grok_shell::extensions::session_search::SearchSessionHit,
+            entries: &[SessionPickerEntry],
+            tabs: &[OpenPickerTab],
+            host: PickerFocusHost,
+        ) -> SessionEntryData {
+            let open = OpenSessionRows { tabs, host };
+            build_content_entry_data(
+                std::slice::from_ref(hit),
+                entries,
+                &[],
+                &PickerState::default(),
+                0,
+                40,
+                open,
+            )
+            .into_iter()
+            .next()
+            .expect("content row")
+        }
+
+        let resume_build = PickerFocusHost::AgentResume {
+            sticky_chat: false,
+            history_as_build: false,
+        };
+        let resume_chat = PickerFocusHost::AgentResume {
+            sticky_chat: true,
+            history_as_build: false,
+        };
+        let resume_bypass = PickerFocusHost::AgentResume {
+            sticky_chat: true,
+            history_as_build: true,
+        };
+        let build_row = local(build_id);
+        let chat_local = local(chat_id);
+        let closed = painted(&local(closed_id), &tabs, resume_build);
+        assert_eq!(closed.badge_label, "");
+        assert_eq!(closed.open_badge, "");
+
+        let open_build = painted(&build_row, &tabs, resume_build);
+        assert_eq!(open_build.badge, "");
+        assert_eq!(open_build.open_badge, OPEN_SESSION_BADGE);
+        assert_eq!(open_build.badge_label, "open");
+        assert_eq!(painted(&chat_local, &tabs, resume_build).badge_label, "");
+        assert_eq!(painted(&local(placeholder_id), &tabs, resume_build).badge_label, "");
+        assert_eq!(painted(&local(replay_id), &tabs, resume_build).badge_label, "open");
+
+        assert_eq!(painted(&chat_local, &tabs, resume_chat).badge_label, "open");
+        assert_eq!(painted(&build_row, &tabs, resume_chat).badge_label, "");
+
+        #[cfg(feature = "local-workspace")]
+        {
+            assert_eq!(painted(&build_row, &tabs, resume_bypass).badge_label, "open");
+            assert_eq!(painted(&chat_local, &tabs, resume_bypass).badge_label, "");
+        }
+        #[cfg(not(feature = "local-workspace"))]
+        {
+            assert_eq!(painted(&chat_local, &tabs, resume_bypass).badge_label, "open");
+            assert_eq!(painted(&build_row, &tabs, resume_bypass).badge_label, "");
+        }
+
+        let mut foreign = local(build_id);
+        foreign.source = "codex".into();
+        let foreign_row = painted(&foreign, &tabs, resume_build);
+        assert_eq!(foreign_row.badge, "codex");
+        assert_eq!(foreign_row.open_badge, "");
+        assert_eq!(foreign_row.badge_label, "codex");
+
+        let mut conversation = local(chat_id);
+        conversation.source = "conversation".into();
+        let conversation_row = painted(&conversation, &tabs, resume_build);
+        assert_eq!(conversation_row.badge, "chat");
+        assert_eq!(conversation_row.open_badge, OPEN_SESSION_BADGE);
+        assert_eq!(conversation_row.badge_label, "chat open");
+
+        let mut conversation_on_build = local(build_id);
+        conversation_on_build.source = "conversation".into();
+        let mismatch = painted(&conversation_on_build, &tabs, resume_build);
+        assert_eq!(mismatch.badge, "chat");
+        assert_eq!(mismatch.badge_label, "chat");
+
+        let dashboard = PickerFocusHost::Dashboard { sticky_chat: true };
+        #[cfg(feature = "local-workspace")]
+        {
+            assert_eq!(painted(&build_row, &tabs, dashboard).badge_label, "open");
+            assert_eq!(painted(&chat_local, &tabs, dashboard).badge_label, "");
+            assert_eq!(painted(&conversation, &tabs, dashboard).badge_label, "chat");
+        }
+        #[cfg(not(feature = "local-workspace"))]
+        {
+            assert_eq!(painted(&chat_local, &tabs, dashboard).badge_label, "open");
+            assert_eq!(painted(&build_row, &tabs, dashboard).badge_label, "");
+            assert_eq!(
+                painted(&conversation, &tabs, dashboard).badge_label,
+                "chat open"
+            );
+        }
+
+        let welcome = PickerFocusHost::Welcome {
+            sticky_chat: true,
+            history_as_build: false,
+        };
+        #[cfg(feature = "local-workspace")]
+        {
+            assert_eq!(painted(&build_row, &tabs, welcome).badge_label, "open");
+            assert_eq!(painted(&chat_local, &tabs, welcome).badge_label, "");
+            assert_eq!(
+                painted(&conversation, &tabs, welcome).badge_label,
+                "chat open"
+            );
+        }
+        #[cfg(not(feature = "local-workspace"))]
+        {
+            assert_eq!(painted(&chat_local, &tabs, welcome).badge_label, "open");
+            assert_eq!(painted(&build_row, &tabs, welcome).badge_label, "");
+        }
+
+        let fields: Vec<Vec<PickerField>> = vec![Vec::new()];
+        let visible_entry = build_row.clone();
+        let visible_built = painted(&visible_entry, &tabs, resume_build);
+        let (rows, _) = build_visible_picker_entries(
+            false,
+            std::slice::from_ref(&visible_entry),
+            &[0],
+            std::slice::from_ref(&visible_built),
+            &fields,
+            &PickerState::default(),
+            None,
+        );
+        assert!(
+            matches!(rows.first(), Some(PickerEntry::Row(row)) if row.badge == "open"),
+            "the visible picker row must carry the open badge"
+        );
+
+        let mut hit = make_content_hit(build_id);
+        hit.snippet = Some("found the token".into());
+        let catalog = vec![build_row.clone(), conversation.clone()];
+        let content = content_painted(&hit, &catalog, &tabs, resume_build);
+        assert_eq!(content.badge, "match");
+        assert_eq!(content.badge_label, "match open");
+        let mut closed_hit = make_content_hit(closed_id);
+        closed_hit.snippet = Some("found the token".into());
+        assert_eq!(
+            content_painted(&closed_hit, &catalog, &tabs, resume_build).badge_label,
+            "match"
+        );
+        let mut bare_hit = make_content_hit(build_id);
+        bare_hit.snippet = None;
+        assert_eq!(
+            content_painted(&bare_hit, &catalog, &tabs, resume_build).badge_label,
+            "open"
+        );
+        let mut chat_hit = make_content_hit(chat_id);
+        chat_hit.snippet = Some("found the token".into());
+        assert_eq!(
+            content_painted(&chat_hit, &catalog, &tabs, resume_build).badge_label,
+            "match open"
+        );
+
+        let mut already = local(build_id);
+        already.summary = "zephyr-lane-already".into();
+        let mut absent = local(closed_id);
+        absent.summary = "zephyr-lane-closed".into();
+        let sessions = vec![already, absent];
+        let area = ratatui::layout::Rect::new(0, 0, 100, 30);
+        let mut buf = ratatui::buffer::Buffer::empty(area);
+        let theme = crate::theme::Theme::default();
+        let mut state = PickerState::default();
+        let mut window = crate::views::modal_window::ModalWindowState::new();
+        let open = OpenSessionRows {
+            tabs: &tabs,
+            host: resume_build,
+        };
+        let mut ctx = crate::views::session_picker_surface::SessionPickerRenderCtx {
+            state: &mut state,
+            sessions: Some(&sessions),
+            cwd: std::path::Path::new("/repo"),
+            loading: false,
+            pending_hint: None,
+            shortcuts_area: None,
+            content_results: None,
+            content_loading: false,
+            entries_query: None,
+            tick: 0,
+            grouped: false,
+            source_filter: SourceFilter::Grok,
+            pending_delete: false,
+            chat_mode: false,
+            open_sessions: open,
+        };
+        let _ = crate::views::session_picker_surface::render_session_picker(
+            area,
+            &mut buf,
+            &theme,
+            crate::views::session_picker_surface::SessionPickerRenderMode::Modal {
+                window: &mut window,
+                title: "Resume session",
+            },
+            &mut ctx,
+        );
+        let painted_rows: Vec<String> = (area.top()..area.bottom())
+            .map(|y| {
+                (area.left()..area.right())
+                    .filter_map(|x| buf.cell((x, y)))
+                    .map(|cell| cell.symbol())
+                    .collect()
+            })
+            .collect();
+        let already_line = painted_rows
+            .iter()
+            .find(|line| line.contains("zephyr-lane-already"))
+            .unwrap_or_else(|| panic!("missing open row:\n{}", painted_rows.join("\n")));
+        assert!(
+            already_line.contains("open"),
+            "the focusable row must paint open, got {already_line}"
+        );
+        let closed_line = painted_rows
+            .iter()
+            .find(|line| line.contains("zephyr-lane-closed"))
+            .unwrap_or_else(|| panic!("missing closed row:\n{}", painted_rows.join("\n")));
+        assert!(
+            !closed_line.contains("open"),
+            "a closed row must not paint open, got {closed_line}"
+        );
     }
     #[test]
     fn source_filter_combined_with_text_query() {

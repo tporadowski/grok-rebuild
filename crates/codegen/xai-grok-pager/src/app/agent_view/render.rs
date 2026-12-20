@@ -154,6 +154,8 @@ pub struct AppRenderParams<'a> {
     /// The footer's `Ctrl+X` label when this view stands in for another agent (a subagent's fullscreen takeover): the
     /// parent's resolved stop/archive/close action, which the child cannot compute from its own state.
     pub overlay_stop_label: Option<&'static str>,
+    /// Sessions Enter would switch to, painted on the `/resume` modal.
+    pub open_sessions: crate::views::session_picker::OpenSessionRows<'a>,
 }
 /// What the dashboard overlay contributes to the header row (see [`AppRenderParams::overlay_header`]).
 #[derive(Debug, Clone, Copy, Default)]
@@ -761,6 +763,7 @@ impl AgentView {
             workspace_dashboard_enabled,
             overlay_header,
             overlay_stop_label,
+            open_sessions,
         } = app_params;
         self.scrollback.begin_frame();
         self.prompt.set_preview_tick(self.tasks.tick_count());
@@ -3421,7 +3424,7 @@ impl AgentView {
             self.history_dropdown_area = None;
         }
         if self.active_modal.is_some() {
-            self.draw_active_modal(area, buf, theme, compact);
+            self.draw_active_modal(area, buf, theme, compact, open_sessions);
             self.pane_areas = layout.pane_areas();
             return (None, crate::terminal::overlay::clear().map(Into::into));
         }
