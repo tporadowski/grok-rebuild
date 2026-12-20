@@ -1,5 +1,42 @@
 # Changelog
 
+# 1.0.99 — 2026-12-01
+
+## Features
+
+- **Workflow** can now be named in `--tools` and `--disallowed-tools` in Grok Build 2.0.
+- **Long messages waiting for a subagent** now appear in full in the queue.
+- **`grok about`** now shows version, account and system details in text or JSON.
+- **`grok generate-rule`** now helps create project or user rule files interactively.
+- **--api-key** and **--auth-token** flags now work the same as their environment-variable counterparts.
+- **`--resume=-N`** now resumes the Nth most recent session in the current directory.
+- **The Grok Build 2.0 installer** creates a `cursor-agent` command when that name is free.
+- **The Grok Build 2.0 Windows installer** now includes Git.
+
+## Bug Fixes
+
+- **MCP server sign-in** now works with servers that only support client metadata documents.
+- **Changing the [auth] command** in config now correctly runs the new command instead of reusing an old token.
+- **Tool lists from flags and headers** now combine the same way with `-p` as without it.
+- **Retry prompts** no longer leave stray messages in the scrollback when the session is reconnecting.
+- **Prompts with attachments** now replay their blocks in the original order after a session reload.
+- **Startup errors** from the background service now give clearer messages when the log tail has no readable lines.
+- **A reconnect** no longer leaves a "Subscription upgraded... Retrying" line when the message was not sent.
+- **`grok cloud send` and `&`** now explain when this session uses a custom model endpoint and cannot start a cloud session.
+- **Opening a session while following the latest output** now selects the last reply.
+- **Fixed error messages** when the Node.js binary for Grok's background service lacks execute permissions.
+- **Messages you type while a `&` send is starting** now go to the cloud session.
+- **Cancelled `&` sends** with queued messages no longer restore the send text to the prompt.
+- **Fixed duplicate display** of linked files when echoing a prompt that names a file.
+- **Remote control requests** now show a clear message when Grok Build cannot control another computer yet.
+- **Send Now** now tells the user when a copy of the row was also queued and could not be cancelled.
+
+## Performance
+
+- **Image attachment checks** are now faster for messages with multiple images.
+- **Cloud sends** (`&`, `grok cloud send`) now upload far less data by asking the server what it already has.
+
+
 # 1.0.98 — 2026-12-01
 
 ## Features
