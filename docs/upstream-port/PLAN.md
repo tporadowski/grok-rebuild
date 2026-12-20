@@ -56,6 +56,14 @@ Never decompile the official `grok` binary and never paste recovered pseudocode 
 
 Append new entries as `D-019`, `D-020`, and so on. Do not renumber.
 
+### D-399 — A linked file the prompt already names is echoed once
+
+`v99-x13`. `parse_prompt_with_skills` copied every meta-less resource link into the query as `@path` and listed it under Referenced resources. A prompt that already named that file then showed the name twice, and both `@` tokens attached the body.
+
+The copy stays when the typed text does not name the file. When it does — the path, `@path`, the link name, or an `@` token whose path is that file or a `/`-bounded suffix of the link path — the extra `@path` stays out of the query and that link stays out of Referenced resources. An `@` mention that resolves to the same path still attaches the body once. A bare name with no such mention attaches the body once and does not add `@path`. A later token that resolves to a path already attached is skipped.
+
+Editor links carry metadata, so they are not copied into the query. Model-authored prompts still do not expand file bodies (`InputAuthority::ModelAuthoredUntrusted`).
+
 ### D-398 — Opening a followed session selects the last reply
 
 `v99-x09`. A fresh transcript starts with follow on and no selection. Opening a session fills that transcript, then the first layout calls `handle_follow_mode`. That pass highlighted the last selectable row, so a tool, thought, subagent, or background task after the reply took the highlight.
@@ -1764,7 +1772,7 @@ Refresh these numbers at the end of a session.
 
 Catalog rows: 1287. Pending: 255. Skipped: 10. Done: 799. Already: 124. Deferred: 99.
 
-**Next:** `v99-x13`.
+**Next:** `v99-x15`.
 
 ## Waves
 
@@ -2937,7 +2945,7 @@ id | status | wave | kind | flag | covered | note
 - v99-x07 | done | W14 | Bug Fixes |  |  | **A reconnect** no longer leaves a "Subscription upgraded... Retrying" line when the message was not sent.
 - v99-x09 | done | W14 | Bug Fixes |  |  | **Opening a session while following the latest output** now selects the last reply.
 - v99-x11 | deferred | W14 | Bug Fixes |  |  | **Messages you type while a `&` send is starting** now go to the cloud session.
-- v99-x13 | pending | W14 | Bug Fixes |  |  | **Fixed duplicate display** of linked files when echoing a prompt that names a file.
+- v99-x13 | done | W14 | Bug Fixes |  |  | **Fixed duplicate display** of linked files when echoing a prompt that names a file.
 - v99-x15 | pending | W14 | Bug Fixes |  |  | **Send Now** now tells the user when a copy of the row was also queued and could not be cancelled.
 - v100-x04 | pending | W14 | Bug Fixes |  |  | **Rewind from a selected steer** opens on that steer, rather than the whole turn.
 - v100-x07 | pending | W14 | Bug Fixes |  |  | **Send Now** on a queued row says the row is still waiting when Send Now is unavailable, rather than saying the row already left the queue.

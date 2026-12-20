@@ -128,19 +128,22 @@ pub(crate) async fn parse_prompt_with_skills(
     let parse_span =
         xai_grok_telemetry::region::Region::from_span(tracing::info_span!("prompt.parse"));
     let allows_file_expansion = authority != super::InputAuthority::ModelAuthoredUntrusted;
-    let mut message_parts: Vec<String> = Vec::new();
+    // Text from the prompt, and `@path` copies of meta-less links (the link's index).
+    // A link the typed text already names is not copied: that echo showed the file twice.
+    let mut slots: Vec<(String, Option<usize>)> = Vec::new();
     let mut image_parts = Vec::new();
     let mut resource_links = Vec::new();
     let mut embedded_resources = Vec::new();
     for block in prompt {
         match block {
-            acp::ContentBlock::Text(text) => message_parts.push(text.text.clone()),
+            acp::ContentBlock::Text(text) => slots.push((text.text.clone(), None)),
             acp::ContentBlock::Image(image_content) => image_parts.push(image_content.clone()),
             acp::ContentBlock::ResourceLink(link) => {
+                let link_index = resource_links.len();
                 resource_links.push(link.clone());
                 if allows_file_expansion && link.meta.is_none() {
                     let path = extract_path_from_uri(link);
-                    message_parts.push(format!("@{path}"));
+                    slots.push((format!("@{path}"), Some(link_index)));
                 }
             }
             acp::ContentBlock::Resource(resource) => embedded_resources.push(resource.clone()),
@@ -150,13 +153,45 @@ pub(crate) async fn parse_prompt_with_skills(
             }
         }
     }
+    let typed_message = slots
+        .iter()
+        .filter(|(_, link_index)| link_index.is_none())
+        .map(|(text, _)| text.as_str())
+        .collect::<Vec<_>>()
+        .join(" ");
+    let mut named_link = vec![false; resource_links.len()];
+    let mut silent_tokens: Vec<String> = Vec::new();
+    let mut message_parts: Vec<String> = Vec::new();
+    for (text, link_index) in slots {
+        if let Some(link_index) = link_index {
+            let path = text.strip_prefix('@').unwrap_or(text.as_str());
+            let name = resource_links
+                .get(link_index)
+                .map(|link| link.name.as_str())
+                .unwrap_or("");
+            let covered = expanding_mention_resolves_to(&typed_message, path, &working_directory);
+            if covered || message_names_linked_file(&typed_message, path, name) {
+                if let Some(flag) = named_link.get_mut(link_index) {
+                    *flag = true;
+                }
+                // No `@` mention will attach this path. Read it once without echoing `@path`.
+                if !covered {
+                    silent_tokens.push(path.to_string());
+                }
+                continue;
+            }
+        }
+        message_parts.push(text);
+    }
     let message = message_parts.join(" ");
-    let file_ref_tokens = if allows_file_expansion {
+    let mut file_ref_tokens = if allows_file_expansion {
         collect_file_references(&message)
     } else {
         Vec::new()
     };
+    file_ref_tokens.extend(silent_tokens);
     let mut file_ref_contents = Vec::new();
+    let mut attached_paths: Vec<PathBuf> = Vec::new();
     let deny_policy = read_deny_policy(deny_read_globs);
     let mut at_mention_bytes: usize = 0;
     let at_mention_span = (!file_ref_tokens.is_empty()).then(|| {
@@ -176,6 +211,14 @@ pub(crate) async fn parse_prompt_with_skills(
             &working_directory,
             xai_dirs::home_dir().as_deref(),
         );
+        // A typed `@` mention and a link can resolve to the same file. Attach that path once.
+        if attached_paths
+            .iter()
+            .any(|existing| existing == &file_ref.path)
+        {
+            continue;
+        }
+        attached_paths.push(file_ref.path.clone());
         // A Read deny keeps the typed mention in the query and leaves the file body out of the prompt.
         if let Some(policy) = deny_policy.as_ref()
             && read_path_denied(policy, &file_ref.path, &working_directory)
@@ -205,11 +248,22 @@ pub(crate) async fn parse_prompt_with_skills(
             embedded_contents.push(rendered);
         }
     }
+    let visible_links: Vec<acp::ResourceLink> = resource_links
+        .iter()
+        .enumerate()
+        .filter_map(|(idx, link)| {
+            if named_link.get(idx).copied().unwrap_or(false) {
+                None
+            } else {
+                Some(link.clone())
+            }
+        })
+        .collect();
     let parsed = render_message(
         message,
         embedded_contents,
         file_ref_contents,
-        &resource_links,
+        &visible_links,
         verbatim,
         is_cursor,
     );
@@ -423,6 +477,88 @@ fn extract_path_from_uri(link: &acp::ResourceLink) -> String {
     } else {
         link.name.clone()
     }
+}
+/// True when `message` already names this linked file.
+///
+/// A match is the path, `@path`, the link name, or an `@` token whose path is that file
+/// or a `/`-bounded suffix of the link path. A shorter string inside another word does not match.
+fn message_names_linked_file(message: &str, link_path: &str, link_name: &str) -> bool {
+    if link_path.is_empty() && link_name.is_empty() {
+        return false;
+    }
+    message
+        .split_whitespace()
+        .any(|token| token_names_linked_file(trim_token_edges(token), link_path, link_name))
+}
+fn trim_token_edges(token: &str) -> &str {
+    let token = token.trim_start_matches(|c: char| matches!(c, '(' | '"' | '\'' | '`'));
+    token.trim_end_matches(|c: char| {
+        matches!(c, ',' | '.' | ';' | '!' | '?' | ')' | '"' | '\'' | '`')
+    })
+}
+fn token_names_linked_file(token: &str, link_path: &str, link_name: &str) -> bool {
+    if token.is_empty() {
+        return false;
+    }
+    if !link_path.is_empty() && (token == link_path || token.strip_prefix('@') == Some(link_path)) {
+        return true;
+    }
+    if !link_name.is_empty() && (token == link_name || token.strip_prefix('@') == Some(link_name)) {
+        return true;
+    }
+    let Some(mention) = token.strip_prefix('@') else {
+        return false;
+    };
+    let mention = mention.strip_prefix('!').unwrap_or(mention);
+    let bare = strip_at_line_suffix(mention);
+    let bare = bare.strip_prefix("./").unwrap_or(bare);
+    if bare.is_empty() || bare == "." || bare == ".." {
+        return false;
+    }
+    if bare == link_path || (!link_name.is_empty() && bare == link_name) {
+        return true;
+    }
+    !link_path.is_empty() && link_path.ends_with(&format!("/{bare}"))
+}
+fn strip_at_line_suffix(path: &str) -> &str {
+    let Some((head, tail)) = path.rsplit_once(':') else {
+        return path;
+    };
+    let range = tail
+        .chars()
+        .all(|c| c.is_ascii_digit() || c == '-' || c == 'L')
+        && tail.chars().any(|c| c.is_ascii_digit());
+    if range { head } else { path }
+}
+/// True when a typed `@` mention resolves to the same path as the link.
+fn expanding_mention_resolves_to(
+    message: &str,
+    link_path: &str,
+    working_directory: &std::path::Path,
+) -> bool {
+    if link_path.is_empty() {
+        return false;
+    }
+    let home = xai_dirs::home_dir();
+    let resolved_link = xai_grok_workspace::file_system::resolve_typed_at_path(
+        std::path::Path::new(link_path),
+        working_directory,
+        home.as_deref(),
+    );
+    for token in collect_file_references(message) {
+        let Some(mut file_ref) = FileReference::parse(&token) else {
+            continue;
+        };
+        file_ref.path = xai_grok_workspace::file_system::resolve_typed_at_path(
+            &file_ref.path,
+            working_directory,
+            home.as_deref(),
+        );
+        if file_ref.path == resolved_link {
+            return true;
+        }
+    }
+    false
 }
 fn render_regular_links(links: &[&acp::ResourceLink]) -> String {
     let mut s =
@@ -712,6 +848,170 @@ mod tests {
                 "unexpected {forbidden}: {assembled}"
             );
         }
+    }
+
+    async fn parse_human(dir: &std::path::Path, blocks: Vec<acp::ContentBlock>) -> ParsedPrompt {
+        let info = crate::session::info::Info {
+            id: agent_client_protocol::SessionId::new("test"),
+            cwd: dir.display().to_string(),
+        };
+        parse_prompt_with_skills(
+            &blocks,
+            dir.to_path_buf(),
+            &info,
+            super::super::InputAuthority::HumanIntent,
+            false,
+            false,
+            String::new(),
+            &[],
+        )
+        .await
+        .unwrap()
+    }
+
+    fn notes_link(path: &std::path::Path) -> acp::ContentBlock {
+        acp::ContentBlock::ResourceLink(acp::ResourceLink::new(
+            "notes.txt",
+            format!("file://{}", path.display()),
+        ))
+    }
+
+    /// The prompt already says `@notes.txt`. The link for that file is not echoed again,
+    /// and the body is attached once.
+    #[tokio::test]
+    async fn linked_file_named_with_at_is_echoed_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let notes = dir.path().join("notes.txt");
+        std::fs::write(&notes, "NOTE_BODY").unwrap();
+        let abs = notes.display().to_string();
+        let blocks = vec![
+            acp::ContentBlock::Text(acp::TextContent::new("please read @notes.txt")),
+            notes_link(&notes),
+        ];
+        let parsed = parse_human(dir.path(), blocks).await;
+        let assembled = parsed.assemble();
+        assert_eq!(
+            parsed.query.matches("@notes.txt").count(),
+            1,
+            "query: {}",
+            parsed.query
+        );
+        assert!(
+            !parsed.query.contains(&abs),
+            "query echoed the link path: {}",
+            parsed.query
+        );
+        assert_eq!(assembled.matches("NOTE_BODY").count(), 1, "{assembled}");
+        assert_eq!(
+            assembled.matches("<file_contents").count(),
+            1,
+            "{assembled}"
+        );
+        assert!(
+            !assembled.contains("Referenced resources"),
+            "named link listed again: {assembled}"
+        );
+    }
+
+    /// A link whose file is not named in the text is still echoed and attached once.
+    #[tokio::test]
+    async fn linked_file_absent_from_the_text_is_still_echoed() {
+        let dir = tempfile::tempdir().unwrap();
+        let notes = dir.path().join("notes.txt");
+        std::fs::write(&notes, "NOTE_BODY").unwrap();
+        let abs = notes.display().to_string();
+        let blocks = vec![
+            acp::ContentBlock::Text(acp::TextContent::new("hello")),
+            notes_link(&notes),
+        ];
+        let parsed = parse_human(dir.path(), blocks).await;
+        let assembled = parsed.assemble();
+        assert_eq!(
+            parsed.query.matches(&format!("@{abs}")).count(),
+            1,
+            "query: {}",
+            parsed.query
+        );
+        assert_eq!(assembled.matches("NOTE_BODY").count(), 1, "{assembled}");
+        assert!(
+            assembled.contains("Referenced resources"),
+            "unnamed link should stay listed: {assembled}"
+        );
+    }
+
+    /// A bare filename (no `@`) still attaches the linked body once, without a second `@path`.
+    #[tokio::test]
+    async fn linked_file_named_without_at_attaches_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let notes = dir.path().join("notes.txt");
+        std::fs::write(&notes, "NOTE_BODY").unwrap();
+        let abs = notes.display().to_string();
+        let blocks = vec![
+            acp::ContentBlock::Text(acp::TextContent::new("please read notes.txt")),
+            notes_link(&notes),
+        ];
+        let parsed = parse_human(dir.path(), blocks).await;
+        let assembled = parsed.assemble();
+        assert_eq!(
+            parsed.query.matches("notes.txt").count(),
+            1,
+            "query: {}",
+            parsed.query
+        );
+        assert!(
+            !parsed.query.contains('@'),
+            "bare name gained an @path echo: {}",
+            parsed.query
+        );
+        assert!(
+            !parsed.query.contains(&abs),
+            "query echoed the link path: {}",
+            parsed.query
+        );
+        assert_eq!(assembled.matches("NOTE_BODY").count(), 1, "{assembled}");
+        assert_eq!(
+            assembled.matches("<file_contents").count(),
+            1,
+            "{assembled}"
+        );
+        assert!(
+            !assembled.contains("Referenced resources"),
+            "named link listed again: {assembled}"
+        );
+    }
+
+    /// Editor metadata links stay focused-file context. They are not copied into the query.
+    #[tokio::test]
+    async fn editor_link_stays_out_of_the_echo() {
+        let dir = tempfile::tempdir().unwrap();
+        let notes = dir.path().join("notes.txt");
+        std::fs::write(&notes, "NOTE_BODY").unwrap();
+        let abs = notes.display().to_string();
+        let link = acp::ResourceLink::new("notes.txt", format!("file://{abs}")).meta(
+            serde_json::json!({
+                "source": "editor",
+                "fileState": "focused",
+                "cursor": { "line": 1, "column": 1 }
+            })
+            .as_object()
+            .cloned(),
+        );
+        let blocks = vec![
+            acp::ContentBlock::Text(acp::TextContent::new("please read @notes.txt")),
+            acp::ContentBlock::ResourceLink(link),
+        ];
+        let parsed = parse_human(dir.path(), blocks).await;
+        let assembled = parsed.assemble();
+        assert_eq!(
+            parsed.query.matches("@notes.txt").count(),
+            1,
+            "{}",
+            parsed.query
+        );
+        assert!(!parsed.query.contains(&abs), "{}", parsed.query);
+        assert!(assembled.contains("<focused_files>"), "{assembled}");
+        assert!(!assembled.contains("Referenced resources"), "{assembled}");
+        assert_eq!(assembled.matches("NOTE_BODY").count(), 1, "{assembled}");
     }
 
     /// A Read deny leaves the typed `@` mention in the query and keeps that file's body out of the prompt.
