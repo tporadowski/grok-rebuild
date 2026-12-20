@@ -143,7 +143,10 @@ impl AgentView {
             || self.show_workflows
             // Prompt dropdowns (@/slash/completion/history) render in the row directly above the prompt (the banner row), clearing it
             || self.prompt.any_dropdown_open()
-            || self.session_banner_active;
+            || self.session_banner_active
+            // Session create paints a braille spinner ("Starting session…" or a setup step such as "Loading skills…")
+            // in the turn-status row, which the layout stacks directly above this banner. A contextual hint there sits under that spinner.
+            || self.session_starting_since.is_some();
         !self.terminal_size_stale && crate::tips::tip_row_renderable(occluded, screen_height)
     }
 

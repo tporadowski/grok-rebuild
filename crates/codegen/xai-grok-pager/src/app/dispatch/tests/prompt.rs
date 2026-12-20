@@ -505,6 +505,110 @@ fn small_screen_trigger_defers_while_banner_row_occluded() {
     assert!(agent_ref(&app, id).ephemeral_tip.is_active());
 }
 
+fn paint_agent(agent: &mut AgentView) -> String {
+    let area = ratatui::layout::Rect::new(0, 0, 100, 24);
+    let mut buf = ratatui::buffer::Buffer::empty(area);
+    let mut scratch = crate::scrollback::render::ScratchBuffer::new();
+    let registry = crate::actions::ActionRegistry::defaults();
+    agent.draw(
+        area,
+        &mut buf,
+        &registry,
+        &mut scratch,
+        None,
+        false,
+        crate::app::agent_view::BannerSlotParams::none(),
+        false,
+        &mut Vec::new(),
+        crate::app::agent_view::AppRenderParams::default(),
+    );
+    let mut text = String::new();
+    for y in 0..area.height {
+        for x in 0..area.width {
+            if let Some(cell) = buf.cell((x, y)) {
+                text.push_str(cell.symbol());
+            }
+        }
+        text.push('\n');
+    }
+    text
+}
+
+/// The session-create row is a braille spinner stacked directly above the banner.
+/// A contextual hint must not take that slot, burn its once-per-session show, or stay painted under the spinner.
+/// Clearing the spinner lets the same hint show and paint.
+#[test]
+fn contextual_hint_hides_under_the_session_load_spinner() {
+    let mut app = test_app_with_agent();
+    let id = AgentId(0);
+    {
+        let agent = app.agents.get_mut(&id).unwrap();
+        agent.last_terminal_size = (100, 24);
+        agent.session_starting_since = Some(std::time::Instant::now());
+    }
+
+    app.maybe_trigger_small_screen_tip();
+    assert!(
+        !app.small_screen_tip_evaluated,
+        "the session-load spinner must defer the one-shot"
+    );
+    assert!(!agent_ref(&app, id).ephemeral_tip.is_active());
+    assert!(app.tip_seen_counts.is_empty(), "no count burned under the spinner");
+
+    let under_spinner = paint_agent(app.agents.get_mut(&id).unwrap());
+    assert!(
+        under_spinner.contains("Starting session"),
+        "the session-load spinner row is on screen, got {under_spinner:?}"
+    );
+    assert!(
+        !under_spinner.contains("Tight on space"),
+        "a contextual hint must not sit under the spinner, got {under_spinner:?}"
+    );
+
+    app.agents.get_mut(&id).unwrap().session_starting_since = None;
+    app.maybe_trigger_small_screen_tip();
+    assert!(app.small_screen_tip_evaluated);
+    assert!(agent_ref(&app, id).ephemeral_tip.is_active());
+    assert_eq!(
+        app.tip_seen_counts
+            .get(crate::tips::small_screen::SMALL_SCREEN_TIP_SEEN_KEY),
+        Some(&1)
+    );
+
+    let shown = paint_agent(app.agents.get_mut(&id).unwrap());
+    assert!(
+        shown.contains("Tight on space"),
+        "the hint paints once the spinner is gone, got {shown:?}"
+    );
+    assert!(
+        !shown.contains("Starting session"),
+        "the idle frame has no spinner, got {shown:?}"
+    );
+
+    app.agents.get_mut(&id).unwrap().session_starting_since = Some(std::time::Instant::now());
+    let hidden = paint_agent(app.agents.get_mut(&id).unwrap());
+    assert!(
+        agent_ref(&app, id).ephemeral_tip.is_active(),
+        "the hint stays armed while the spinner covers it"
+    );
+    assert!(
+        hidden.contains("Starting session"),
+        "the spinner returns on the next create frame, got {hidden:?}"
+    );
+    assert!(
+        !hidden.contains("Tight on space"),
+        "an already-shown hint must leave the screen under the spinner, got {hidden:?}"
+    );
+
+    app.agents.get_mut(&id).unwrap().session_starting_since = None;
+    let restored = paint_agent(app.agents.get_mut(&id).unwrap());
+    assert!(
+        restored.contains("Tight on space"),
+        "clearing the spinner paints the same hint again, got {restored:?}"
+    );
+    assert!(!restored.contains("Starting session"));
+}
+
 /// An out-of-band first measure consumes the one-shot without showing, so a later resize INTO the band can never bring the tip back.
 #[test]
 fn small_screen_trigger_out_of_band_consumes_without_showing() {

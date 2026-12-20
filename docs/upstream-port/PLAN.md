@@ -1600,7 +1600,7 @@ Refresh these numbers at the end of a session.
 
 Catalog rows: 1287. Pending: 297. Skipped: 10. Done: 759. Already: 122. Deferred: 99.
 
-**Next:** `v95-x06`.
+**Next:** `v95-p01`.
 
 ## Waves
 
@@ -2763,7 +2763,7 @@ id | status | wave | kind | flag | covered | note
 - v90-x19 | done | W14 | Bug Fixes |  |  | **Tasks pane** no longer shows an invented duration for a shell that is no longer running.
 - v93-x02 | already | W14 | Bug Fixes |  |  | **Subagent task output** no longer shows a duplicate "Worked for …" line. Mapping recorded as D-355.
 - v93-x05 | deferred | W14 | Bug Fixes |  |  | **Subagent stop failure** messages no longer repeat the prefix text.
-- v95-x06 | pending | W14 | Bug Fixes |  |  | **Contextual hints** no longer appear under a session load spinner.
+- v95-x06 | done | W14 | Bug Fixes |  |  | **Contextual hints** no longer appear under a session load spinner.
 - v96-x01 | pending | W14 | Bug Fixes |  |  | **Subagent activity labels** match the wording shown in the turn status row.
 - v97-f03 | pending | W14 | Features |  |  | **Auto theme** now respects more terminal and editor environment variables for light/dark detection.
 - v97-f08 | pending | W14 | Features |  |  | **Shell integration** can start without the welcome card and exit once a turn has finished.
