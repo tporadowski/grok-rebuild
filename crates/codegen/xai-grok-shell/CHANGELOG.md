@@ -1,5 +1,26 @@
 # Changelog
 
+# 1.0.98 — 2026-12-01
+
+## Features
+
+- **grok plugin marketplace list --format json** now works and includes gitUrl, gitRef and scope.
+- **Repeated flags** are now accepted; switches turn on, single-value flags keep the last value, and tool lists join.
+
+## Bug Fixes
+
+- **MCP sign-in URLs** are now easier to copy when running over SSH or inside tmux.
+- **--stream-partial-output** now refuses early in text/json headless runs with a clear error.
+- **grok update** now shows a clearer message when it cannot write its files.
+- **grok update** now shows a clearer message when the update server cannot be reached.
+- **grok ls** and session search now clean titles and snippets consistently.
+- **grok plugin marketplace add** no longer suggests --force for a pinned commit the remote answers with a different one.
+
+## Performance
+
+- **Headless mode** now starts faster by listing MCP servers without waiting for connections.
+
+
 # 1.0.97 — 2026-11-30
 
 ## Features
