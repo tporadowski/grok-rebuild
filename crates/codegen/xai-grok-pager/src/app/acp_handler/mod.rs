@@ -286,6 +286,8 @@ fn handle_inner(msg: AcpClientMessage, app: &mut AppView) -> bool {
                         );
                         !agent.session.loading_replay
                     } else {
+                        // Captured before a viewer adoption overwrites it with this update's id.
+                        let reload_prompt_id = agent.session.current_prompt_id.clone();
                         if let Some(notif_pid) = meta.prompt_id.as_ref()
                             && agent.session.current_prompt_id.as_ref() != Some(notif_pid)
                             && agent.attached_as_viewer
@@ -332,7 +334,19 @@ fn handle_inner(msg: AcpClientMessage, app: &mut AppView) -> bool {
                             && user_message_text(&update).is_some_and(|text| {
                                 agent.take_send_now_user_echo(text, meta.prompt_id.as_deref())
                             });
-                        let changed = if swallow_send_now_echo {
+                        // Live echo of the prompt already stashed for this reconnect. A replayed
+                        // chunk still paints. A live message with different text and a different
+                        // prompt id still paints (another client's cursor tail).
+                        let prompt_matches_reload = reload_prompt_id.is_some()
+                            && meta.prompt_id.as_deref() == reload_prompt_id.as_deref();
+                        let text_matches_stash = user_message_text(&update).is_some_and(|text| {
+                            !text.is_empty() && agent.reload_stash_has_plain_user_prompt(text)
+                        });
+                        let swallow_reconnect_retry_echo = user_echo
+                            && !meta.is_replay
+                            && agent.session_reload.is_some()
+                            && (prompt_matches_reload || text_matches_stash);
+                        let changed = if swallow_send_now_echo || swallow_reconnect_retry_echo {
                             false
                         } else {
                             agent

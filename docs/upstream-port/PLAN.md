@@ -56,6 +56,10 @@ Never decompile the official `grok` binary and never paste recovered pseudocode 
 
 Append new entries as `D-019`, `D-020`, and so on. Do not renumber.
 
+### D-393 — Retry prompts stay in the stashed transcript during reconnect
+
+`v99-x04`. While a reconnect reload window is open, the turn-start shim still adopts the running prompt (`current_prompt_id`, turn boundary, prompt ack) and clears the user-echo skip. It does not push a user-prompt row, follow a new turn, or store an `in_flight_prompt` for a staging entry that the stash already holds. A live `UserMessageChunk` in that window is dropped when its text equals a non-interjection user prompt in the stash, or when its `promptId` equals the prompt id already current. Replayed chunks paint into the rebuild. A live user message with different text and a different prompt id paints and stays on the cursor-tail merge. The guard is `session_reload`, so a fresh session load that only sets `loading_replay` still paints its user prompt.
+
 ### D-392 — Held queue rows show their full text while waiting on a subagent
 
 `v99-f02`. While the turn is waiting on a subagent, each held queue row paints its stored text in full: every line, wrapped to the queue width, without a first-line cut and without a `(+N lines)` suffix. ` · protected` and the editing marker stay. The queue's requested height is the wrapped row count. The scrollback floor (`SCROLLBACK_MIN_ROWS`) still bounds the layout, and a taller message scrolls inside the queue. Those rows skip the shared preview overlay. Other waits keep the one-line row. `/queue` still prints the first line plus the line-count suffix.
@@ -1728,7 +1732,7 @@ Refresh these numbers at the end of a session.
 
 Catalog rows: 1287. Pending: 255. Skipped: 10. Done: 799. Already: 124. Deferred: 99.
 
-**Next:** `v99-x04`.
+**Next:** `v99-x01`.
 
 ## Waves
 
@@ -2854,7 +2858,7 @@ id | status | wave | kind | flag | covered | note
 - v92-f03 | done | W10 | Features |  |  | **Clickable `file://` links** to local files now open the file the same way bare paths do.
 - v93-x01 | done | W10 | Bug Fixes |  |  | **Collapsed shell rows** now show links printed by shell commands so you can copy or open them without expanding.
 - v94-x02 | done | W10 | Bug Fixes |  |  | **Copies inside tmux 3.3+** now reach the terminal clipboard by default.
-- v99-x04 | pending | W10 | Bug Fixes |  |  | **Retry prompts** no longer leave stray messages in the scrollback when the session is reconnecting.
+- v99-x04 | done | W10 | Bug Fixes |  |  | **Retry prompts** no longer leave stray messages in the scrollback when the session is reconnecting.
 - v101-x06 | pending | W10 | Bug Fixes |  |  | **Transcript** no longer shows a stray 'Retrying' line after an incompatible model switch returns a queued prompt.
 - v102-x10 | pending | W10 | Bug Fixes |  |  | **Canceling a queued retry** after a subscription upgrade also removes the Retrying line from the transcript.
 - v102-x16 | pending | W10 | Bug Fixes |  |  | **A `/plugins` action that fails after its window closes** leaves a notice in the transcript. A failed plugin auto-update is reported as well.

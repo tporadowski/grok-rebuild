@@ -383,6 +383,156 @@
         assert_eq!(agent.last_applied_event_seq, Some(5));
     }
 
+    fn count_user_prompt(agent: &AgentView, text: &str) -> usize {
+        (0..agent.scrollback.len())
+            .filter_map(|i| agent.scrollback.entry(i))
+            .filter(|entry| {
+                matches!(&entry.block, RenderBlock::UserPrompt(block) if block.text == text)
+            })
+            .count()
+    }
+
+    /// Cursor-resolved retry: the prompt already in the stash is not painted again by the
+    /// turn-start shim or by the leader's live user echo. A different live user message
+    /// still appends under the kept transcript.
+    #[test]
+    fn reconnect_reload_retry_prompt_is_not_duplicated_on_cursor_tail() {
+        let mut app = make_app_with_agent("sess-rc");
+        let id = AgentId(0);
+        {
+            let agent = app.agents.get_mut(&id).unwrap();
+            agent
+                .scrollback
+                .push_block(RenderBlock::user_prompt("retry me"));
+            agent
+                .scrollback
+                .push_block(RenderBlock::system("pre-outage answer"));
+            agent.session.current_prompt_id = None;
+            agent.session.state = AgentState::Idle;
+            agent.begin_session_reload(1);
+        }
+
+        assert!(handle_queue_changed(
+            &queue_changed_running_ex(
+                "sess-rc",
+                &[],
+                Some("p-retry"),
+                Some("retry me"),
+                Some("prompt"),
+                None,
+            ),
+            &mut app,
+        ));
+        {
+            let agent = app.agents.get(&id).unwrap();
+            assert_eq!(agent.session.current_prompt_id.as_deref(), Some("p-retry"));
+            assert!(agent.session.state.is_turn_running());
+            assert!(agent.session.in_flight_prompt.is_none());
+            assert!(!agent.session.tracker.expects_user_echo());
+            assert_eq!(count_user_prompt(agent, "retry me"), 0);
+        }
+
+        let _ = handle(
+            make_user_message_meta("sess-rc", "retry me", None, false),
+            &mut app,
+        );
+        let _ = handle(
+            make_user_message_meta("sess-rc", "retry me", Some("p-retry"), false),
+            &mut app,
+        );
+        assert_eq!(
+            count_user_prompt(app.agents.get(&id).unwrap(), "retry me"),
+            0,
+            "live echoes of the stashed retry stay out of the staging scrollback"
+        );
+
+        let _ = handle(
+            make_agent_chunk_with_event("sess-rc", "tail", "p-retry", Some("sess-rc-4")),
+            &mut app,
+        );
+        let _ = handle(
+            make_user_message_meta("sess-rc", "from the other client", Some("p-other"), false),
+            &mut app,
+        );
+        assert_eq!(
+            count_user_prompt(app.agents.get(&id).unwrap(), "from the other client"),
+            1,
+        );
+
+        let agent = app.agents.get_mut(&id).unwrap();
+        assert!(agent.finish_session_reload(1, true));
+        assert_eq!(count_user_prompt(agent, "retry me"), 1);
+        assert_eq!(count_user_prompt(agent, "from the other client"), 1);
+        assert!(
+            agent_message_text(agent).contains("tail"),
+            "live tail chunks for the adopted retry stay on the merged transcript"
+        );
+        assert!(scrollback_has_system_text(agent, "pre-outage answer"));
+        assert!(!scrollback_has_system_text(
+            agent,
+            "Reloading session after reconnect"
+        ));
+    }
+
+    /// Full replay replaces the stash. The shim must not paint a second copy, and it must
+    /// leave the echo skip clear so the replayed user prompt is the one that remains.
+    #[test]
+    fn reconnect_reload_retry_prompt_replay_is_kept_once() {
+        let mut app = make_app_with_agent("sess-rc");
+        let id = AgentId(0);
+        {
+            let agent = app.agents.get_mut(&id).unwrap();
+            agent
+                .scrollback
+                .push_block(RenderBlock::user_prompt("retry me"));
+            agent
+                .scrollback
+                .push_block(RenderBlock::system("pre-outage answer"));
+            agent.session.current_prompt_id = None;
+            agent.begin_session_reload(1);
+        }
+
+        assert!(handle_queue_changed(
+            &queue_changed_running_ex(
+                "sess-rc",
+                &[],
+                Some("p-retry"),
+                Some("retry me"),
+                Some("prompt"),
+                None,
+            ),
+            &mut app,
+        ));
+        assert_eq!(
+            count_user_prompt(app.agents.get(&id).unwrap(), "retry me"),
+            0,
+        );
+        assert!(!app.agents.get(&id).unwrap().session.tracker.expects_user_echo());
+
+        let _ = handle(
+            make_user_message_meta("sess-rc", "retry me", Some("p-retry"), true),
+            &mut app,
+        );
+        assert_eq!(
+            count_user_prompt(app.agents.get(&id).unwrap(), "retry me"),
+            1,
+            "the replayed user prompt paints into the staging transcript"
+        );
+        let _ = handle(
+            replay_chunk("sess-rc", "replayed answer", "sess-rc-2"),
+            &mut app,
+        );
+
+        let agent = app.agents.get_mut(&id).unwrap();
+        assert!(agent.finish_session_reload(1, true));
+        assert_eq!(count_user_prompt(agent, "retry me"), 1);
+        assert!(!scrollback_has_system_text(agent, "pre-outage answer"));
+        assert!(!scrollback_has_system_text(
+            agent,
+            "Reloading session after reconnect"
+        ));
+    }
+
     /// A reconnect superseding an unfinished reload window keeps exactly one pre-outage stash.
     /// The first window's partial replay is discarded, not stacked, and batch state cannot leak across windows.
     #[test]

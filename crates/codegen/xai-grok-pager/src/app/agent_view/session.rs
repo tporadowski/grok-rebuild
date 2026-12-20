@@ -838,6 +838,20 @@ impl AgentView {
         self.scrollback.begin_batch();
         self.begin_replay_window();
     }
+    /// Whether the reconnect stash already shows this plain user prompt.
+    /// The staging scrollback must not grow a second copy of a retry that is already there.
+    pub(crate) fn reload_stash_has_plain_user_prompt(&self, text: &str) -> bool {
+        let Some(reload) = self.session_reload.as_ref() else {
+            return false;
+        };
+        (0..reload.stash.scrollback.len()).any(|i| {
+            matches!(
+                reload.stash.scrollback.entry(i).map(|entry| &entry.block),
+                Some(crate::scrollback::block::RenderBlock::UserPrompt(block))
+                    if block.text == text && !block.is_interjection
+            )
+        })
+    }
     /// Record that an `isReplay` update applied while a reload window is open. No-op otherwise.
     pub(crate) fn mark_reload_replay_seen(&mut self) {
         if let Some(reload) = self.session_reload.as_mut() {

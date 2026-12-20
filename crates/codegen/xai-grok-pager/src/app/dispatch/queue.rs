@@ -1023,6 +1023,32 @@ pub(crate) fn apply_turn_start_shim(
     // Render them now that the turn is current
     agent.flush_pending_follow_ups(&prompt_id);
 
+    // The retried prompt already sits in the stashed transcript. Painting it into the
+    // staging scrollback leaves a second copy when the cursor tail is appended, and a
+    // full replay keeps that paint when later agent output hides the stash from the
+    // trailing scan. The prompt id stays set so this turn's live tail is accepted.
+    // The echo skip is cleared so a replayed user chunk still lands in the rebuild.
+    if agent.session_reload.is_some() {
+        agent.session.tracker.clear_user_echo_skip();
+        if kind == "bash" {
+            agent.bash_turn = true;
+        }
+        agent.turn_started_at = Some(Instant::now());
+        agent.flush_pending_adoption_updates(&prompt_id);
+        if agent.session.tracker.activity().is_some() {
+            agent.session.in_flight_prompt = None;
+        }
+        if let Some(commands) = agent.session.tracker.take_pending_acp_commands() {
+            agent
+                .session
+                .replace_available_commands(commands, CommandCatalogSource::QueueDrain);
+        }
+        if let Some(tools) = agent.session.tracker.take_pending_acp_tools() {
+            agent.session.available_tools = Some(tools.into_iter().collect());
+        }
+        return None;
+    }
+
     // Combined turn: one user bubble per original follow-up (painted below).
     let multi_segments: Option<Vec<String>> = combined_texts.filter(|v| v.len() >= 2);
 

@@ -787,6 +787,32 @@ pub(super) fn make_agent_chunk_message(
         response_tx: tx,
     })
 }
+/// `UserMessageChunk` with optional `promptId` and `isReplay`.
+/// Omitting `promptId` matches the leader echo that follows `x.ai/queue/changed`.
+pub(super) fn make_user_message_meta(
+    session_id: &str,
+    text: &str,
+    prompt_id: Option<&str>,
+    is_replay: bool,
+) -> AcpClientMessage {
+    let mut meta = serde_json::Map::new();
+    if let Some(pid) = prompt_id {
+        meta.insert("promptId".to_string(), serde_json::json!(pid));
+    }
+    meta.insert("isReplay".to_string(), serde_json::json!(is_replay));
+    let (tx, _rx) = tokio::sync::oneshot::channel();
+    let request = acp_fixtures::session_notification(
+        session_id,
+        acp::SessionUpdate::UserMessageChunk(acp::ContentChunk::new(acp_fixtures::text_block(
+            text,
+        ))),
+    )
+    .meta(serde_json::Value::Object(meta).as_object().cloned());
+    AcpClientMessage::SessionNotification(xai_acp_lib::AcpArgs {
+        request,
+        response_tx: tx,
+    })
+}
 /// `AgentMessageChunk` with `promptId`/`isReplay` and an optional `eventId`.
 pub(super) fn make_agent_chunk_meta(
     session_id: &str,
