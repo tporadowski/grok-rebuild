@@ -52,6 +52,8 @@ grok
 
 Grok uses the API key as a fallback when no session token is active. If you have already signed in interactively, the stored session token takes precedence. To fall back to the API key, run `grok logout` or delete `~/.grok/auth.json`.
 
+`grok --api-key` and `grok --auth-token` are accepted and stay out of `--help`; an empty value says that flag sets nothing, and any other value says this build's sign-in does not read them.
+
 ---
 
 ## OIDC (Customer SSO)

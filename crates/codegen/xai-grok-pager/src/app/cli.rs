@@ -920,6 +920,12 @@ pub struct PagerArgs {
     /// Show the login screen even when credentials are already available.
     #[arg(long = "force-login", hide = true)]
     pub force_login: bool,
+    /// Accepted and unused. Sign-in still reads `XAI_API_KEY`, not this flag.
+    #[arg(long = "api-key", value_name = "KEY", hide = true, global = true)]
+    pub api_key: Option<String>,
+    /// Accepted and unused. Sign-in still reads `GROK_AUTH`, not this flag.
+    #[arg(long = "auth-token", value_name = "TOKEN", hide = true, global = true)]
+    pub auth_token: Option<String>,
     /// Use OAuth when the welcome screen starts authentication.
     #[arg(long = "oauth")]
     pub oauth: bool,
@@ -1343,6 +1349,33 @@ impl PagerArgs {
                 path.display()
             )
         })
+    }
+    /// Stderr for `--api-key` and `--auth-token`.
+    ///
+    /// Official 1.0.99 parses both flags and does not apply them. A value that
+    /// is empty after trimming names that flag. Any other value adds one line
+    /// that names both flags. `--version`, `doctor`, and `help` return before
+    /// the pager prints this.
+    pub fn credential_flag_notice(&self) -> String {
+        fn blank(value: Option<&str>) -> bool {
+            value.is_some_and(|text| text.trim().is_empty())
+        }
+        fn present(value: Option<&str>) -> bool {
+            value.is_some_and(|text| !text.trim().is_empty())
+        }
+        let mut notice = String::new();
+        if blank(self.api_key.as_deref()) {
+            notice.push_str("grok: `--api-key` got an empty value, so it sets nothing\n");
+        }
+        if blank(self.auth_token.as_deref()) {
+            notice.push_str("grok: `--auth-token` got an empty value, so it sets nothing\n");
+        }
+        if present(self.api_key.as_deref()) || present(self.auth_token.as_deref()) {
+            notice.push_str(
+                "grok: `--api-key` and `--auth-token` set nothing. This build has no sign-in that reads them.\n",
+            );
+        }
+        notice
     }
     pub(crate) fn memory_override_flag(&self) -> Option<&'static str> {
         if self.experimental_memory {
@@ -2122,6 +2155,95 @@ mod tests {
                 "about extra must not rewrite: {err}"
             ),
         }
+    }
+    #[test]
+    fn api_key_and_auth_token_flags_set_nothing() {
+        let help = PagerArgs::try_parse_prepared(["grok", "--help"]).unwrap_err();
+        assert_eq!(help.kind(), clap::error::ErrorKind::DisplayHelp);
+        let help_text = help.to_string();
+        assert!(!help_text.contains("--api-key"), "{help_text}");
+        assert!(!help_text.contains("--auth-token"), "{help_text}");
+
+        let missing_key = PagerArgs::try_parse_prepared(["grok", "--api-key"]).unwrap_err();
+        let missing_key_text = missing_key.to_string();
+        assert!(
+            missing_key_text.contains("a value is required for '--api-key <KEY>'"),
+            "{missing_key_text}"
+        );
+        let missing_token = PagerArgs::try_parse_prepared(["grok", "--auth-token"]).unwrap_err();
+        let missing_token_text = missing_token.to_string();
+        assert!(
+            missing_token_text.contains("a value is required for '--auth-token <TOKEN>'"),
+            "{missing_token_text}"
+        );
+
+        let version = PagerArgs::try_parse_prepared([
+            "grok",
+            "version",
+            "--api-key",
+            "one",
+            "--api-key",
+            "local-probe-key",
+        ])
+        .expect("version keeps the last --api-key");
+        assert!(matches!(version.command, Some(Command::Version { json: false })));
+        assert_eq!(version.api_key.as_deref(), Some("local-probe-key"));
+        assert_eq!(
+            version.credential_flag_notice(),
+            "grok: `--api-key` and `--auth-token` set nothing. This build has no sign-in that reads them.\n"
+        );
+
+        let about = PagerArgs::try_parse_prepared(["grok", "about", "--api-key", "local-probe-key"])
+            .expect("about --api-key is version");
+        assert!(matches!(about.command, Some(Command::Version { json: false })));
+        assert_eq!(
+            about.credential_flag_notice(),
+            version.credential_flag_notice()
+        );
+
+        let both_blank = PagerArgs::try_parse_prepared([
+            "grok",
+            "--api-key",
+            " ",
+            "--auth-token",
+            "\t",
+            "version",
+        ])
+        .expect("whitespace values parse");
+        assert_eq!(
+            both_blank.credential_flag_notice(),
+            "grok: `--api-key` got an empty value, so it sets nothing\n\
+             grok: `--auth-token` got an empty value, so it sets nothing\n"
+        );
+
+        let key_blank = PagerArgs::try_parse_prepared([
+            "grok",
+            "--api-key",
+            "",
+            "--auth-token",
+            "local-probe-token",
+            "version",
+        ])
+        .expect("empty --api-key parses");
+        assert_eq!(
+            key_blank.credential_flag_notice(),
+            "grok: `--api-key` got an empty value, so it sets nothing\n\
+             grok: `--api-key` and `--auth-token` set nothing. This build has no sign-in that reads them.\n"
+        );
+
+        let token_blank =
+            PagerArgs::try_parse_prepared(["grok", "--api-key=local-probe-key", "--auth-token", ""])
+                .expect("equals form parses");
+        assert_eq!(
+            token_blank.credential_flag_notice(),
+            "grok: `--auth-token` got an empty value, so it sets nothing\n\
+             grok: `--api-key` and `--auth-token` set nothing. This build has no sign-in that reads them.\n"
+        );
+
+        let early = PagerArgs::try_parse_prepared(["grok", "-v", "--api-key", "local-probe-key"])
+            .expect("-v still parses the flag");
+        assert!(early.version);
+        assert!(!early.credential_flag_notice().is_empty());
     }
     #[test]
     fn help_gives_each_command_and_option_a_one_line_summary() {

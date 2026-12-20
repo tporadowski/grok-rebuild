@@ -2186,6 +2186,12 @@ fn main() {
     {
         return;
     }
+    // `--version`, `doctor`, and `help` leave before this. Official 1.0.99
+    // prints the notice on the commands that continue.
+    let credential_notice = args.credential_flag_notice();
+    if !credential_notice.is_empty() {
+        eprint!("{credential_notice}");
+    }
     xai_grok_pager_minimal::install();
     #[cfg(all(feature = "test-seams", debug_assertions))]
     test_seam::install();
