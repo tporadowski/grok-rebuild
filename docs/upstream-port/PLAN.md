@@ -56,6 +56,18 @@ Never decompile the official `grok` binary and never paste recovered pseudocode 
 
 Append new entries as `D-019`, `D-020`, and so on. Do not renumber.
 
+### D-400 — Send Now does not cancel a second queued copy
+
+`v99-x15`. The note says Send Now tells the user when a copy of the row was also queued and could not be cancelled. No path here queues a second copy of that row and then tries to cancel the copy.
+
+`force_interject_queue_row` removes a prompt-like local row and sends `SendPromptNow`, or sends `QueueInterjectShared` for a server row. A non-prompt local row toasts `Can't send this now: it runs when the current turn ends` and stays queued. A server row that cannot send now returns with no toast. An unconfirmed optimistic echo waits in `send_now_awaiting_confirm` until `x.ai/queue/changed`.
+
+`dispatch_send_prompt_now` paints the user block, echoes one server row, and sends `Effect::SendPromptNow`. Reconnect puts the text back on `pending_prompts` and toasts `Reconnecting, please wait…`. `TaskResult::SendPromptNowFailed` retires that echo and toasts `Send now failed: {reason} (requeued)` through `requeued_failure_toast`. That is the send failing, not a leftover copy.
+
+`handle_interject_queued_prompt` removes the matching editable row and reinserts it as `send_now`, or merges it into an active goal. A miss that still has `new_text` queued saves the edit. Otherwise it logs `queue send-now no-op` and rebroadcasts. `queue_input`'s send-now insert does not look for another row with the same text. `cancel_turn_for_send_now` cancels the running turn and leaves the queue untouched. An unsettled cancel returns with no client message. `Effect::QueueInterject` and `Effect::QueueRemove` only log when the notification fails to send. `handle_queue_changed` reconciles the broadcast, retires painted blocks the broadcast no longer lists, and fires a parked send-now. It does not toast a sibling that remains. `visible_held_server_row` hides a server row that is the running id, the send-now id, or already painted. `interject_edited_queued` toasts `Queued prompt is no longer in the queue` when the edited row is gone, and `Still queueing, try again in a moment` for an unconfirmed echo. Mouse Send Now uses those same actions. Parent-message admission sets `send_now: false`. Combine only decides which plain prompts may merge.
+
+Nothing in that set cancels a second queued copy, so there is no silent cancel to surface. The note does not name the second row, when the cancel runs, or the sentence. `Queued prompt is no longer in the queue` stays (`v100-x07`).
+
 ### D-399 — A linked file the prompt already names is echoed once
 
 `v99-x13`. `parse_prompt_with_skills` copied every meta-less resource link into the query as `@path` and listed it under Referenced resources. A prompt that already named that file then showed the name twice, and both `@` tokens attached the body.
@@ -1772,7 +1784,7 @@ Refresh these numbers at the end of a session.
 
 Catalog rows: 1287. Pending: 255. Skipped: 10. Done: 799. Already: 124. Deferred: 99.
 
-**Next:** `v99-x15`.
+**Next:** `v99-p01`.
 
 ## Waves
 
@@ -2946,7 +2958,7 @@ id | status | wave | kind | flag | covered | note
 - v99-x09 | done | W14 | Bug Fixes |  |  | **Opening a session while following the latest output** now selects the last reply.
 - v99-x11 | deferred | W14 | Bug Fixes |  |  | **Messages you type while a `&` send is starting** now go to the cloud session.
 - v99-x13 | done | W14 | Bug Fixes |  |  | **Fixed duplicate display** of linked files when echoing a prompt that names a file.
-- v99-x15 | pending | W14 | Bug Fixes |  |  | **Send Now** now tells the user when a copy of the row was also queued and could not be cancelled.
+- v99-x15 | deferred | W14 | Bug Fixes |  |  | **Send Now** now tells the user when a copy of the row was also queued and could not be cancelled.
 - v100-x04 | pending | W14 | Bug Fixes |  |  | **Rewind from a selected steer** opens on that steer, rather than the whole turn.
 - v100-x07 | pending | W14 | Bug Fixes |  |  | **Send Now** on a queued row says the row is still waiting when Send Now is unavailable, rather than saying the row already left the queue.
 - v101-f01 | pending | W14 | Features |  |  | **`.cursor/rules/*.mdc` files** load by their frontmatter (`alwaysApply`, `globs`, and `description`).
