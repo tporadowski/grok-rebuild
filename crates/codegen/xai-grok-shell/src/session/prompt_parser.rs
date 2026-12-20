@@ -939,6 +939,64 @@ mod tests {
         );
     }
 
+    /// File links are not stopped at the image-placeholder count. Each link is
+    /// named in the query. A readable file is attached once. A missing file stays
+    /// named and has no `<file_contents>` body.
+    #[tokio::test]
+    async fn file_links_past_the_image_placeholder_cap_stay_named() {
+        let dir = tempfile::tempdir().unwrap();
+        let count = crate::session::placeholder_images::MAX_PLACEHOLDERS_PER_PROMPT + 1;
+        let mut blocks = vec![acp::ContentBlock::Text(acp::TextContent::new(
+            "please look",
+        ))];
+        for i in 0..count {
+            let name = format!("f{i:02}.txt");
+            let path = dir.path().join(&name);
+            std::fs::write(&path, format!("BODY_{i:02}_MARK")).unwrap();
+            blocks.push(acp::ContentBlock::ResourceLink(acp::ResourceLink::new(
+                name,
+                format!("file://{}", path.display()),
+            )));
+        }
+        let missing = dir.path().join("missing.txt");
+        blocks.push(acp::ContentBlock::ResourceLink(acp::ResourceLink::new(
+            "missing.txt",
+            format!("file://{}", missing.display()),
+        )));
+        let parsed = parse_human(dir.path(), blocks).await;
+        let assembled = parsed.assemble();
+        for i in 0..count {
+            let name = format!("f{i:02}.txt");
+            let path = dir.path().join(&name);
+            let mention = format!("@{}", path.display());
+            let body = format!("BODY_{i:02}_MARK");
+            assert!(
+                parsed.query.contains(&mention),
+                "link {name} was not named in the query: {}",
+                parsed.query
+            );
+            assert_eq!(
+                assembled.matches(body.as_str()).count(),
+                1,
+                "body {body} attached once: {assembled}"
+            );
+        }
+        let missing_mention = format!("@{}", missing.display());
+        assert!(
+            parsed.query.contains(&missing_mention),
+            "unread link was not named: {}",
+            parsed.query
+        );
+        assert!(
+            assembled.contains("missing.txt"),
+            "unread link was not listed: {assembled}"
+        );
+        assert!(
+            !assembled.contains(&format!("path=\"{}\"", missing.display())),
+            "a missing file must not be attached: {assembled}"
+        );
+    }
+
     /// A bare filename (no `@`) still attaches the linked body once, without a second `@path`.
     #[tokio::test]
     async fn linked_file_named_without_at_attaches_once() {

@@ -56,6 +56,12 @@ Never decompile the official `grok` binary and never paste recovered pseudocode 
 
 Append new entries as `D-019`, `D-020`, and so on. Do not renumber.
 
+### D-405 — Extra file links stay named
+
+`v100-x05`. `parse_prompt_with_skills` collects every `@` token in `collect_file_references` and reads each one. A meta-less resource link the typed text does not already name is copied into the query as `@path` and listed under Referenced resources. A file that cannot be read stays in that query and in that list, and it has no `<file_contents>` body. A readable file's body is attached once, with its path on the tag.
+
+Nothing in that loop stops after a count. `MAX_PLACEHOLDERS_PER_PROMPT` bounds image placeholders. The 1.0.100 user guide's `@` section states no mention cap. `file_links_past_the_image_placeholder_cap_stay_named` sends one more file link than that image cap, plus a missing file, and every link is named.
+
 ### D-404 — A fork already keeps source prompt parts
 
 `v100-x03`. A same-directory fork copies `chat_history.jsonl` through `copy_session_data_sync`. The user item keeps its text, including `<attached_files>` and `<code_selection>`, and its image part. `updates.jsonl` is copied line by line, so the text chunk, image chunk, file link, and embedded citation stay. The notification session id becomes the child's. `transform_conversation_cwd` stays off when the working directory is unchanged, and it leaves image URLs alone.
@@ -1814,7 +1820,7 @@ Refresh these numbers at the end of a session.
 
 Catalog rows: 1287. Pending: 237. Skipped: 10. Done: 809. Already: 128. Deferred: 103.
 
-**Next:** `v100-x05`.
+**Next:** `v100-x06`.
 
 ## Waves
 
@@ -2757,7 +2763,7 @@ id | status | wave | kind | flag | covered | note
 - v99-x14 | deferred | W2 | Bug Fixes |  |  | **Remote control requests** now show a clear message when Grok Build cannot control another computer yet.
 - v100-x02 | done | W2 | Bug Fixes |  |  | **`--add-dir`** works again in Grok Build 2.0, except when every folder shares one parent.
 - v100-x03 | already | W2 | Bug Fixes |  |  | **A forked session in Grok Build 2.0** keeps images, attached files, and code citations from the source prompts.
-- v100-x05 | pending | W2 | Bug Fixes |  |  | **A prompt that links more files than the mention cap** names the links that were not checked, in Grok Build 2.0.
+- v100-x05 | already | W2 | Bug Fixes |  |  | **A prompt that links more files than the mention cap** names the links that were not checked, in Grok Build 2.0.
 - v100-x06 | pending | W2 | Bug Fixes |  |  | **Session content search** finds an unused fork after Grok restarts.
 - v101-x01 | pending | W2 | Bug Fixes |  |  | **`/context` in Grok Build 2.0** lists the AGENTS.md and project rules files the session loaded.
 - v101-x02 | pending | W2 | Bug Fixes |  |  | **A queued prompt in Grok Build 2.0** opens on its own page when its turn starts, with that prompt at the top.
