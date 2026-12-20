@@ -5110,6 +5110,96 @@ fn dashboard_open_from_welcome_clears_stale_return_agent() {
         "open from Welcome must return to Welcome, not a leftover agent"
     );
 }
+
+fn dashboard_screen_text(app: &mut AppView) -> String {
+    use ratatui::buffer::Buffer;
+    use ratatui::layout::Rect;
+    let area = Rect::new(0, 0, 200, 40);
+    let mut buf = Buffer::empty(area);
+    let registry = crate::actions::ActionRegistry::defaults();
+    let _ = crate::views::dashboard::render_dashboard(
+        &mut buf,
+        area,
+        app.dashboard.as_mut().expect("dashboard is open"),
+        &mut app.agents,
+        &registry,
+        None,
+        &[],
+        false,
+        crate::views::dashboard::WorkspaceRowInputs::default(),
+        None,
+        false,
+        None,
+        None,
+    );
+    let mut text = String::new();
+    for y in 0..area.height {
+        for x in 0..area.width {
+            if let Some(cell) = buf.cell((x, y)) {
+                text.push_str(cell.symbol());
+            }
+        }
+    }
+    text
+}
+
+/// Opening the dashboard from a session lands on the exit tier, so the footer says Esc:back.
+/// A selected row, the input pane, or no return target consumes Esc before that, and the hint stays off.
+#[serial_test::serial(GROK_AGENT_DASHBOARD)]
+#[test]
+fn dashboard_opened_from_a_session_shows_esc_back_only_when_esc_returns() {
+    let mut app = test_app_with_agent();
+    mark_agent_nonempty(&mut app, AgentId(0));
+    assert!(matches!(app.active_view, ActiveView::Agent(_)));
+    open_dashboard(&mut app);
+    assert!(app.dashboard_return.is_some());
+    {
+        let dash = app.dashboard.as_ref().expect("dashboard is open");
+        assert!(dash.list_focused);
+        assert!(dash.new_agent_button_focused());
+        assert!(dash.esc_returns_to_opener);
+    }
+
+    let text = dashboard_screen_text(&mut app);
+    assert!(
+        text.contains(":back"),
+        "Esc returns to the session the dashboard was opened from, got {text:?}"
+    );
+
+    app.dashboard
+        .as_mut()
+        .unwrap()
+        .focus_row(crate::views::dashboard::DashboardRowId::TopLevel(AgentId(0)));
+    let text = dashboard_screen_text(&mut app);
+    assert!(
+        !text.contains(":back"),
+        "a selected row consumes Esc before it can return, got {text:?}"
+    );
+
+    {
+        let dash = app.dashboard.as_mut().unwrap();
+        dash.focus_new_agent_button();
+        dash.list_focused = false;
+    }
+    let text = dashboard_screen_text(&mut app);
+    assert!(
+        !text.contains(":back"),
+        "Esc from the input focuses the list first, got {text:?}"
+    );
+
+    app.dashboard_return = None;
+    crate::app::dispatch::sync_dashboard_esc_return(&mut app);
+    {
+        let dash = app.dashboard.as_mut().unwrap();
+        dash.focus_new_agent_button();
+        dash.list_focused = true;
+    }
+    let text = dashboard_screen_text(&mut app);
+    assert!(
+        !text.contains(":back"),
+        "with no screen to return to, Esc is not labeled back, got {text:?}"
+    );
+}
 /// Attach, then overlay exit, then dashboard exit restores the agent and overlay chrome.
 #[serial_test::serial(GROK_AGENT_DASHBOARD)]
 #[test]

@@ -4802,6 +4802,7 @@ impl AppView {
         let hardware_cursor = self.hardware_cursor_style();
         let welcome_frame = matches!(self.active_view, ActiveView::Welcome)
             .then(|| self.current_welcome_click_frame());
+        crate::app::dispatch::sync_dashboard_esc_return(self);
         let Self {
             active_view,
             agents,

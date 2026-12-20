@@ -185,6 +185,14 @@ fn configure_dashboard_state(app: &mut AppView) {
         };
     }
 }
+/// Copy `dashboard_return` onto the dashboard so the footer can say `Esc:back`
+/// only while Esc returns to the screen the dashboard was opened from.
+pub(crate) fn sync_dashboard_esc_return(app: &mut AppView) {
+    let returns = app.dashboard_return.is_some();
+    if let Some(dashboard) = app.dashboard.as_mut() {
+        dashboard.esc_returns_to_opener = returns;
+    }
+}
 /// Open the dashboard view. Respects the [`crate::views::dashboard::dashboard_enabled`] feature flag (env var override and persisted setting).
 /// The dashboard is independent of leader mode: it renders local sessions from `app.agents`.
 /// When connected via a leader it also polls the leader roster (see the roster-poll gate in the event loop).
@@ -243,6 +251,7 @@ pub(super) fn dispatch_open_dashboard(app: &mut AppView) -> Vec<Effect> {
         }
     }
     configure_dashboard_state(app);
+    sync_dashboard_esc_return(app);
     app.active_view = ActiveView::AgentDashboard;
     log_dashboard_opened(app);
     if app.workspace_dashboard_enabled {
@@ -285,6 +294,7 @@ pub(super) fn dispatch_exit_dashboard(app: &mut AppView) -> Vec<Effect> {
     }
     log_dashboard_closed(app);
     let preferred = app.dashboard_return.take();
+    sync_dashboard_esc_return(app);
     if matches!(preferred, Some(DashboardReturn::Welcome)) {
         app.active_view = ActiveView::Welcome;
         return vec![];
@@ -525,6 +535,7 @@ pub(super) fn dispatch_dashboard_overlay_exit(app: &mut AppView) -> Vec<Effect> 
     if let ActiveView::Agent(id) = app.active_view {
         app.dashboard_return = Some(DashboardReturn::Overlay(id));
     }
+    sync_dashboard_esc_return(app);
     if let Some(d) = app.dashboard.as_mut() {
         d.restore_peek_viewport(&mut app.agents);
         d.close_popup();

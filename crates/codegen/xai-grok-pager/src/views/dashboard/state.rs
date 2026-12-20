@@ -507,6 +507,9 @@ pub struct DashboardState {
     /// Two-focus model: `false` means the dispatch input bar is focused (typing); `true` means the
     /// overview list is focused (navigating).
     pub list_focused: bool,
+    /// The dashboard was opened from another screen (`AppView::dashboard_return` is set).
+    /// The footer says `Esc:back` only when the next Esc actually returns there.
+    pub esc_returns_to_opener: bool,
     /// Last mouse position (col, row).
     /// Used by hover and double-click detection.
     pub last_mouse_pos: Option<(u16, u16)>,
@@ -1279,6 +1282,7 @@ impl DashboardState {
             slash_dropdown_hit: Default::default(),
             file_search_dropdown_items_area: None,
             list_focused: false,
+            esc_returns_to_opener: false,
             last_mouse_pos: None,
             last_click: None,
             last_prompt_click: None,
@@ -1437,6 +1441,32 @@ impl DashboardState {
         } else {
             "Dispatch a new agent"
         }
+    }
+
+    /// Next Esc leaves for the screen the dashboard was opened from.
+    /// Cascade steps (peek, filter, a selected row, the input pane) consume Esc first.
+    pub(crate) fn esc_returns_to_opened_from(&self) -> bool {
+        self.esc_returns_to_opener && self.next_esc_exits_dashboard()
+    }
+
+    fn next_esc_exits_dashboard(&self) -> bool {
+        self.list_focused
+            && self.peek.is_none()
+            && self.rename.is_none()
+            && self.shortcuts_modal.is_none()
+            && self.usage_modal.is_none()
+            && self.guide_modal.is_none()
+            && self.location_picker.is_none()
+            && !self.search_mode
+            && !self.filter.is_active()
+            && self.selected.is_none()
+            && self.selected_section.is_none()
+            && !self.selected_idle_overflow
+            && !self.dispatch.slash_open()
+            && !self.dispatch.file_search_visible()
+            && self
+                .actions_focus
+                .is_none_or(|item| item == ActionsFocus::NewAgent)
     }
 
     /// The footer label for Enter on the focused actions-row item.

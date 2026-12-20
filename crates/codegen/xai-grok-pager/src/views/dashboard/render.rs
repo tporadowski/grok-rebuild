@@ -3005,6 +3005,9 @@ fn render_footer(
                 hints.push(HintItem::new(key!('s', CONTROL), "send+open"));
             }
             hints.push(HintItem::new(key!(Tab), "input"));
+            if state.esc_returns_to_opened_from() {
+                hints.push(HintItem::new(key!(Esc), "back").pinned());
+            }
             ShortcutsBar::new(&hints)
                 .compact(4, Some(HintItem::new(help, "shortcuts")))
                 .render(inner, buf);
@@ -3014,6 +3017,9 @@ fn render_footer(
             HintItem::new(key!(Enter), "open"),
             HintItem::new(key!(Tab), "input"),
         ];
+        if state.esc_returns_to_opened_from() {
+            hints.push(HintItem::new(key!(Esc), "back").pinned());
+        }
         if show_ctrl_x {
             hints.push(HintItem::new(stop, stop_label).pinned());
         }
