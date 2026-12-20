@@ -56,6 +56,16 @@ Never decompile the official `grok` binary and never paste recovered pseudocode 
 
 Append new entries as `D-019`, `D-020`, and so on. Do not renumber.
 
+### D-396 — Attachment blocks replay in the order they were stored
+
+`v99-x05`. A prompt's blocks are stored in send order, and a session reload forwards that order.
+
+The pager builds one text block, leaving `[Image #N]` chips in the text, then image blocks in paste order (`build_content_blocks_with_prefixes_and_caps_ref`). The shell writes one `UserMessageChunk` per block in that vector's order (`turn.rs`). `replay_session_updates` forwards `updates.jsonl` through `prepare_replay_lines`. `filter_rewind_lines` drops rewind-killed turns and does not regroup the rest. `ReplayToolCollapser` holds tool calls only; other updates, including user chunks, pass through. `strip_context_wrappers` edits text in place.
+
+`ChatReducer::on_user_chunk` appends text parts and uri-bearing image parts in chunk arrival order. `rebuild_chat_history_preserves_user_images` keeps text then image when those chunks arrived that way. `ExportedMessage::from_notification` serializes each notification as stored.
+
+The pager paints the text row. A later image chunk of the same `promptIndex` only marks placeholders already in that text (`handle_user_message`, `note_sent_image_chunk`). It does not open a row or move the chips. `replayed_user_prompt_marks_sent_and_struck_image_placeholders` covers that resume order. No reload path sorts images before text, or text before images, contrary to the stored order.
+
 ### D-395 — A header tool list is not a source this tree has
 
 `v99-x03`. Official 1.0.98 and 1.0.99 both accept a hidden `--header` / `-H` value shaped `Name: Value`. With `-p`, `--print`, or `--prompt-file`, both binaries exit 1 before sign-in: `--header is only supported when the session runs on the daemon`. `--version` accepts the flag and does not name a tool-list header. `--leader`, `--no-leader`, and `GROK_DAEMON` / `GROK_SESSION_DAEMON` / `GROK_ON_DAEMON` / `GROK_USE_DAEMON` do not enable that daemon. `grok agent` rejects `--header`.
@@ -1742,7 +1752,7 @@ Refresh these numbers at the end of a session.
 
 Catalog rows: 1287. Pending: 255. Skipped: 10. Done: 799. Already: 124. Deferred: 99.
 
-**Next:** `v99-x05`.
+**Next:** `v99-x07`.
 
 ## Waves
 
@@ -2910,7 +2920,7 @@ id | status | wave | kind | flag | covered | note
 - v97-f03 | done | W14 | Features |  |  | **Auto theme** now respects more terminal and editor environment variables for light/dark detection.
 - v97-f08 | done | W14 | Features |  |  | **Shell integration** can start without the welcome card and exit once a turn has finished.
 - v99-x03 | deferred | W14 | Bug Fixes |  |  | **Tool lists from flags and headers** now combine the same way with `-p` as without it.
-- v99-x05 | pending | W14 | Bug Fixes |  |  | **Prompts with attachments** now replay their blocks in the original order after a session reload.
+- v99-x05 | already | W14 | Bug Fixes |  |  | **Prompts with attachments** now replay their blocks in the original order after a session reload.
 - v99-x06 | deferred | W14 | Bug Fixes |  |  | **Startup errors** from the background service now give clearer messages when the log tail has no readable lines.
 - v99-x07 | pending | W14 | Bug Fixes |  |  | **A reconnect** no longer leaves a "Subscription upgraded... Retrying" line when the message was not sent.
 - v99-x09 | pending | W14 | Bug Fixes |  |  | **Opening a session while following the latest output** now selects the last reply.
