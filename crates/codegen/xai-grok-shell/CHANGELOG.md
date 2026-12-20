@@ -1,5 +1,25 @@
 # Changelog
 
+# 1.0.101 — 2026-12-02
+
+## Features
+
+- **`.cursor/rules/*.mdc` files** load by their frontmatter (`alwaysApply`, `globs`, and `description`).
+
+## Bug Fixes
+
+- **`/context` in Grok Build 2.0** lists the AGENTS.md and project rules files the session loaded.
+- **A queued prompt in Grok Build 2.0** opens on its own page when its turn starts, with that prompt at the top.
+- **A failed start with exit status 127** explains that the shell could not find or start the command.
+- **After a reconnect in Grok Build 2.0, a held rewind** no longer leaves the wrong row selected or off the page.
+- **A fork into a new worktree in Grok Build 2.0** keeps images, attached files, and code citations from the source prompts.
+- **Transcript** no longer shows a stray 'Retrying' line after an incompatible model switch returns a queued prompt.
+- **`/rewind`** no longer selects the wrong point when a steer row disappears during turn cancellation.
+- **Forking a session with very large attachments in Grok Build 2.0** no longer fails in the UI while the fork is still created.
+- **`/compact` in Grok Build 2.0** is refused while a compaction is already queued, and the command returns to the composer.
+- **On the dashboard, `+ N more`** shows the next 8 rows. When every row is visible, the line reads `show fewer`.
+
+
 # 1.0.100 — 2026-12-02
 
 ## Features
