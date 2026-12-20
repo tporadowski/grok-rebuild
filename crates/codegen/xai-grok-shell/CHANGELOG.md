@@ -1,5 +1,23 @@
 # Changelog
 
+# 1.0.95 — 2026-11-30
+
+## Bug Fixes
+
+- **Approval prompts** now handle narrow or short terminal windows without letting hidden options be chosen by accident.
+- **Quoted grep patterns** no longer trigger unnecessary permission prompts.
+- **Permission prompts** no longer treat a number inside typed text, or Enter right after a number key, as an answer.
+- **Approving a plan** keeps the permission mode you entered plan from, including Auto-review, instead of switching to ask.
+- **Dashboard** now shows `Esc:back` when Esc returns to the screen you opened it from.
+- **Contextual hints** no longer appear under a session load spinner.
+- **Messages sent from the welcome screen** after `/cd` on the dashboard now run in the new folder.
+- **Ctrl+U** on the welcome screen now acts only when the line that offers it is visible.
+
+## Performance
+
+- **Resuming large sessions** is faster because replayed Markdown blocks render only on first draw.
+
+
 # 1.0.94 — 2026-11-25
 
 ## Features
