@@ -602,6 +602,17 @@ impl AgentView {
         }
     }
 
+    /// True while this view, or a nested subagent view, is showing the connectors sign-in URL.
+    pub(crate) fn managed_connectors_wait_open(&self) -> bool {
+        self.extensions_modal
+            .as_ref()
+            .is_some_and(|state| state.is_managed_connectors_wait())
+            || self
+                .subagent_views
+                .values()
+                .any(|child| child.managed_connectors_wait_open())
+    }
+
     /// Overlay actions log the same `refresh` / `open_connectors` events as the list and footer.
     fn apply_managed_connectors_wait_outcome(
         &mut self,
@@ -4140,6 +4151,26 @@ mod connectors_url_click_tests {
             false,
             0,
         );
+    }
+
+    #[test]
+    fn managed_connectors_wait_open_follows_the_panel() {
+        let mut agent = rendered_agent();
+        assert!(
+            !agent.managed_connectors_wait_open(),
+            "a list with no wait panel must not release mouse capture"
+        );
+        paint_managed_connectors_wait(&mut agent);
+        assert!(
+            agent.managed_connectors_wait_open(),
+            "the sign-in panel is the surface whose URL is selected over SSH or tmux"
+        );
+        agent
+            .extensions_modal
+            .as_mut()
+            .unwrap()
+            .clear_managed_connectors_wait();
+        assert!(!agent.managed_connectors_wait_open());
     }
 
     fn mouse_move(column: u16, row: u16) -> MouseEvent {

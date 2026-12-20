@@ -123,14 +123,186 @@ impl ManagedConnectorsWaitState {
     }
 }
 
-/// Paint the overlay into `msg_area` and record this frame's copy-button and URL hit rects. The
-/// caller has already cleared last frame's rects via [`ManagedConnectorsWaitState::clear_hit_rects`].
-pub(crate) fn render_managed_connectors_wait(
+/// Same sentence as the login raw-URL screen: mouse capture is off, so selection is the terminal's.
+const SELECT_URL_HINT: &str = "Select the URL below with your mouse and copy manually.";
+
+/// SSH has no local clipboard, and tmux copy-mode keeps the spaces a narrow modal row trails
+/// after a wrapped URL. Either one paints the URL for a text selection instead.
+pub(crate) fn mcp_sign_in_manual_copy(is_ssh: bool, in_tmux: bool) -> bool {
+    is_ssh || in_tmux
+}
+
+/// Release mouse capture while the login raw-URL screen is up, or while the connectors sign-in
+/// panel is up over SSH or tmux. `c` still copies; the release is only so a drag-select works.
+pub(crate) fn release_mouse_to_copy_sign_in(
+    auth_raw_url: bool,
+    connectors_wait_open: bool,
+    is_ssh: bool,
+    in_tmux: bool,
+) -> bool {
+    auth_raw_url || (connectors_wait_open && mcp_sign_in_manual_copy(is_ssh, in_tmux))
+}
+
+/// Split `url` on display columns. Control characters are dropped so a row cannot carry an escape.
+/// A row that fills `width` has no trailing space, so the next row continues the URL.
+fn split_sign_in_url(url: &str, width: usize) -> Vec<String> {
+    let width = width.max(1);
+    let mut rows = Vec::new();
+    let mut row = String::new();
+    let mut cols = 0usize;
+    for ch in url.chars() {
+        if ch.is_control() {
+            continue;
+        }
+        let w = unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0);
+        if w == 0 {
+            continue;
+        }
+        if cols > 0 && cols + w > width {
+            rows.push(std::mem::take(&mut row));
+            cols = 0;
+        }
+        row.push(ch);
+        cols += w;
+    }
+    if !row.is_empty() {
+        rows.push(row);
+    }
+    rows
+}
+
+#[derive(Clone, Copy)]
+enum ManualLine<'a> {
+    Text(&'static str),
+    Spacer,
+    Btn(&'a str),
+    Hint(&'a str),
+}
+
+/// Drop spacers, then the hint, then the descriptions, and clip URL rows to what `height` holds.
+/// The copy button stays until there is no other chrome left.
+fn fit_manual_copy_block(lines: &mut Vec<ManualLine<'_>>, url_rows: usize, height: usize) -> usize {
+    if height == 0 {
+        lines.clear();
+        return 0;
+    }
+    if lines.len() + url_rows > height {
+        lines.retain(|line| !matches!(line, ManualLine::Spacer));
+    }
+    if lines.len() + url_rows > height {
+        lines.retain(|line| !matches!(line, ManualLine::Hint(_)));
+    }
+    while lines.len() + url_rows > height {
+        let text_at = lines
+            .iter()
+            .position(|line| matches!(line, ManualLine::Text(_)));
+        let Some(index) = text_at else {
+            break;
+        };
+        lines.remove(index);
+    }
+    url_rows.min(height.saturating_sub(lines.len()))
+}
+
+/// Full-terminal-width URL. A selection copies `https://…` with no gap where a modal row wrapped.
+fn render_sign_in_url_for_text_selection(
     buf: &mut Buffer,
     msg_area: Rect,
     wait: &mut ManagedConnectorsWaitState,
     theme: &Theme,
 ) {
+    fill_overlay_content(buf, msg_area, theme);
+    let term = *buf.area();
+    let width = usize::from(term.width.max(1));
+    let url = Arc::clone(&wait.url);
+    let chunks = split_sign_in_url(&url, width);
+    let btn = if wait.url_copied {
+        "[copied]"
+    } else {
+        "[copy the URL]"
+    };
+    let hint_rows = word_wrap(SELECT_URL_HINT, usize::from(msg_area.width.max(1)));
+    let mut lines = vec![
+        ManualLine::Text("Finish in the browser."),
+        ManualLine::Spacer,
+        ManualLine::Text("Refresh when you're done."),
+        ManualLine::Spacer,
+        ManualLine::Btn(btn),
+    ];
+    for row in hint_rows.iter().copied() {
+        lines.push(ManualLine::Hint(row));
+    }
+    let url_rows = fit_manual_copy_block(&mut lines, chunks.len(), usize::from(msg_area.height));
+    let block = lines.len() + url_rows;
+    let msg_y = msg_area.y + (msg_area.height.saturating_sub(block as u16)) / 2;
+    let text_style = Style::reset().fg(theme.accent_tool).bg(theme.bg_base);
+    let hint_style = Style::reset().fg(theme.gray).bg(theme.bg_base);
+    let width_of = |s: &str| UnicodeWidthStr::width(s) as u16;
+    let centered = |w: u16| msg_area.x + msg_area.width.saturating_sub(w) / 2;
+    for (i, line) in lines.iter().enumerate() {
+        let y = msg_y + i as u16;
+        if y >= msg_area.y.saturating_add(msg_area.height) {
+            break;
+        }
+        match *line {
+            ManualLine::Spacer => {}
+            ManualLine::Text(s) => {
+                buf.set_string(centered(width_of(s)), y, s, text_style);
+            }
+            ManualLine::Hint(s) => {
+                buf.set_string(centered(width_of(s)), y, s, hint_style);
+            }
+            ManualLine::Btn(s) => {
+                let w = width_of(s);
+                let x = centered(w);
+                let mut btn_style = Style::reset().fg(theme.accent_tool).bg(theme.bg_base);
+                if wait.copy_hovered {
+                    btn_style = btn_style
+                        .bg(theme.bg_highlight)
+                        .add_modifier(Modifier::BOLD);
+                }
+                buf.set_string(x, y, s, btn_style);
+                wait.copy_rect = Some(Rect::new(x, y, w.max(1), 1));
+            }
+        }
+    }
+    let url_style = Style::reset()
+        .fg(theme.link_fg)
+        .bg(theme.bg_base)
+        .add_modifier(Modifier::UNDERLINED);
+    let clear_style = Style::reset().bg(theme.bg_base);
+    let url_y0 = msg_y + lines.len() as u16;
+    let blank = " ".repeat(width);
+    for (row_i, chunk) in chunks.iter().take(url_rows).enumerate() {
+        let y = url_y0 + row_i as u16;
+        if y >= msg_area.y.saturating_add(msg_area.height) || y >= term.y.saturating_add(term.height)
+        {
+            break;
+        }
+        buf.set_string(term.x, y, &blank, clear_style);
+        buf.set_string(term.x, y, chunk, url_style);
+        let chunk_w = width_of(chunk).min(term.width);
+        if chunk_w > 0 {
+            wait.url_rects.push(Rect::new(term.x, y, chunk_w, 1));
+        }
+    }
+}
+
+/// Paint the overlay into `msg_area` and record this frame's copy-button and URL hit rects. The
+/// caller has already cleared last frame's rects via [`ManagedConnectorsWaitState::clear_hit_rects`].
+/// `manual_copy` is set over SSH or tmux: the URL then spans the terminal width so a text selection
+/// does not pick up the spaces a wrapped modal row would leave in the middle of it.
+pub(crate) fn render_managed_connectors_wait(
+    buf: &mut Buffer,
+    msg_area: Rect,
+    wait: &mut ManagedConnectorsWaitState,
+    theme: &Theme,
+    manual_copy: bool,
+) {
+    if manual_copy {
+        render_sign_in_url_for_text_selection(buf, msg_area, wait, theme);
+        return;
+    }
     fill_overlay_content(buf, msg_area, theme);
 
     let btn = if wait.url_copied {

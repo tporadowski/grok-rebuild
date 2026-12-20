@@ -56,6 +56,10 @@ Never decompile the official `grok` binary and never paste recovered pseudocode 
 
 Append new entries as `D-019`, `D-020`, and so on. Do not renumber.
 
+### D-379 — MCP sign-in URL selects cleanly over SSH or tmux
+
+`v98-x01`. Over SSH (`SSH_CONNECTION`, `SSH_TTY`, or `SSH_CLIENT`) or inside tmux, including Byobu on tmux, the managed-connectors sign-in panel paints `https://…` from column 0 across the full terminal width, one character per cell and no spaces inside the URL. A row that fills the width has no trailing space before the next row. Mouse capture is released while that panel is open, the same hold the login raw-URL screen uses. `c` and `[copy the URL]` still copy the full URL. A local session that is not in tmux keeps the centered wrap inside the popup. A per-server OAuth URL shown because the sandbox blocked the browser stays `v108-x21`.
+
 ### D-378 — plain and json refuse `--stream-partial-output` before sign-in
 
 `v98-x02`. The flag is hidden and takes no value. Plain and json exit before sign-in with `--stream-partial-output requires --output-format stream-json` (the printer adds `Error:`). `stream-json` and `streaming-messages-json` accept it. `streaming-messages-json` turns on the same partial stream as `--include-partial-messages`. `streaming-json` warns with the existing include-partial sentence and continues. `stream-json` does not warn. `--include-partial-messages` on plain or json still warns and continues.
@@ -1670,7 +1674,7 @@ Refresh these numbers at the end of a session.
 
 Catalog rows: 1287. Pending: 264. Skipped: 10. Done: 790. Already: 124. Deferred: 99.
 
-**Next:** `v98-x01`.
+**Next:** `v98-x03`.
 
 ## Waves
 
@@ -2492,7 +2496,7 @@ id | status | wave | kind | flag | covered | note
 - v94-f04 | done | W12 | Features |  |  | **New `grok mcp login <name>` command** lets you sign in to an MCP server in the browser.
 - v94-x10 | deferred | W12 | Bug Fixes |  |  | **MCP server sign-in** in the /mcps panel now reruns a configured headers helper when one is available, instead of always starting OAuth.
 - v97-f05 | done | W12 | Features |  |  | **`NODE_EXTRA_CA_CERTS`** is now used to trust extra CA certificates for HTTPS and MCP connections.
-- v98-x01 | pending | W12 | Bug Fixes |  |  | **MCP sign-in URLs** are now easier to copy when running over SSH or inside tmux.
+- v98-x01 | done | W12 | Bug Fixes |  |  | **MCP sign-in URLs** are now easier to copy when running over SSH or inside tmux.
 - v99-x01 | pending | W12 | Bug Fixes |  |  | **MCP server sign-in** now works with servers that only support client metadata documents.
 - v100-x08 | pending | W12 | Bug Fixes |  |  | **MCP sign-in** continues when the saved credential store cannot be read.
 - v102-x05 | pending | W12 | Bug Fixes |  |  | **The MCP startup chip** is no longer shown in the top row. `/mcps` still lists each server.

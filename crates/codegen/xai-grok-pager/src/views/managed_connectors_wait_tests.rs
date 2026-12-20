@@ -103,7 +103,7 @@ fn short_overlay_drops_spacers_before_the_copy_button_and_url() {
     // Three text/button rows plus two URL rows fit only once both spacers are gone.
     let area = Rect::new(0, 0, 60, 5);
     let mut buf = Buffer::empty(area);
-    render_managed_connectors_wait(&mut buf, area, &mut wait, &theme);
+    render_managed_connectors_wait(&mut buf, area, &mut wait, &theme, false);
     assert!(
         wait.copy_rect.is_some(),
         "copy button must survive a short overlay"
@@ -128,7 +128,7 @@ fn short_overlay_drops_spacers_before_the_copy_button_and_url() {
     let mut wait = ManagedConnectorsWaitState::new(Some(TEAM));
     let tall = Rect::new(0, 0, 60, 12);
     let mut buf = Buffer::empty(tall);
-    render_managed_connectors_wait(&mut buf, tall, &mut wait, &theme);
+    render_managed_connectors_wait(&mut buf, tall, &mut wait, &theme, false);
     let painted_rows: Vec<u16> = (0..tall.height)
         .filter(|&y| {
             (0..tall.width).any(|x| {
@@ -205,6 +205,105 @@ fn url_click_reopens_connectors_on_any_wrapped_row() {
         wait.handle_mouse(&miss, no_copy),
         ManagedConnectorsWaitOutcome::Changed
     );
+}
+
+fn row_text(buf: &Buffer, y: u16) -> String {
+    (0..buf.area().width)
+        .filter_map(|x| buf.cell((x, y)).map(|cell| cell.symbol().to_string()))
+        .collect()
+}
+
+#[test]
+fn mcp_sign_in_manual_copy_is_ssh_or_tmux() {
+    assert!(mcp_sign_in_manual_copy(true, false));
+    assert!(mcp_sign_in_manual_copy(false, true));
+    assert!(mcp_sign_in_manual_copy(true, true));
+    assert!(!mcp_sign_in_manual_copy(false, false));
+}
+
+#[test]
+fn release_mouse_for_connectors_wait_only_over_ssh_or_tmux() {
+    assert!(release_mouse_to_copy_sign_in(true, false, false, false));
+    assert!(release_mouse_to_copy_sign_in(false, true, true, false));
+    assert!(release_mouse_to_copy_sign_in(false, true, false, true));
+    assert!(!release_mouse_to_copy_sign_in(false, true, false, false));
+    assert!(!release_mouse_to_copy_sign_in(false, false, true, true));
+}
+
+#[test]
+fn ssh_or_tmux_paints_sign_in_url_edge_to_edge() {
+    let theme = Theme::current();
+    let width = 50u16;
+    let area = Rect::new(0, 0, width, 20);
+    let msg_area = Rect::new(4, 2, 30, 14);
+    let mut buf = Buffer::empty(area);
+    for y in 0..area.height {
+        for x in 0..area.width {
+            if let Some(cell) = buf.cell_mut((x, y)) {
+                cell.set_char('|');
+            }
+        }
+    }
+    let mut wait = ManagedConnectorsWaitState::new(Some(TEAM));
+    let url = wait.url.to_string();
+    assert!(
+        url.chars().count() > usize::from(width),
+        "the team URL has to wrap on this terminal"
+    );
+    render_managed_connectors_wait(&mut buf, msg_area, &mut wait, &theme, true);
+
+    let painted = wait
+        .url_rects
+        .iter()
+        .map(|rect| {
+            assert_eq!(rect.x, 0, "the URL starts at the left edge");
+            let row = row_text(&buf, rect.y);
+            let end = usize::from(rect.width);
+            let head: String = row.chars().take(end).collect();
+            assert!(
+                !head.chars().any(|ch| ch.is_whitespace()),
+                "no space inside the URL run: {head:?}"
+            );
+            let tail: String = row.chars().skip(end).collect();
+            assert!(
+                tail.chars().all(|ch| ch == ' '),
+                "cells after the URL on that row are spaces, not modal chrome: {row:?}"
+            );
+            head
+        })
+        .collect::<String>();
+    assert_eq!(painted, url, "rows join back into the full https URL");
+    let first = wait.url_rects.first().expect("at least one URL row");
+    assert_eq!(
+        first.width, width,
+        "a wrapped row fills the terminal, so the copy has no trailing spaces"
+    );
+    let screen: String = (0..area.height).map(|y| row_text(&buf, y)).collect();
+    assert!(
+        screen.contains("Select the URL") && screen.contains("copy manually."),
+        "the panel tells the user to select the URL: {screen:?}"
+    );
+    assert!(wait.copy_rect.is_some(), "c and the copy button stay");
+
+    // A URL that fits is one row at column 0. A control character is not painted.
+    let mut short = ManagedConnectorsWaitState::new(None);
+    short.url = "https://x.ai/\u{7}login".into();
+    let mut buf = Buffer::empty(area);
+    for y in 0..area.height {
+        for x in 0..area.width {
+            if let Some(cell) = buf.cell_mut((x, y)) {
+                cell.set_char('|');
+            }
+        }
+    }
+    render_managed_connectors_wait(&mut buf, msg_area, &mut short, &theme, true);
+    assert_eq!(short.url_rects.len(), 1, "a short URL stays on one row");
+    let rect = short.url_rects.first().expect("url row");
+    assert_eq!(rect.x, 0);
+    let row = row_text(&buf, rect.y);
+    let head: String = row.chars().take(usize::from(rect.width)).collect();
+    assert_eq!(head, "https://x.ai/login");
+    assert!(row.chars().skip(head.chars().count()).all(|ch| ch == ' '));
 }
 
 #[test]

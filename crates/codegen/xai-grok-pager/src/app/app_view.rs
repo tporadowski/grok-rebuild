@@ -4696,9 +4696,20 @@ impl AppView {
         if self.screen_mode.is_minimal() {
             return;
         }
-        let want_off = self.auth_show_raw_url
+        let auth_raw = self.auth_show_raw_url
             && matches!(self.active_view, ActiveView::Welcome)
             && matches!(self.auth_state, AuthState::Authenticating { .. });
+        let ctx = crate::terminal::terminal_context();
+        let connectors_wait = self
+            .agents
+            .values()
+            .any(|agent| agent.managed_connectors_wait_open());
+        let want_off = crate::views::managed_connectors_wait::release_mouse_to_copy_sign_in(
+            auth_raw,
+            connectors_wait,
+            ctx.is_ssh,
+            ctx.is_tmux_backed(),
+        );
         let capture_on = super::MOUSE_CAPTURE_ENABLED.load(std::sync::atomic::Ordering::Acquire);
         if want_off && capture_on {
             self.native_select_hold = true;

@@ -4286,8 +4286,18 @@ pub fn render_extensions_modal(
         && let Some(msg_area) = overlay_content_rect(popup_rect, footer_area.y)
         && let Some(wait) = state.active_managed_connectors_wait_mut()
     {
+        // A narrow modal row trails spaces after a wrapped URL. SSH and tmux copy those spaces.
+        let ctx = crate::terminal::terminal_context();
+        let manual_copy = crate::views::managed_connectors_wait::mcp_sign_in_manual_copy(
+            ctx.is_ssh,
+            ctx.is_tmux_backed(),
+        );
         crate::views::managed_connectors_wait::render_managed_connectors_wait(
-            buf, msg_area, wait, &theme,
+            buf,
+            msg_area,
+            wait,
+            &theme,
+            manual_copy,
         );
     }
     // Stop the overlay above the footer so the dismissal hint we render into the footer below

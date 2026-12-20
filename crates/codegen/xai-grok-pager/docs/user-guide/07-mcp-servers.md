@@ -298,6 +298,8 @@ The Claude and Cursor MCP sources are scanned by default. To disable scanning fo
 
 For MCP servers that require OAuth authentication, Grok handles the credential flow automatically. When an MCP server requests OAuth credentials, Grok opens a browser-based authorization flow and stores the resulting tokens for future use.
 
+Over SSH or inside tmux, the connectors sign-in URL in `/mcps` is drawn from the left edge across the full terminal width and mouse capture is released, so a text selection copies the `https://` URL without a gap. `c` still copies that URL.
+
 ---
 
 ## Example Configurations
