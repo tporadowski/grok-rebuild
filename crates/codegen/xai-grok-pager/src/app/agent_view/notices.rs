@@ -202,6 +202,58 @@ impl AgentView {
         self.session.blocked_prompt = None;
     }
 
+    /// A new submission is the next turn. Take the hook-blocked row out of the queue so the drain cannot send it.
+    /// Explicit Resend and saving an edit of that row do not call this.
+    /// When the blocked-prompt card is open, its stashed composer draft is returned for the caller to put back.
+    pub(in crate::app) fn drop_blocked_prompt_for_new_submission(
+        &mut self,
+    ) -> Option<crate::views::prompt_widget::StashedPrompt> {
+        let Some(row_id) = self
+            .session
+            .blocked_prompt
+            .as_ref()
+            .map(|blocked| blocked.row_id)
+        else {
+            return None;
+        };
+        if let Some(removed) = self.remove_local_queue_row(row_id) {
+            for image in &removed.images {
+                crate::prompt_images::cleanup_image(
+                    crate::prompt_images::SessionPathPolicy::Preserve,
+                    image,
+                );
+            }
+        } else {
+            self.release_hook_block_hold();
+        }
+        let blocked_card = matches!(
+            self.question_view
+                .as_ref()
+                .and_then(|question| question.local_kind.as_ref()),
+            Some(crate::views::question_view::LocalQuestionKind::PromptBlocked { row_id: card_row })
+                if *card_row == row_id
+        );
+        if !blocked_card {
+            return None;
+        }
+        let question = self.question_view.take()?;
+        self.cleanup_question_state();
+        Some(question.stashed_prompt)
+    }
+
+    /// Put a blocked-prompt card's composer draft back when the live composer was cleared for that card.
+    pub(in crate::app) fn restore_blocked_card_draft(
+        &mut self,
+        draft: Option<crate::views::prompt_widget::StashedPrompt>,
+    ) {
+        let Some(draft) = draft else {
+            return;
+        };
+        if self.prompt.text().is_empty() {
+            self.prompt.restore(draft);
+        }
+    }
+
     /// Whether this view or a nested subagent still owes a full-screen clear.
     pub(crate) fn take_foreign_screen_clear(&mut self) -> bool {
         let mut any = self.session.tracker.take_foreign_screen_clear();

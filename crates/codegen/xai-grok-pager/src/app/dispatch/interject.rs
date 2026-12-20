@@ -61,7 +61,9 @@ fn dispatch_interject_on_inner(
 
     if user_submit {
         agent.ephemeral_tip.clear_on_submit();
+        let blocked_card_draft = agent.drop_blocked_prompt_for_new_submission();
         agent.release_hook_block_hold();
+        agent.restore_blocked_card_draft(blocked_card_draft);
     }
 
     let Some(session_id) = agent.session.session_id.clone() else {
@@ -136,7 +138,9 @@ pub(super) fn dispatch_send_prompt_now(
     let Some(agent) = app.agents.get_mut(&id) else {
         return vec![];
     };
+    let blocked_card_draft = agent.drop_blocked_prompt_for_new_submission();
     agent.release_hook_block_hold();
+    agent.restore_blocked_card_draft(blocked_card_draft);
     // Composer / queue-row / paste Send now all land here, not in dispatch_send_prompt_inner. Drop the credit-limit stash so Try Again cannot resubmit the blocked prompt after the user has moved on.
     // dispatch_send_prompt_inner. Drop the credit-limit stash so Try Again
     // cannot resubmit the blocked prompt after the user has moved on.

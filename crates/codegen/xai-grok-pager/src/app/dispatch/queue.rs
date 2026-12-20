@@ -1300,7 +1300,9 @@ pub(super) fn dispatch_queue_interject_shared(
                 if let Some(text) = &new_text {
                     agent.record_prompt_in_history(text);
                 }
+                let blocked_card_draft = agent.drop_blocked_prompt_for_new_submission();
                 agent.release_hook_block_hold();
+                agent.restore_blocked_card_draft(blocked_card_draft);
                 agent.note_self_originated_prompt(&id);
                 arm_send_now_and_paint(agent, &id, new_text.as_deref());
             });

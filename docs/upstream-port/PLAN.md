@@ -56,6 +56,12 @@ Never decompile the official `grok` binary and never paste recovered pseudocode 
 
 Append new entries as `D-019`, `D-020`, and so on. Do not renumber.
 
+### D-407 — A blocked prompt is not the next model send
+
+`v100-x09`. A `UserPromptSubmit` block requeues that prompt at the front of the local queue and arms `hook_block_hold`. A later composer submit, bash line, interjection, or send-now removes that row before anything drains. A follower parked behind it is the next send, and the new text waits behind that follower. The blocked-prompt card closes, and its composer draft returns.
+
+Explicit Resend and saving an edit of the blocked row still drain that row. `v100_x09_next_prompt_does_not_send_blocked_text`, `v100_x09_follower_resumes_without_blocked_text`, `v100_x09_bash_does_not_send_blocked_text`, and `v100_x09_next_prompt_restores_the_card_draft` lock the new submission. `v100_x09_resend_still_sends_blocked_text` and `v100_x09_edited_blocked_row_still_sends` lock those two sends.
+
 ### D-406 — Session content search finds an unused fork
 
 `v100-x06`. `fork_session_in` copies `updates.jsonl` and stamps `session_kind` `"fork"`, `parent_session_id`, and `forked_at`. That child is not an unused optimistic husk. The search source lists every non-hidden session, and a launch bootstrap reindexes that list even when a completed marker already exists. The query is scoped to the fork's working directory. The copied user text is the match.
@@ -1826,7 +1832,7 @@ Refresh these numbers at the end of a session.
 
 Catalog rows: 1287. Pending: 237. Skipped: 10. Done: 809. Already: 128. Deferred: 103.
 
-**Next:** `v100-x09`.
+**Next:** `v100-x01`.
 
 ## Waves
 
@@ -1997,7 +2003,7 @@ id | status | wave | kind | flag | covered | note
 - v89-f03 | done | W4 | Features |  |  | **/hooks** rows now show the hook file name and list settings in readable fields instead of dumping raw commands.
 - v91-x02 | done | W4 | Bug Fixes |  |  | **Hooks list** now shows each hook's timeout and command on collapsed rows.
 - v92-x04 | done | W4 | Bug Fixes |  |  | **grok inspect** now shows the hooks a headless run would actually load, with a note for those that still need folder trust.
-- v100-x09 | pending | W4 | Bug Fixes |  |  | **A prompt blocked by a submit hook** is not sent to the model on the next turn.
+- v100-x09 | done | W4 | Bug Fixes |  |  | **A prompt blocked by a submit hook** is not sent to the model on the next turn.
 - v108-x23 | pending | W4 | Bug Fixes |  |  | **Hook disable commands** report when no hook is loaded instead of falsely succeeding.
 - v108-x24 | pending | W4 | Bug Fixes |  |  | **Hooks** run when you start Grok inside a subfolder of a trusted repository under a strict or minimal profile.
 - v110-x06 | pending | W4 | Bug Fixes |  |  | In Grok Build 2.0, user and plugin hooks run in a session you start in another folder, such as with `grok -w`.

@@ -704,6 +704,208 @@ fn local_slash_command_keeps_hook_block_hold() {
         "a plain prompt submission releases the hold"
     );
 }
+
+fn sent_model_texts(effects: &[Effect]) -> Vec<String> {
+    let mut out = Vec::new();
+    for effect in effects {
+        match effect {
+            Effect::SendPrompt { text, .. } | Effect::SendBashCommand { command: text, .. } => {
+                out.push(text.clone());
+            }
+            Effect::SendPromptBlocks { blocks, .. } => {
+                for block in blocks {
+                    if let acp::ContentBlock::Text(text) = block {
+                        out.push(text.text.clone());
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+fn arm_hook_blocked_row(app: &mut AppView, text: &str) -> u64 {
+    let agent = app.agents.get_mut(&AgentId(0)).unwrap();
+    let row_id = agent.session.enqueue_prompt(text.to_string());
+    agent.session.hook_block_hold = true;
+    agent.session.blocked_prompt = Some(crate::app::agent::BlockedPromptContext {
+        row_id,
+        hook_name: Some("global/block-hihi:user_prompt_submit[0].hooks[0]".into()),
+        reason: Some("it contains 'hihi'".into()),
+        was_combined: false,
+    });
+    row_id
+}
+
+/// The next composer submit is a new turn. The hook-blocked row must not be that turn.
+#[test]
+fn v100_x09_next_prompt_does_not_send_blocked_text() {
+    crate::appearance::cache::set_combine_queued_prompts(false);
+    let blocked = "deploy hihi to prod";
+    let next = "ship the patch";
+    let mut app = test_app_with_agent();
+    arm_hook_blocked_row(&mut app, blocked);
+    let effects = dispatch_send_prompt_inner(&mut app, next.into(), true, false, false);
+    let sent = sent_model_texts(&effects);
+    assert!(
+        sent.iter().all(|text| !text.contains("hihi")),
+        "the blocked prompt must not be the next model send, got {sent:?}"
+    );
+    assert_eq!(sent, vec![next.to_string()]);
+    let agent = app.agents.get(&AgentId(0)).unwrap();
+    let queued: Vec<&str> = agent
+        .session
+        .pending_prompts
+        .iter()
+        .map(|prompt| prompt.text.as_str())
+        .collect();
+    assert!(
+        queued.iter().all(|text| !text.contains("hihi")),
+        "the blocked row must not stay queued for a later drain, got {queued:?}"
+    );
+    assert!(!agent.session.hook_block_hold);
+    assert!(agent.question_view.is_none());
+}
+
+/// The blocked-prompt card stashes the composer. A later submit still sends the new text and puts that draft back.
+#[test]
+fn v100_x09_next_prompt_restores_the_card_draft() {
+    use crate::views::question_view::{LocalQuestionKind, QuestionViewState};
+    use xai_grok_tools::implementations::grok_build::ask_user_question::{
+        Question, QuestionOption,
+    };
+
+    crate::appearance::cache::set_combine_queued_prompts(false);
+    let next = "ship the patch";
+    let mut app = test_app_with_agent();
+    let row_id = arm_hook_blocked_row(&mut app, "deploy hihi to prod");
+    {
+        let agent = app.agents.get_mut(&AgentId(0)).unwrap();
+        agent.prompt.set_text("draft behind the card");
+        let stashed = agent.prompt.stash();
+        agent.prompt.set_text("");
+        agent.question_view = Some(
+            QuestionViewState::new(
+                format!("prompt-blocked-{row_id}"),
+                vec![Question {
+                    question: "Prompt blocked by a hook".into(),
+                    id: None,
+                    options: vec![QuestionOption {
+                        label: "Resend".into(),
+                        description: "Send it unchanged.".into(),
+                        preview: Some("deploy hihi to prod".into()),
+                        id: None,
+                    }],
+                    multi_select: Some(false),
+                }],
+                stashed,
+            )
+            .with_local_kind(LocalQuestionKind::PromptBlocked { row_id })
+            .with_no_freeform(),
+        );
+    }
+    let effects = dispatch_send_prompt_inner(&mut app, next.into(), true, false, false);
+    assert_eq!(sent_model_texts(&effects), vec![next.to_string()]);
+    let agent = app.agents.get(&AgentId(0)).unwrap();
+    assert!(
+        agent.question_view.is_none(),
+        "the card closes with the row"
+    );
+    assert_eq!(agent.prompt.text(), "draft behind the card");
+}
+
+/// A bash submit is a new turn too. It must not drain the blocked prompt first.
+#[test]
+fn v100_x09_bash_does_not_send_blocked_text() {
+    crate::appearance::cache::set_combine_queued_prompts(false);
+    let mut app = test_app_with_agent();
+    arm_hook_blocked_row(&mut app, "deploy hihi to prod");
+    let effects = super::prompt::dispatch_send_bash_command(&mut app, "echo ship".into());
+    let sent = sent_model_texts(&effects);
+    assert_eq!(sent, vec!["echo ship".to_string()]);
+}
+
+/// A follower parked behind the block resumes when the user sends something new.
+/// The blocked text stays out of that send.
+#[test]
+fn v100_x09_follower_resumes_without_blocked_text() {
+    crate::appearance::cache::set_combine_queued_prompts(false);
+    let blocked = "deploy hihi to prod";
+    let follower = "queued follower";
+    let next = "ship the patch";
+    let mut app = test_app_with_agent();
+    arm_hook_blocked_row(&mut app, blocked);
+    app.agents
+        .get_mut(&AgentId(0))
+        .unwrap()
+        .session
+        .enqueue_prompt(follower.into());
+    let effects = dispatch_send_prompt_inner(&mut app, next.into(), true, false, false);
+    let sent = sent_model_texts(&effects);
+    assert_eq!(
+        sent,
+        vec![follower.to_string()],
+        "the parked follower is the next turn"
+    );
+    assert!(
+        sent.iter().all(|text| !text.contains("hihi")),
+        "the blocked prompt must not ride along, got {sent:?}"
+    );
+    let queued: Vec<&str> = app
+        .agents
+        .get(&AgentId(0))
+        .unwrap()
+        .session
+        .pending_prompts
+        .iter()
+        .map(|prompt| prompt.text.as_str())
+        .collect();
+    assert_eq!(queued, vec![next]);
+}
+
+/// Resend is the card's explicit send. It still delivers the blocked row.
+#[test]
+fn v100_x09_resend_still_sends_blocked_text() {
+    crate::appearance::cache::set_combine_queued_prompts(false);
+    let blocked = "deploy hihi to prod";
+    let mut app = test_app_with_agent();
+    let row_id = arm_hook_blocked_row(&mut app, blocked);
+    let effects = dispatch(
+        Action::PromptBlockAnswered {
+            row_id,
+            choice: crate::app::actions::PromptBlockChoice::Resend,
+        },
+        &mut app,
+    );
+    assert_eq!(sent_model_texts(&effects), vec![blocked.to_string()]);
+}
+
+/// Saving the blocked row is the card's Edit resolution. The fixed text is what drains.
+#[test]
+fn v100_x09_edited_blocked_row_still_sends() {
+    crate::appearance::cache::set_combine_queued_prompts(false);
+    let mut app = test_app_with_agent();
+    let row_id = arm_hook_blocked_row(&mut app, "deploy hihi to prod");
+    {
+        let agent = app.agents.get_mut(&AgentId(0)).unwrap();
+        agent.enter_queue_edit(row_id, false, None);
+        agent.prompt.set_text("deploy to prod (fixed)");
+        let outcome = agent.save_edited_queued_row(row_id, None, true);
+        assert!(
+            matches!(
+                outcome,
+                crate::app::app_view::InputOutcome::Action(Action::DrainQueue)
+            ),
+            "saving the blocked row resends it, got {outcome:?}"
+        );
+    }
+    let effects = dispatch(Action::DrainQueue, &mut app);
+    assert_eq!(
+        sent_model_texts(&effects),
+        vec!["deploy to prod (fixed)".to_string()]
+    );
+}
 use crate::slash::commands::fork::ForkArgs;
 fn fork_args(worktree_override: Option<bool>, directive: Option<&str>) -> ForkArgs {
     ForkArgs {

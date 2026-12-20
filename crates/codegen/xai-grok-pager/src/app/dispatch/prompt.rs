@@ -714,6 +714,8 @@ pub(super) fn dispatch_send_prompt_submission(
     literal: bool,
     is_follow_up: bool,
 ) -> Vec<Effect> {
+    // Composer draft the blocked-prompt card was holding. Restored after this submit clears the composer.
+    let mut blocked_card_draft = None;
     // Submitting is a fresh intent that retires any pending double-press
     // The AppView pending-action check only resets on KEY events
     // A submit with no intervening key (mouse send, `SubmitFollowUp`, `RevisePlan`, `SendSlashCommandPreservingDraft`) would otherwise leave a stale pending action
@@ -1221,6 +1223,7 @@ pub(super) fn dispatch_send_prompt_submission(
         // Reaching here means the command queued or passed text through, a real submission
         // Local-UI commands returned above and must keep the hook-block hold
         agent.credit_limit_stashed_prompt = None;
+        blocked_card_draft = agent.drop_blocked_prompt_for_new_submission();
         agent.release_hook_block_hold();
         let mut untaken = attach_prompt_state_to_last_queued(
             agent,
@@ -1246,6 +1249,7 @@ pub(super) fn dispatch_send_prompt_submission(
         // Server-authoritative immediate send (plain prompt only)
         // The agent appends it to its authoritative `pending_inputs` (turn starts never overlap) and drives the drain via `x.ai/queue/changed`
         // So the chips are cleared ONLY when the suggestion actually sends or enqueues
+        blocked_card_draft = agent.drop_blocked_prompt_for_new_submission();
         agent.release_hook_block_hold();
         if is_follow_up && agent.session.session_id.is_some() {
             agent.clear_follow_ups();
@@ -1296,6 +1300,7 @@ pub(super) fn dispatch_send_prompt_submission(
                 agent.prompt.set_text("");
                 agent.note_draft_consumed();
             }
+            agent.restore_blocked_card_draft(blocked_card_draft.take());
             // A new prompt is taking over (same contract as the immediate-send branch below)
             agent.clear_follow_ups();
             effects.extend(interject::dispatch_send_prompt_now(
@@ -1329,6 +1334,7 @@ pub(super) fn dispatch_send_prompt_submission(
                 agent.note_draft_consumed();
                 agent.record_prompt_in_history(&text);
             }
+            agent.restore_blocked_card_draft(blocked_card_draft.take());
 
             // A new prompt is taking over: the previous response's follow-up chips must not linger into it
             // This immediate-send path returns early, so it must clear them here too (notably a chip click, which submits while a turn is running)
@@ -1405,6 +1411,7 @@ pub(super) fn dispatch_send_prompt_submission(
         if consume_input && !recorded_as_command {
             agent.record_prompt_in_history(&text);
         }
+        agent.restore_blocked_card_draft(blocked_card_draft.take());
         maybe_drain_queue(agent, &mut app.pending_image_notices)
     };
     effects.extend(drain.effects);
@@ -1438,6 +1445,7 @@ pub(super) fn dispatch_send_bash_command(app: &mut AppView, command: String) -> 
     };
     // Submitting a bash command retires any edit-contextual ephemeral tip.
     agent.ephemeral_tip.clear_on_submit();
+    let blocked_card_draft = agent.drop_blocked_prompt_for_new_submission();
     agent.release_hook_block_hold();
 
     agent.record_prompt_in_history(&crate::app::agent_view::prompt_history_text(
@@ -1474,6 +1482,7 @@ pub(super) fn dispatch_send_bash_command(app: &mut AppView, command: String) -> 
         agent.note_self_originated_prompt(&prompt_id);
         agent.prompt.set_text("");
         agent.note_draft_consumed();
+        agent.restore_blocked_card_draft(blocked_card_draft);
 
         let sid_str = session_id.0.to_string();
         push_server_queue_echo(app, agent_id, &sid_str, &prompt_id, &command, "bash");
@@ -1493,6 +1502,7 @@ pub(super) fn dispatch_send_bash_command(app: &mut AppView, command: String) -> 
     agent.session.enqueue_bash_command(command.clone());
     agent.prompt.set_text("");
     agent.note_draft_consumed();
+    agent.restore_blocked_card_draft(blocked_card_draft);
 
     let drain = maybe_drain_queue(agent, &mut app.pending_image_notices);
     note_peek_page_flip(app, id, drain.page_flip_entry);
