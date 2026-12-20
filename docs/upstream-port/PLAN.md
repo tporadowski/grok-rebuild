@@ -56,6 +56,12 @@ Never decompile the official `grok` binary and never paste recovered pseudocode 
 
 Append new entries as `D-019`, `D-020`, and so on. Do not renumber.
 
+### D-395 — A header tool list is not a source this tree has
+
+`v99-x03`. Official 1.0.98 and 1.0.99 both accept a hidden `--header` / `-H` value shaped `Name: Value`. With `-p`, `--print`, or `--prompt-file`, both binaries exit 1 before sign-in: `--header is only supported when the session runs on the daemon`. `--version` accepts the flag and does not name a tool-list header. `--leader`, `--no-leader`, and `GROK_DAEMON` / `GROK_SESSION_DAEMON` / `GROK_ON_DAEMON` / `GROK_USE_DAEMON` do not enable that daemon. `grok agent` rejects `--header`.
+
+This tree has no root `--header`. `is_daemon_session_row` is always false. MCP `headers_helper` stays deferred (`v88-f02`, D-328; `v94-x10`, D-357). Agent frontmatter `tools` / `disallowedTools` is a different list: `--tools` and `--disallowed-tools` replace it through `CliAgentOverrides::apply_to_definition` for both the headless session and the interactive session (`apply_interactive_tool_flags`). `joined_cli_tools` joins repeated flags on both paths. Nothing in that path reads an HTTP header as a tool list, and official `-p`'s `startupHints.printRun` is not a field here. The note does not name the header or the merge, so this row does not invent one.
+
 ### D-394 — MCP sign-in uses Grok's client metadata document when the server asks for one
 
 `v99-x01`. When authorization-server metadata sets `client_id_metadata_document_supported` and the server has no configured `oauth_client_id`, sign-in uses `https://grok.com/oauth/mcp-client.json` as the `client_id` and binds `http://127.0.0.1:8787/callback`, the loopback redirect that document lists. A pre-registered `oauth_client_id` still wins. A server that does not advertise the flag still uses dynamic client registration and an ephemeral loopback port. If port 8787 is busy and the server also advertises `registration_endpoint`, sign-in falls back to dynamic registration. If 8787 is busy and that is the only registration method, sign-in reports that the published redirect port is in use.
@@ -1736,7 +1742,7 @@ Refresh these numbers at the end of a session.
 
 Catalog rows: 1287. Pending: 255. Skipped: 10. Done: 799. Already: 124. Deferred: 99.
 
-**Next:** `v99-x03`.
+**Next:** `v99-x05`.
 
 ## Waves
 
@@ -2903,7 +2909,7 @@ id | status | wave | kind | flag | covered | note
 - v96-x01 | done | W14 | Bug Fixes |  |  | **Subagent activity labels** match the wording shown in the turn status row.
 - v97-f03 | done | W14 | Features |  |  | **Auto theme** now respects more terminal and editor environment variables for light/dark detection.
 - v97-f08 | done | W14 | Features |  |  | **Shell integration** can start without the welcome card and exit once a turn has finished.
-- v99-x03 | pending | W14 | Bug Fixes |  |  | **Tool lists from flags and headers** now combine the same way with `-p` as without it.
+- v99-x03 | deferred | W14 | Bug Fixes |  |  | **Tool lists from flags and headers** now combine the same way with `-p` as without it.
 - v99-x05 | pending | W14 | Bug Fixes |  |  | **Prompts with attachments** now replay their blocks in the original order after a session reload.
 - v99-x06 | deferred | W14 | Bug Fixes |  |  | **Startup errors** from the background service now give clearer messages when the log tail has no readable lines.
 - v99-x07 | pending | W14 | Bug Fixes |  |  | **A reconnect** no longer leaves a "Subscription upgraded... Retrying" line when the message was not sent.
