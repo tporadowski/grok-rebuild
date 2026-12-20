@@ -185,6 +185,8 @@ pub fn classify_install_error(err: &anyhow::Error) -> CliUpdateErrorKind {
             SmokeTestFailure::Timeout => CliUpdateErrorKind::SmokeTimeout,
             SmokeTestFailure::Spawn(_) => CliUpdateErrorKind::SmokeSpawn,
             SmokeTestFailure::NonZero { .. } => CliUpdateErrorKind::SmokeNonzero,
+            // The binary exited 0; this is not a spawn/timeout/nonzero smoke failure.
+            SmokeTestFailure::WrongVersion { .. } => CliUpdateErrorKind::Other,
         };
     }
     match err.downcast_ref::<InstallPhaseError>() {
@@ -1714,6 +1716,11 @@ enum SmokeTestFailure {
     Spawn(String),
     #[error("{}", nonzero_message(status, stderr))]
     NonZero { status: String, stderr: String },
+    #[error(
+        "downloaded binary reports version {reported}, not {expected}.\n\
+         Your current version is unchanged."
+    )]
+    WrongVersion { reported: String, expected: String },
 }
 
 /// `--version` exited nonzero; include stderr only when there is any.
@@ -1768,23 +1775,47 @@ pub(crate) async fn probe_version(
     Err(VersionProbeError::Spawn(last_spawn))
 }
 
-async fn smoke_test_binary(binary_path: &std::path::Path) -> Result<(), SmokeTestFailure> {
+/// First semver token in `--version` stdout. Empty output, a `v` prefix, trailing
+/// punctuation, and tokens that are not themselves a version are not a report.
+fn reported_cli_version(stdout: &str) -> Option<String> {
+    stdout.split_whitespace().find_map(|token| {
+        semver::Version::parse(token)
+            .ok()
+            .map(|_| token.to_string())
+    })
+}
+
+async fn smoke_test_binary(
+    binary_path: &std::path::Path,
+    expected_version: &str,
+) -> Result<(), SmokeTestFailure> {
     let output = probe_version(binary_path)
         .await
         .map_err(|error| match error {
             VersionProbeError::Timeout => SmokeTestFailure::Timeout,
             VersionProbeError::Spawn(message) => SmokeTestFailure::Spawn(message),
         })?;
-    if output.status.success() {
-        return Ok(());
+    if !output.status.success() {
+        let status = output
+            .status
+            .code()
+            .map(|c| c.to_string())
+            .unwrap_or_else(|| output.status.to_string());
+        let stderr = truncate_err(&String::from_utf8_lossy(&output.stderr), 400);
+        return Err(SmokeTestFailure::NonZero { status, stderr });
     }
-    let status = output
-        .status
-        .code()
-        .map(|c| c.to_string())
-        .unwrap_or_else(|| output.status.to_string());
-    let stderr = truncate_err(&String::from_utf8_lossy(&output.stderr), 400);
-    Err(SmokeTestFailure::NonZero { status, stderr })
+    // A quiet successful --version still installs. Only a parsed version that
+    // differs from the downloaded release is refused.
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    if let Some(reported) = reported_cli_version(&stdout)
+        && reported != expected_version
+    {
+        return Err(SmokeTestFailure::WrongVersion {
+            reported,
+            expected: expected_version.to_string(),
+        });
+    }
+    Ok(())
 }
 
 /// Test-only entry point: same as [`install_internal`] but reads from `gcs_base_url` instead of the hardcoded GCS bucket.
@@ -1882,7 +1913,7 @@ async fn download_verified_from_base(
         elapsed_ms = tracing::field::Empty,
     ));
     let smoke_started = Instant::now();
-    let smoke_result = smoke_test_binary(&staged.download_to).await;
+    let smoke_result = smoke_test_binary(&staged.download_to, &version).await;
     smoke_span
         .span()
         .record("elapsed_ms", smoke_started.elapsed().as_millis() as i64);

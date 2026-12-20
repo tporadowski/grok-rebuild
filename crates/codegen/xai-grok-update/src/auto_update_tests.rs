@@ -1253,6 +1253,57 @@ fn test_smoke_test_failure_messages_distinguish_causes() {
     .to_string();
     assert!(nz.contains("exited 137"), "{nz}");
     assert!(nz.contains("stderr: killed"), "{nz}");
+    let wrong = SmokeTestFailure::WrongVersion {
+        reported: "9.9.9".into(),
+        expected: "1.0.50".into(),
+    }
+    .to_string();
+    assert_eq!(
+        wrong,
+        "downloaded binary reports version 9.9.9, not 1.0.50.\nYour current version is unchanged."
+    );
+}
+
+#[test]
+fn reported_cli_version_is_the_first_semver_token() {
+    let cases: &[(&str, Option<&str>)] = &[
+        ("", None),
+        ("hello\n", None),
+        ("grok 9.9.9 (deadbeefdead) [stable]\n", Some("9.9.9")),
+        ("9.9.9\n", Some("9.9.9")),
+        ("grok v9.9.9 (x) [stable]\n", None),
+        ("grok 1.0.64\n", Some("1.0.64")),
+        ("noise\ngrok 9.9.9 (x) [stable]\n", Some("9.9.9")),
+        (
+            "grok 1.0.66 (x) [stable]\ngrok 9.9.9 (y) [stable]\n",
+            Some("1.0.66"),
+        ),
+        ("grok 1.0.67-alpha.1 (x) [alpha]\n", Some("1.0.67-alpha.1")),
+        ("Grok 9.9.9 (x) [stable]\n", Some("9.9.9")),
+        ("grok 1.0.710 (x) [stable]\n", Some("1.0.710")),
+        ("  grok   9.9.9 (x) [stable]\n", Some("9.9.9")),
+        ("grok 1.0.72+build.5 (x) [stable]\n", Some("1.0.72+build.5")),
+        ("prefix grok 9.9.9 (x) [stable]\n", Some("9.9.9")),
+        ("foo1.2.3bar\n", None),
+        ("(9.9.9)\n", None),
+        ("grok 9.9.9,\n", None),
+        ("build 2026\ngrok 1.0.85 (z) [stable]\n", Some("1.0.85")),
+        (
+            "grok 9.9.9 (x) [stable]\ngrok 1.0.80 (y) [stable]\n",
+            Some("9.9.9"),
+        ),
+        (
+            "grok 8.8.8 (x) [stable]\ngrok 9.9.9 (y) [stable]\n",
+            Some("8.8.8"),
+        ),
+    ];
+    for (stdout, expected) in cases {
+        assert_eq!(
+            reported_cli_version(stdout).as_deref(),
+            *expected,
+            "{stdout:?}"
+        );
+    }
 }
 
 #[test]
@@ -1291,6 +1342,13 @@ fn test_classify_install_error() {
                 stderr: String::new(),
             },
             CliUpdateErrorKind::SmokeNonzero,
+        ),
+        (
+            SmokeTestFailure::WrongVersion {
+                reported: "9.9.9".into(),
+                expected: "1.0.50".into(),
+            },
+            CliUpdateErrorKind::Other,
         ),
     ] {
         assert_eq!(classify_install_error(&smoke.into()), expected);

@@ -1652,7 +1652,7 @@ Refresh these numbers at the end of a session.
 
 Catalog rows: 1287. Pending: 287. Skipped: 10. Done: 769. Already: 122. Deferred: 99.
 
-**Next:** `v97-x09`.
+**Next:** `v97-x10`.
 
 ## Waves
 
@@ -2718,7 +2718,7 @@ id | status | wave | kind | flag | covered | note
 - v97-f11 | done | W13 | Features |  |  | **`grok install <version>`** now works as an alias for `grok update --version <version>`.
 - v97-x03 | done | W13 | Bug Fixes |  |  | **Long option labels** on the sign-in screen now wrap onto a second line.
 - v97-x08 | done | W13 | Bug Fixes |  |  | **grok update** now explains how to fix the error when npm is missing from PATH.
-- v97-x09 | pending | W13 | Bug Fixes |  |  | **grok update** now refuses a download if the binary reports the wrong version.
+- v97-x09 | done | W13 | Bug Fixes |  |  | **grok update** now refuses a download if the binary reports the wrong version.
 - v97-x10 | pending | W13 | Bug Fixes |  |  | **Automatic updates** no longer get permanently stuck after downloading a build that reports the wrong version.
 - v98-x03 | pending | W13 | Bug Fixes |  |  | **grok update** now shows a clearer message when it cannot write its files.
 - v98-x04 | pending | W13 | Bug Fixes |  |  | **grok update** now shows a clearer message when the update server cannot be reached.

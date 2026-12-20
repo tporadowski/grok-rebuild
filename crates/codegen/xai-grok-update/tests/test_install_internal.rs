@@ -599,6 +599,87 @@ async fn install_internal_from_bases_does_not_fallback_on_smoke_failure() {
 
 #[tokio::test]
 #[serial]
+async fn install_internal_refuses_a_binary_that_reports_the_wrong_version() {
+    let _ = test_home();
+    reset_home();
+    let platform = host_platform();
+    let home = test_home();
+    let downloads = home.join("downloads");
+    std::fs::create_dir_all(&downloads).unwrap();
+    let prev_name = format!("grok-0.1.181-{platform}");
+    let prev = downloads.join(&prev_name);
+    let prev_bytes = b"#!/bin/sh\nexit 0\n";
+    std::fs::write(&prev, prev_bytes).unwrap();
+    let bin = home.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let prev_rel = format!("../downloads/{prev_name}");
+    std::os::unix::fs::symlink(&prev_rel, bin.join("grok")).unwrap();
+    std::os::unix::fs::symlink(&prev_rel, bin.join("agent")).unwrap();
+
+    let wrong = "#!/bin/sh\nprintf '%s\\n' 'grok 9.9.9 (deadbeefdead) [stable]'\nexit 0\n";
+    let primary = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path(format!("/grok-0.1.182-{platform}")))
+        .respond_with(ResponseTemplate::new(200).set_body_string(wrong))
+        .mount(&primary)
+        .await;
+    let fallback = MockServer::start().await;
+    let cfg = make_config("stable");
+    let err = install_internal_from_bases(
+        Some("0.1.182"),
+        &cfg,
+        &[primary.uri().as_str(), fallback.uri().as_str()],
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(
+        format!("{err:#}"),
+        "downloaded binary reports version 9.9.9, not 0.1.182.\nYour current version is unchanged."
+    );
+    assert_eq!(classify_install_error(&err), CliUpdateErrorKind::Other);
+    assert!(
+        fallback.received_requests().await.unwrap().is_empty(),
+        "a wrong reported version must not try another base"
+    );
+    assert_eq!(
+        std::fs::read_link(bin.join("grok")).unwrap(),
+        std::path::PathBuf::from(&prev_rel)
+    );
+    assert_eq!(
+        std::fs::read_link(bin.join("agent")).unwrap(),
+        std::path::PathBuf::from(&prev_rel)
+    );
+    assert_eq!(std::fs::read(&prev).unwrap(), prev_bytes);
+    assert!(
+        !downloads
+            .join(format!("grok-0.1.182-{platform}"))
+            .exists(),
+        "rejected download must not stay active"
+    );
+
+    let good = "#!/bin/sh\nprintf '%s\\n' 'grok 0.1.182 (abc123def456) [stable]'\nexit 0\n";
+    let ok_server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path(format!("/grok-0.1.182-{platform}")))
+        .respond_with(ResponseTemplate::new(200).set_body_string(good))
+        .mount(&ok_server)
+        .await;
+    install_internal_from_base(Some("0.1.182"), &cfg, &ok_server.uri())
+        .await
+        .expect("a binary that reports the downloaded version installs");
+    let new_name = format!("grok-0.1.182-{platform}");
+    assert_eq!(
+        std::fs::read_link(bin.join("grok"))
+            .unwrap()
+            .file_name()
+            .unwrap(),
+        new_name.as_str()
+    );
+    assert_eq!(std::fs::read(downloads.join(&new_name)).unwrap(), good.as_bytes());
+}
+
+#[tokio::test]
+#[serial]
 async fn install_internal_from_bases_uses_primary_when_it_works() {
     // Both bases work; the install must use the primary (first one) and never touch the fallback
     // Verified by tearing down the fallback server immediately after configuration; if the install reached for it, the request would fail
