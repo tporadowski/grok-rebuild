@@ -56,6 +56,18 @@ Never decompile the official `grok` binary and never paste recovered pseudocode 
 
 Append new entries as `D-019`, `D-020`, and so on. Do not renumber.
 
+### D-417 — Large-attachment fork has no size error that reaches the UI
+
+`v101-x08`. Forking creates the child directory in `create_session_dir_owner_only` before the copy returns. The following load uses `acp_send_bounded` (180s). Headless reports the same order: the fork id is already known, then the load error is reported. That is the UI failure the note describes, and it needs a call that fails because the attachments are large.
+
+The copy path drops or strips oversized bytes and still returns success. `copy_updates_streaming` discards a line past 64 MiB. A torn line is skipped. `strip_invalid_images` replaces a data URI over 20 MiB decoded and still returns the items. Chat history is read with `usize::MAX`, so the byte and item caps stay open. Checkpoints and sidecars copy as files or are skipped. `copy_session_dir_to_memory` warns on a read error and still returns the snapshot.
+
+Replay of an image `session/update` goes through `forward_raw_replay_line`, `JsonRpcMessage::wrap`, and `write_message` of `ServerMessage::Acp`. `replayed_pager_image_stays_inside_the_leader_frame` measures that path. Base64 grows one byte on the updates line and one byte in the leader frame. For this notification the frame is 163 bytes longer than the disk line. A pager image stops at 50_000_000 raw bytes (`MAX_SEND_BYTES`). That base64 frame is 66,667,260 bytes. The leader cap is 67,108,864, so the image fits with 441,604 bytes of room. A kept updates line of the full 64 MiB frames 163 bytes over the cap. The pager image's room is larger than that overflow, so `write_outbound` breaking on `MessageTooLarge` does not fire for an image this tree will send.
+
+The 8 MiB simplex write waits while its buffer is full. The response reader runs on its own task. The ACP line cap and the leader frame cap are both 64 MiB. The 32 KiB fitter applies to `x.ai/task_completed`. `replay_leaves_other_oversized_records_alone` still forwards every other record. A file over 5_000 tokens is stored under `pasted/` or `attachments/` instead of one ACP line. Worktree image retention stays `v101-x05`. The same-directory copy of image chunks stays `v100-x03`.
+
+Searched the fork copy, chat-history load, replay, the leader frame, the pager session-load timeout, and the image send cap. An attachment this tree stores does not take one of those paths into a UI error.
+
 ### D-416 — A held rewind stays on its row after reconnect
 
 `v101-x04`. A rewind that is already open stays open across a reconnect. It stores a prompt index. A full replay replaces the transcript, and follow then highlights the last reply and scrolls to the bottom. That leaves the rewind's row unselected, or off the page.
@@ -1892,7 +1904,7 @@ Refresh these numbers at the end of a session.
 
 Catalog rows: 1287. Pending: 227. Skipped: 10. Done: 815. Already: 131. Deferred: 104.
 
-**Next:** `v101-x08`.
+**Next:** `v101-x05`.
 
 ## Waves
 
@@ -2840,7 +2852,7 @@ id | status | wave | kind | flag | covered | note
 - v101-x01 | done | W2 | Bug Fixes |  |  | **`/context` in Grok Build 2.0** lists the AGENTS.md and project rules files the session loaded.
 - v101-x02 | done | W2 | Bug Fixes |  |  | **A queued prompt in Grok Build 2.0** opens on its own page when its turn starts, with that prompt at the top.
 - v101-x04 | done | W2 | Bug Fixes |  |  | **After a reconnect in Grok Build 2.0, a held rewind** no longer leaves the wrong row selected or off the page.
-- v101-x08 | pending | W2 | Bug Fixes |  |  | **Forking a session with very large attachments in Grok Build 2.0** no longer fails in the UI while the fork is still created.
+- v101-x08 | deferred | W2 | Bug Fixes |  |  | **Forking a session with very large attachments in Grok Build 2.0** no longer fails in the UI while the fork is still created.
 - v102-x02 | pending | W2 | Bug Fixes |  |  | **Send Now during a running goal in Grok Build 2.0** drops a recap that would leave that message out.
 - v102-x03 | pending | W2 | Bug Fixes |  |  | **`/context` in Grok Build 2.0** updates its turn count after a rewind even when that rewind's turn start was not shown.
 - v102-x04 | pending | W2 | Bug Fixes |  |  | **A failed start in Grok Build 2.0** no longer repeats the same system error twice.

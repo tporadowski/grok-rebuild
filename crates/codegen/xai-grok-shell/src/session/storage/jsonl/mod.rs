@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 use xai_chat_state::StrictAppendAck;
 use xai_grok_workspace::session::file_state::RewindPoint;
 mod copy;
+pub(crate) use copy::MAX_UPDATE_LINE_BYTES;
 #[derive(Clone)]
 enum SessionDirMode {
     FromRoot(PathBuf),

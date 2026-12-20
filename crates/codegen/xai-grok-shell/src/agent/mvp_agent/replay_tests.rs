@@ -292,6 +292,132 @@ fn next_ext_notification_params(
         .map(|(_, params)| params)
 }
 
+struct ImageWireSizes {
+    disk: usize,
+    frame: usize,
+}
+
+/// A pager image stops at 50_000_000 raw bytes. Replay frames that image through the same
+/// `session/update` path a fork load uses, and the leader frame stays under its cap.
+/// Base64 grows one byte on the updates line and one byte in the frame. The copy keeps a line
+/// up to [`crate::session::storage::jsonl::MAX_UPDATE_LINE_BYTES`]; the extra frame bytes on
+/// that full line are smaller than the slack under a max pager image.
+#[tokio::test]
+async fn replayed_pager_image_stays_inside_the_leader_frame() {
+    let small = replayed_image_wire_sizes(100).await;
+    let larger = replayed_image_wire_sizes(1_100).await;
+    assert_eq!(
+        larger.disk - small.disk,
+        1_000,
+        "disk line must grow one byte per base64 byte"
+    );
+    assert_eq!(
+        larger.frame - small.frame,
+        1_000,
+        "leader frame must grow one byte per base64 byte"
+    );
+    let disk_fixed = small.disk - 100;
+    let frame_fixed = small.frame - 100;
+    // 4 * ceil(50_000_000 / 3). `prompt_images::MAX_SEND_BYTES` refuses a larger image.
+    let pager_max_base64 = 4 * 50_000_000usize.div_ceil(3);
+    let pager_max_frame = frame_fixed + pager_max_base64;
+    let cap = crate::leader::protocol::MAX_MESSAGE_SIZE as usize;
+    assert!(
+        pager_max_frame <= cap,
+        "a max pager image frames to {pager_max_frame} bytes (fixed overhead {frame_fixed})"
+    );
+    let growth = frame_fixed as isize - disk_fixed as isize;
+    let kept_line_frame =
+        (crate::session::storage::jsonl::MAX_UPDATE_LINE_BYTES as isize + growth) as usize;
+    let pager_slack = cap - pager_max_frame;
+    let kept_overflow = kept_line_frame.saturating_sub(cap);
+    assert!(
+        pager_slack > kept_overflow,
+        "pager-max frame slack is {pager_slack} bytes; a full updates line frames {kept_overflow} bytes past the leader cap"
+    );
+}
+
+async fn replayed_image_wire_sizes(data_len: usize) -> ImageWireSizes {
+    use std::sync::Arc;
+
+    use agent_client_protocol::{
+        AgentNotification, AgentSide, ClientSide, JsonRpcMessage, Notification, OutgoingMessage,
+    };
+
+    let data = "A".repeat(data_len);
+    let image = acp::ImageContent::new(data, "image/png")
+        .uri("file:///tmp/shot.png")
+        .meta(crate::session::placeholder_images::display_number_meta(1));
+    let mut chunk_meta = serde_json::Map::new();
+    chunk_meta.insert("modelId".into(), serde_json::json!("grok-4"));
+    chunk_meta.insert("promptIndex".into(), serde_json::json!(3));
+    let stored = acp::SessionNotification::new(
+        acp::SessionId::new("01234567-89ab-cdef-0123-456789abcdef"),
+        acp::SessionUpdate::UserMessageChunk(
+            acp::ContentChunk::new(acp::ContentBlock::Image(image)).meta(Some(chunk_meta)),
+        ),
+    )
+    .meta(
+        serde_json::json!({
+            "eventId": "01234567-89ab-cdef-0123-456789abcdef-1",
+            "agentTimestampMs": 1_700_000_000_000i64,
+        })
+        .as_object()
+        .cloned(),
+    );
+    let envelope = crate::session::storage::SessionUpdateEnvelope::from_update(
+        &crate::session::storage::SessionUpdate::Acp(Box::new(stored)),
+    )
+    .expect("disk envelope");
+    let disk = serde_json::to_vec(&envelope).expect("disk json");
+    let line = std::str::from_utf8(&disk).expect("disk utf-8");
+
+    let (agent, mut rx) = build_agent_with_gateway();
+    let persist = serde_json::json!({ "cwd": "/tmp/work" });
+    let target = serde_json::json!(7u64);
+    agent.forward_raw_replay_line(
+        line,
+        Some(&persist),
+        Some(&target),
+        true,
+        &mut crate::session::storage::ReplayToolCollapser::new(),
+    );
+    let replayed = match rx.try_recv() {
+        Ok(AcpClientMessage::SessionNotification(args)) => args.request,
+        other => panic!("replay must forward the image chunk, got {other:?}"),
+    };
+    assert!(
+        replayed.meta.as_ref().is_some_and(|meta| {
+            meta.get("isReplay").and_then(|v| v.as_bool()) == Some(true)
+                && meta.get("x.ai/leaderClientId").and_then(|v| v.as_u64()) == Some(7)
+        }),
+        "load replay stamps isReplay and the leader client id"
+    );
+
+    let message = OutgoingMessage::<AgentSide, ClientSide>::Notification(Notification {
+        method: Arc::<str>::from(acp::CLIENT_METHOD_NAMES.session_update),
+        params: Some(AgentNotification::SessionNotification(replayed)),
+    });
+    let mut jsonrpc = Vec::new();
+    serde_json::to_writer(&mut jsonrpc, &JsonRpcMessage::wrap(&message)).expect("json-rpc");
+    let payload = String::from_utf8(jsonrpc).expect("json-rpc utf-8");
+    let mut framed = Vec::new();
+    crate::leader::protocol::write_message(
+        &mut framed,
+        &crate::leader::protocol::ServerMessage::Acp { payload },
+    )
+    .await
+    .expect("a small image frame is within the leader cap");
+    assert!(framed.len() >= 4, "leader frame has a length prefix");
+    let (prefix_bytes, body) = framed.split_at(4);
+    let prefix = u32::from_be_bytes(prefix_bytes.try_into().expect("length prefix is 4 bytes"));
+    assert_eq!(prefix as usize, body.len());
+    ImageWireSizes {
+        disk: disk.len(),
+        frame: prefix as usize,
+    }
+}
+
 fn drain_ext_notifications(
     rx: &mut tokio::sync::mpsc::UnboundedReceiver<AcpClientMessage>,
 ) -> Vec<(String, String)> {

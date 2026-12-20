@@ -48,7 +48,7 @@ struct CopiedUpdates {
 
 /// Anything past this cap is corruption (e.g. a tail that lost its newlines) and is discarded without being buffered.
 /// Discarded lines consume no index in either pass, unlike torn lines, which classify as [`RewindStep::Other`] and end a user run.
-const MAX_UPDATE_LINE_BYTES: usize = 64 * 1024 * 1024;
+pub(crate) const MAX_UPDATE_LINE_BYTES: usize = 64 * 1024 * 1024;
 
 /// [`for_each_jsonl_line_capped`] with the production cap.
 fn for_each_jsonl_line<R: BufRead>(
