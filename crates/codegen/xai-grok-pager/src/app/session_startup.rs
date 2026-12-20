@@ -239,6 +239,18 @@ pub struct SessionStartupFlags<'a> {
     /// True when `--worktree` is set (any label, including empty default).
     pub has_worktree: bool,
 }
+/// `--resume` with no value, and `--resume=-1`, both name the most recent session.
+pub fn resume_value_is_most_recent(value: &str) -> bool {
+    value.is_empty() || value == "-1"
+}
+/// Split a `--resume` value into an explicit id and the most-recent bit.
+/// An empty value and `-1` are that sentinel, not a session id or title.
+pub fn classify_resume_value(resume: Option<&str>) -> (Option<&str>, bool) {
+    (
+        resume.filter(|value| !resume_value_is_most_recent(value)),
+        resume.is_some_and(resume_value_is_most_recent),
+    )
+}
 /// Classify session-selection flags into a single intent (no I/O).
 pub fn session_startup_intent_from_flags(
     f: SessionStartupFlags<'_>,
@@ -1569,6 +1581,127 @@ mod tests {
                 most_recent_for_cwd: true,
             }
         );
+    }
+    /// `--resume=-1` is the most-recent sentinel, including from `grok -p`. `-2` stays a session token.
+    #[serial_test::serial(GROK_HOME)]
+    #[tokio::test]
+    async fn resume_minus_one_opens_the_newest_session() {
+        let bare = parse(&["grok", "--resume"]);
+        let minus = parse(&["grok", "--resume=-1"]);
+        assert!(minus.resume_most_recent());
+        assert_eq!(minus.session_to_resume(), None);
+        assert_eq!(
+            minus.resume_target(),
+            crate::app::cli::ResumeTarget::MostRecentForCwd
+        );
+        assert_eq!(
+            minus.session_startup_intent().unwrap(),
+            bare.session_startup_intent().unwrap()
+        );
+        let spaced = parse(&["grok", "--resume", "-1"]);
+        assert_eq!(
+            spaced.session_startup_intent().unwrap(),
+            bare.session_startup_intent().unwrap()
+        );
+        let short = parse(&["grok", "-r=-1"]);
+        assert!(short.resume_most_recent());
+        let other = parse(&["grok", "--resume=-2"]);
+        assert!(!other.resume_most_recent());
+        assert_eq!(other.session_to_resume(), Some("-2"));
+        assert!(
+            parse(&["grok", "--resume", "--no-leader"])
+                .resume_most_recent(),
+            "a following flag is still an omitted resume value"
+        );
+
+        let mut fx = crate::test_util::GrokHomeFixture::new();
+        let cwd = fx.cwd_str();
+        let older = uuid::Uuid::new_v4().to_string();
+        let newer = uuid::Uuid::new_v4().to_string();
+        fx.write_summary(
+            &cwd,
+            &older,
+            serde_json::json!({
+                "updated_at": "2026-07-01T00:00:00Z",
+                "generated_title": "older",
+            }),
+        );
+        fx.write_summary(
+            &cwd,
+            &newer,
+            serde_json::json!({
+                "updated_at": "2026-08-01T00:00:00Z",
+                "generated_title": "newer",
+            }),
+        );
+        let ctx = MaterializeCtx {
+            has_worktree: false,
+            allow_remote_restore: false,
+            chat_mode: false,
+            title_resolution: TitleResolution::Allowed,
+            restore_code: false,
+            recent_session_selection: RecentSessionSelection::Interactive,
+            restore_progress_on_stdout: false,
+        };
+        let out = materialize_startup_for_cwd(
+            ctx,
+            minus.session_startup_intent().unwrap(),
+            &cwd,
+        )
+        .await
+        .expect("--resume=-1 resumes");
+        match out {
+            MaterializedStartup::Resume { session_id, .. } => {
+                assert_eq!(session_id, newer, "the older session must stay closed")
+            }
+            other => panic!("expected Resume, got {other:?}"),
+        }
+
+        let headless = parse(&["grok", "-p", "hello", "--resume=-1"]);
+        assert!(
+            crate::headless::refuse_headless_resume(
+                true,
+                headless.resume_session.as_deref(),
+                false,
+            )
+            .is_ok(),
+            "headless --resume=-1 is a session, not a blank resume"
+        );
+        assert!(
+            crate::headless::refuse_headless_resume(true, Some(""), false).is_err(),
+            "a blank headless resume stays refused"
+        );
+        let (id, most_recent) =
+            classify_resume_value(headless.resume_session.as_deref());
+        assert!(id.is_none() && most_recent);
+        let intent = session_startup_intent_from_flags(SessionStartupFlags {
+            session_id: headless.session_id.as_deref(),
+            resume_session_id: id,
+            resume_most_recent: most_recent,
+            continue_last_session: headless.continue_last_session,
+            fork_session: headless.fork_session,
+            has_worktree: headless.worktree.is_some(),
+        })
+        .unwrap();
+        let headless_out = materialize_startup_for_cwd(
+            MaterializeCtx {
+                has_worktree: false,
+                allow_remote_restore: false,
+                chat_mode: false,
+                title_resolution: TitleResolution::Allowed,
+                restore_code: false,
+                recent_session_selection: RecentSessionSelection::Any,
+                restore_progress_on_stdout: false,
+            },
+            intent,
+            &cwd,
+        )
+        .await
+        .expect("headless --resume=-1 resumes");
+        match headless_out {
+            MaterializedStartup::Resume { session_id, .. } => assert_eq!(session_id, newer),
+            other => panic!("expected Resume, got {other:?}"),
+        }
     }
     #[test]
     fn intent_continue() {

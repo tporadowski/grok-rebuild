@@ -635,7 +635,7 @@ pub struct PagerArgs {
         conflicts_with_all = ["system_prompt", "system_prompt_file"]
     )]
     pub system_prompt_override: Option<String>,
-    /// Resume a session by ID or title, or the most recent if omitted.
+    /// Resume a session by ID or title, the most recent if omitted, or the most recent with `-1`.
     /// Non-ID values match session titles for the current directory, ignoring letter case; UUID-shaped values always mean IDs.
     /// Among duplicate titles a sole renamed match wins; otherwise the resume fails as ambiguous.
     #[arg(
@@ -644,6 +644,7 @@ pub struct PagerArgs {
         value_name = "SESSION_ID_OR_TITLE",
         num_args = 0..= 1,
         default_missing_value = "",
+        allow_negative_numbers = true,
         conflicts_with_all = ["continue_last_session"]
     )]
     pub resume_session: Option<String>,
@@ -1248,17 +1249,17 @@ impl PagerArgs {
         self.local_workspace_cwd.as_deref()
     }
     /// Get the session ID to resume, from either --resume or --load (hidden alias).
-    /// Returns `None` when `--resume` was used without a value (the empty-string sentinel).
+    /// Returns `None` when `--resume` was omitted, empty, or `-1` (the most-recent sentinels).
     /// Use [`resume_most_recent`] to detect that case.
     pub fn session_to_resume(&self) -> Option<&str> {
-        self.resume_session
-            .as_deref()
-            .or(self.load_session.as_deref())
-            .filter(|s| !s.is_empty())
+        let (resume_id, _) = crate::app::session_startup::classify_resume_value(
+            self.resume_session.as_deref(),
+        );
+        resume_id.or(self.load_session.as_deref().filter(|s| !s.is_empty()))
     }
-    /// Whether `--resume` was used without a session ID (meaning "resume most recent").
+    /// Whether `--resume` means the most recent session: no value, or `-1`.
     pub fn resume_most_recent(&self) -> bool {
-        self.resume_session.as_deref() == Some("")
+        crate::app::session_startup::classify_resume_value(self.resume_session.as_deref()).1
     }
     pub(crate) fn local_resume_selection(
         &self,

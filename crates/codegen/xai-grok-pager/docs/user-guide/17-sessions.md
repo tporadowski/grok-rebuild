@@ -105,7 +105,7 @@ grok --resume <session-id-or-title>
 
 A value that is not a session ID is matched against session titles for the current directory, ignoring letter case (a simple lowercase comparison) — handy after `/rename`. If several sessions share the title, a single manually renamed session wins over auto-generated duplicates; otherwise the command errors and lists the matching IDs. UUID-shaped values are always treated as session IDs, never titles. Scripts should prefer IDs.
 
-Run `grok --resume` without a value to resume the most recent session for the current directory.
+Run `grok --resume` without a value to resume the most recent session for the current directory. `--resume=-1` resumes that same session, including from `grok -p`.
 
 ### From the Welcome Screen
 

@@ -1314,8 +1314,8 @@ pub async fn run_single_turn(
         false,
     );
     use crate::app::session_startup::{self, MaterializedStartup, SessionStartupFlags};
-    let has_resume_id = options.resume.as_deref().filter(|s| !s.is_empty());
-    let resume_most_recent = options.resume.as_deref() == Some("");
+    let (has_resume_id, resume_most_recent) =
+        crate::app::session_startup::classify_resume_value(options.resume.as_deref());
     let worktree =
         WorktreeSpec::from_cli(options.worktree.as_deref(), options.worktree_ref.as_deref());
     let intent = match session_startup::session_startup_intent_from_flags(SessionStartupFlags {
