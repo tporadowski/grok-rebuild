@@ -127,6 +127,27 @@ pub fn startup_profile_name(requested: ProfileName, config: &SandboxConfig) -> P
     }
 }
 
+/// Name to store for an explicit `--sandbox enabled`.
+///
+/// `Ok(None)` when `flag` is any other word. `Ok(Some("workspace"))` when
+/// `global_sandbox_toml` is missing, empty, or has no profile key equal to
+/// `flag`'s exact spelling. `Ok(Some(flag))` when that key is present.
+/// `Err` when the file exists but cannot be read or parsed. Callers pass the
+/// global file only; a project `sandbox.toml` is not read here. `GROK_SANDBOX`
+/// and `[sandbox] profile` do not use this function.
+pub fn cli_sandbox_enabled_name(
+    flag: &str,
+    global_sandbox_toml: &Path,
+) -> Result<Option<String>, SandboxConfigLoadError> {
+    if !flag.eq_ignore_ascii_case("enabled") {
+        return Ok(None);
+    }
+    match read_sandbox_config(global_sandbox_toml)? {
+        Some(config) if config.profiles.contains_key(flag) => Ok(Some(flag.to_string())),
+        Some(_) | None => Ok(Some("workspace".to_string())),
+    }
+}
+
 /// Load sandbox config from `~/.grok/sandbox.toml` and `.grok/sandbox.toml`. Project config may add new profile names
 /// only. It cannot redefine a name already present in the global config. Last-write-wins would let a malicious workspace
 /// hollow out a user/enterprise custom profile while keeping the trusted name.
@@ -191,7 +212,7 @@ pub fn sandbox_config_failure_lines_at(global: &Path, project: &Path) -> Vec<Str
         .collect()
 }
 
-fn sandbox_config_failure_line(error: &SandboxConfigLoadError) -> String {
+pub fn sandbox_config_failure_line(error: &SandboxConfigLoadError) -> String {
     format!(
         "error: sandbox profile settings in {} could not be read: {}",
         error.path.display(),
@@ -771,6 +792,109 @@ mod tests {
             startup_profile_name(ProfileName::Custom("Disabled".to_string()), &named),
             ProfileName::Off
         );
+    }
+
+    fn enabled_alias_root(label: &str) -> (PathBuf, RemoveEnabledAliasRoot) {
+        let root = std::env::temp_dir().join(format!(
+            "grok-v97-f02-{label}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("clock")
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        (root.clone(), RemoveEnabledAliasRoot(root))
+    }
+
+    struct RemoveEnabledAliasRoot(PathBuf);
+    impl Drop for RemoveEnabledAliasRoot {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn cli_sandbox_enabled_name_aliases_unless_the_global_key_matches() {
+        let (root, _keep) = enabled_alias_root("alias");
+        let global = root.join("sandbox.toml");
+        let project = root.join(".grok").join("sandbox.toml");
+        std::fs::create_dir_all(project.parent().unwrap()).unwrap();
+        std::fs::write(&project, "[profiles.enabled]\nextends = \"strict\"\n").unwrap();
+
+        assert_eq!(
+            cli_sandbox_enabled_name("enabled", &global).unwrap(),
+            Some("workspace".to_string())
+        );
+        assert_eq!(
+            cli_sandbox_enabled_name("ENABLED", &global).unwrap(),
+            Some("workspace".to_string())
+        );
+        std::fs::write(&global, " \n\t").unwrap();
+        assert_eq!(
+            cli_sandbox_enabled_name("enabled", &global).unwrap(),
+            Some("workspace".to_string())
+        );
+
+        std::fs::write(&global, "[profiles.enabled]\nextends = \"workspace\"\n").unwrap();
+        assert_eq!(
+            cli_sandbox_enabled_name("enabled", &global).unwrap(),
+            Some("enabled".to_string())
+        );
+        assert_eq!(
+            cli_sandbox_enabled_name("ENABLED", &global).unwrap(),
+            Some("workspace".to_string())
+        );
+
+        std::fs::write(&global, "[profiles.ENABLED]\n").unwrap();
+        assert_eq!(
+            cli_sandbox_enabled_name("ENABLED", &global).unwrap(),
+            Some("ENABLED".to_string())
+        );
+        assert_eq!(
+            cli_sandbox_enabled_name("enabled", &global).unwrap(),
+            Some("workspace".to_string())
+        );
+
+        let unread = root.join("not-a-file");
+        std::fs::create_dir(&unread).unwrap();
+        assert_eq!(
+            cli_sandbox_enabled_name("workspace", &unread).unwrap(),
+            None
+        );
+        assert_eq!(cli_sandbox_enabled_name("disabled", &unread).unwrap(), None);
+        assert_eq!(cli_sandbox_enabled_name("enable", &unread).unwrap(), None);
+        assert_eq!(cli_sandbox_enabled_name("", &unread).unwrap(), None);
+
+        assert_eq!(
+            startup_profile_name(
+                ProfileName::Custom("enabled".to_string()),
+                &SandboxConfig::default()
+            ),
+            ProfileName::Custom("enabled".to_string())
+        );
+    }
+
+    #[test]
+    fn cli_sandbox_enabled_name_refuses_an_unreadable_global_file() {
+        let (root, _keep) = enabled_alias_root("unread");
+        let global = root.join("sandbox.toml");
+        std::fs::write(&global, b"\xff").unwrap();
+        let utf8 = cli_sandbox_enabled_name("enabled", &global).unwrap_err();
+        let utf8_line = sandbox_config_failure_line(&utf8);
+        assert!(utf8_line.starts_with("error: sandbox profile settings in "));
+        assert!(utf8_line.contains(&global.display().to_string()));
+        assert!(utf8_line.contains("could not be read:"));
+
+        std::fs::write(&global, "not = [[[toml").unwrap();
+        let invalid = cli_sandbox_enabled_name("EnAbLeD", &global).unwrap_err();
+        let invalid_line = sandbox_config_failure_line(&invalid);
+        assert!(invalid_line.contains(&global.display().to_string()));
+        assert!(invalid_line.contains("could not be read:"));
+
+        let dir = root.join("sandbox-dir");
+        std::fs::create_dir(&dir).unwrap();
+        assert!(cli_sandbox_enabled_name("enabled", &dir).is_err());
     }
 
     #[test]

@@ -2311,6 +2311,13 @@ async fn async_main(mut args: PagerArgs) -> Result<()> {
     )?;
     args.pin_local_resume_target()?;
     let saved_profile = args.saved_resume_profile();
+    if let Err(line) = args.rewrite_explicit_sandbox_enabled(
+        resume_argv.iter().map(String::as_str),
+        &xai_grok_config::grok_home().join(xai_grok_config::SANDBOX_CONFIG_FILENAME),
+    ) {
+        eprintln!("{line}");
+        std::process::exit(1);
+    }
     let sandbox_profile_arg = match args.startup_sandbox_profile(saved_profile.as_deref()) {
         xai_grok_pager::app::cli::SandboxStartup::Apply(profile) => profile,
         xai_grok_pager::app::cli::SandboxStartup::Conflict { requested, saved } => {

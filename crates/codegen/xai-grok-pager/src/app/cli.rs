@@ -1,8 +1,8 @@
 pub use crate::headless::OutputFormat;
-use clap::{ArgAction, Parser, Subcommand, ValueHint};
+use clap::{ArgAction, CommandFactory, Parser, Subcommand, ValueHint};
 use clap_complete::Shell;
 use std::net::SocketAddr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 /// Top-level commands for the pager binary.
 #[derive(Debug, Clone, Subcommand)]
 pub enum Command {
@@ -1307,6 +1307,50 @@ impl PagerArgs {
         let explicit = self.sandbox.as_deref().filter(|s| !s.is_empty());
         Self::resolve_startup_sandbox(explicit, saved.map(String::from))
     }
+    /// When the command line passes `--sandbox enabled`, rewrite it to `workspace`
+    /// unless `global_sandbox_toml` defines that exact spelling as a profile.
+    /// A value that arrived only through `GROK_SANDBOX` stays as written.
+    /// An unreadable global file returns the stderr line and leaves the flag unchanged.
+    pub fn rewrite_explicit_sandbox_enabled<I, T>(
+        &mut self,
+        argv: I,
+        global_sandbox_toml: &Path,
+    ) -> Result<(), String>
+    where
+        I: IntoIterator<Item = T>,
+        T: Into<std::ffi::OsString> + Clone,
+    {
+        let Some(flag) = self
+            .sandbox
+            .clone()
+            .filter(|name| name.eq_ignore_ascii_case("enabled"))
+        else {
+            return Ok(());
+        };
+        if !Self::sandbox_set_on_command_line(argv) {
+            return Ok(());
+        }
+        match xai_grok_sandbox::cli_sandbox_enabled_name(&flag, global_sandbox_toml) {
+            Ok(Some(name)) => {
+                self.sandbox = Some(name);
+                Ok(())
+            }
+            Ok(None) => Ok(()),
+            Err(error) => Err(xai_grok_sandbox::sandbox_config_failure_line(&error)),
+        }
+    }
+    /// True when this argv set `--sandbox`, rather than leaving the field to `GROK_SANDBOX`.
+    fn sandbox_set_on_command_line<I, T>(argv: I) -> bool
+    where
+        I: IntoIterator<Item = T>,
+        T: Into<std::ffi::OsString> + Clone,
+    {
+        let mut command = <Self as CommandFactory>::command();
+        let Ok(matches) = command.try_get_matches_from(argv) else {
+            return false;
+        };
+        matches.value_source("sandbox") == Some(clap::parser::ValueSource::CommandLine)
+    }
     /// `resume_target_pinned` records the pin so materialization never re-runs local title selection.
     /// Re-selecting after the sandbox would race a concurrent rename/create.
     /// Listing failures and ambiguity are hard errors here, reported before the sandbox (fail closed).
@@ -1780,6 +1824,103 @@ mod tests {
             PagerArgs::resolve_startup_sandbox(Some("none"), Some("off".to_string())),
             Apply(Some("none".to_string()))
         );
+        assert_eq!(
+            PagerArgs::resolve_startup_sandbox(Some("enabled"), Some("workspace".to_string())),
+            Conflict {
+                requested: "enabled".to_string(),
+                saved: "workspace".to_string(),
+            }
+        );
+        assert_eq!(
+            PagerArgs::resolve_startup_sandbox(Some("enabled"), Some("enabled".to_string())),
+            Apply(Some("enabled".to_string()))
+        );
+    }
+    #[test]
+    fn explicit_sandbox_enabled_rewrites_before_resume_compare() {
+        let root = tempfile::tempdir().unwrap();
+        let global = root.path().join("sandbox.toml");
+        let project = root.path().join(".grok").join("sandbox.toml");
+        std::fs::create_dir_all(project.parent().unwrap()).unwrap();
+        std::fs::write(&project, "[profiles.enabled]\nextends = \"strict\"\n").unwrap();
+
+        let argv = ["grok", "--sandbox", "enabled"];
+        let mut args = PagerArgs::try_parse_from(argv).unwrap();
+        args.rewrite_explicit_sandbox_enabled(argv, &global).unwrap();
+        assert_eq!(args.sandbox.as_deref(), Some("workspace"));
+        assert_eq!(
+            args.startup_sandbox_profile(Some("workspace")),
+            SandboxStartup::Apply(Some("workspace".to_string()))
+        );
+        assert_eq!(
+            args.startup_sandbox_profile(Some("enabled")),
+            SandboxStartup::Conflict {
+                requested: "workspace".to_string(),
+                saved: "enabled".to_string(),
+            }
+        );
+
+        // Clap stores GROK_SANDBOX in the same field. Without the flag, that value stays.
+        let mut from_env = PagerArgs::try_parse_from(["grok"]).unwrap();
+        from_env.sandbox = Some("enabled".to_string());
+        from_env
+            .rewrite_explicit_sandbox_enabled(["grok"], &global)
+            .unwrap();
+        assert_eq!(from_env.sandbox.as_deref(), Some("enabled"));
+
+        std::fs::write(&global, "[profiles.enabled]\nextends = \"workspace\"\n").unwrap();
+        let custom_argv = ["grok", "--sandbox", "enabled"];
+        let mut custom = PagerArgs::try_parse_from(custom_argv).unwrap();
+        custom
+            .rewrite_explicit_sandbox_enabled(custom_argv, &global)
+            .unwrap();
+        assert_eq!(custom.sandbox.as_deref(), Some("enabled"));
+        assert_eq!(
+            custom.startup_sandbox_profile(Some("workspace")),
+            SandboxStartup::Conflict {
+                requested: "enabled".to_string(),
+                saved: "workspace".to_string(),
+            }
+        );
+        assert_eq!(
+            custom.startup_sandbox_profile(Some("enabled")),
+            SandboxStartup::Apply(Some("enabled".to_string()))
+        );
+
+        let spelled_argv = ["grok", "--sandbox=ENABLED"];
+        let mut spelled = PagerArgs::try_parse_from(spelled_argv).unwrap();
+        spelled
+            .rewrite_explicit_sandbox_enabled(spelled_argv, &global)
+            .unwrap();
+        assert_eq!(spelled.sandbox.as_deref(), Some("workspace"));
+
+        std::fs::write(&global, "[profiles.ENABLED]\n").unwrap();
+        let exact_argv = ["grok", "--sandbox", "ENABLED"];
+        let mut exact = PagerArgs::try_parse_from(exact_argv).unwrap();
+        exact
+            .rewrite_explicit_sandbox_enabled(exact_argv, &global)
+            .unwrap();
+        assert_eq!(exact.sandbox.as_deref(), Some("ENABLED"));
+
+        std::fs::write(&global, "not = [[[toml").unwrap();
+        let broken_argv = ["grok", "--sandbox", "enabled"];
+        let mut broken = PagerArgs::try_parse_from(broken_argv).unwrap();
+        let line = broken
+            .rewrite_explicit_sandbox_enabled(broken_argv, &global)
+            .unwrap_err();
+        assert_eq!(broken.sandbox.as_deref(), Some("enabled"));
+        assert!(line.starts_with("error: sandbox profile settings in "));
+        assert!(line.contains(&global.display().to_string()));
+        assert!(line.contains("could not be read:"));
+
+        let other_argv = ["grok", "--sandbox", "disabled"];
+        let mut other = PagerArgs::try_parse_from(other_argv).unwrap();
+        let unread = root.path().join("dir-toml");
+        std::fs::create_dir(&unread).unwrap();
+        other
+            .rewrite_explicit_sandbox_enabled(other_argv, &unread)
+            .unwrap();
+        assert_eq!(other.sandbox.as_deref(), Some("disabled"));
     }
     #[test]
     fn startup_sandbox_profile_no_resume() {

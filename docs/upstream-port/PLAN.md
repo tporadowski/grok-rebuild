@@ -56,6 +56,10 @@ Never decompile the official `grok` binary and never paste recovered pseudocode 
 
 Append new entries as `D-019`, `D-020`, and so on. Do not renumber.
 
+### D-371 — `--sandbox enabled` is the workspace profile
+
+`v97-f02`. An explicit `--sandbox enabled` (any ASCII case) starts the workspace sandbox. The flag is rewritten to `workspace` before resume comparison, so a session saved as `workspace` matches. Clap stores `GROK_SANDBOX` in the same field; the alias runs only when that field's value source is the command line, so the environment variable and `[sandbox] profile` keep the custom name `enabled`. A profile key in `~/.grok/sandbox.toml` equal to the flag's exact spelling keeps that custom name (`ENABLED` does not match a key spelled `enabled`). A missing or empty global file still aliases. A global file that cannot be read or parsed refuses startup with `error: sandbox profile settings in <path> could not be read: …` and exits 1. A project's `.grok/sandbox.toml` is not consulted. `startup_profile_name` is unchanged, including the `disabled` alias.
+
 ### D-370 — marketplace update matches a name, URL, or path
 
 `v97-x06`. `grok plugin marketplace update <arg>` updates every configured source with that name. When the argument is not a name, it matches one source by git URL or by local path, including a path relative to the working directory, using the same resolution as `marketplace remove`. The printed lines stay the `v97-x02` text.
@@ -1636,7 +1640,7 @@ Refresh these numbers at the end of a session.
 
 Catalog rows: 1287. Pending: 287. Skipped: 10. Done: 769. Already: 122. Deferred: 99.
 
-**Next:** `v97-f02`.
+**Next:** `v97-f10`.
 
 ## Waves
 
@@ -2501,7 +2505,7 @@ id | status | wave | kind | flag | covered | note
 - v95-x02 | done | W3 | Bug Fixes |  |  | **Quoted grep patterns** no longer trigger unnecessary permission prompts.
 - v95-x03 | done | W3 | Bug Fixes |  |  | **Permission prompts** no longer treat a number inside typed text, or Enter right after a number key, as an answer.
 - v95-x04 | done | W3 | Bug Fixes |  |  | **Approving a plan** keeps the permission mode you entered plan from, including Auto-review, instead of switching to ask.
-- v97-f02 | pending | W3 | Features |  |  | **`grok --sandbox enabled`** now starts the workspace sandbox.
+- v97-f02 | done | W3 | Features |  |  | **`grok --sandbox enabled`** now starts the workspace sandbox.
 - v99-x02 | pending | W3 | Bug Fixes |  |  | **Changing the [auth] command** in config now correctly runs the new command instead of reusing an old token.
 - v99-x10 | deferred | W3 | Bug Fixes |  |  | **Fixed error messages** when the Node.js binary for Grok's background service lacks execute permissions.
 - v106-x04 | pending | W3 | Bug Fixes |  |  | **Shift+Tab into Plan** restores your previous permission mode when you approve or leave the plan.
