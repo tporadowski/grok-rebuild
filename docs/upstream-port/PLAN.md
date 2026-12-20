@@ -56,6 +56,12 @@ Never decompile the official `grok` binary and never paste recovered pseudocode 
 
 Append new entries as `D-019`, `D-020`, and so on. Do not renumber.
 
+### D-430 — A `/compact` during a turn keeps its rows after a reconnect
+
+`v102-x11`. A `/compact` typed while a turn is running is queued, then paints `CompactStarted` and its outcome in the local scrollback. Those lines are not written to the session. A reconnect that replays the session keeps the rebuilt transcript and drops the stash, so the lines disappear. `run_compact` also stores `AutoCompactCompleted` with no elapsed time. Replay paints that as `CompactionCompleted`, which this client hid while the command was in flight.
+
+When that replay finishes, the local lines are copied back into the gap before the next user prompt. One replayed completion with no elapsed time is removed for each restored `CompactCompleted`. A reconnect that keeps the stash already has the lines. A failed reconnect restores the stash. An automatic compaction's own start and result stay on the replay. Keeping the lines after a reload, including in minimal mode, stays `v103-x12`. A typed `/compact` showing as a prompt row after a reload stays `v104-x09`.
+
 ### D-429 — `/context` already omits a prompt an exit left unfinished
 
 `v102-x08`. `/context` prints `Turns:` from `ContextInfo.turn_count`. `build_session_info` fills that from `signals.turn_count`. The counter moves when a prompt starts (`AgentTask::new_prompt` calls `increment_turn`). `signals.json` is written from the turn-end snapshot (`report_turn_delta`) and from a rewind clip.
@@ -1962,7 +1968,7 @@ Refresh these numbers at the end of a session.
 
 Catalog rows: 1287. Pending: 216. Skipped: 10. Done: 824. Already: 132. Deferred: 105.
 
-**Next:** `v102-x11`.
+**Next:** `v102-x12`.
 
 ## Waves
 
@@ -2917,7 +2923,7 @@ id | status | wave | kind | flag | covered | note
 - v102-x06 | deferred | W2 | Bug Fixes |  |  | **A prompt given back unsent in Grok Build 2.0** from a steer or Send Now keeps its literal mark, so the next send does not treat it as a command.
 - v102-x07 | done | W2 | Bug Fixes |  |  | **`/rewind` in Grok Build 2.0** no longer preselects the point that moved into a steer row that disappeared.
 - v102-x08 | already | W2 | Bug Fixes |  |  | **`/context` in Grok Build 2.0** no longer counts a prompt that an exit left unfinished.
-- v102-x11 | pending | W2 | Bug Fixes |  |  | **A `/compact` during a turn in Grok Build 2.0** still shows its rows after a reconnect.
+- v102-x11 | done | W2 | Bug Fixes |  |  | **A `/compact` during a turn in Grok Build 2.0** still shows its rows after a reconnect.
 - v102-x12 | pending | W2 | Bug Fixes |  |  | **On Windows, a failed start of Grok Build 2.0** stops as soon as it cannot read the service, instead of waiting out the startup deadline.
 - v102-x14 | pending | W2 | Bug Fixes |  |  | **`/rewind` in Grok Build 2.0** no longer preselects a later steer when the steers above it disappear together.
 - v103-x03 | pending | W2 | Bug Fixes |  |  | **Reading saved session details in Grok Build 2.0** no longer stalls the session when that read is slow.
