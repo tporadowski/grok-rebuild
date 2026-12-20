@@ -74,7 +74,7 @@ pub struct SubagentAttemptInfo {
     pub context_usage_pct: Option<u8>,
     pub tools_used: Vec<Arc<str>>,
     pub error_count: Option<u32>,
-    /// Live activity label ("Thinking", "Running: cargo build") for the tasks pane and dashboard; cleared on `SubagentFinished`.
+    /// Live activity label, the same phrase as the turn-status row (`Thinking…`, `Run cargo build`); cleared on `SubagentFinished`.
     pub activity_label: Option<String>,
 
     /// Affects scrollback rendering (background shows "started:"/"completed:").

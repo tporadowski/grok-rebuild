@@ -2,7 +2,7 @@ use super::*;
 
 /// Update the activity label on a subagent's collapsed scrollback block.
 /// Skips the write (and cache invalidation) when the label hasn't changed.
-/// Most deltas keep the same label ("Responding" stays "Responding"), so the common case allocates nothing.
+/// Most deltas keep the same label ("Responding…" stays "Responding…"), so the common case allocates nothing.
 pub(super) fn sync_activity_label(
     scrollback: &mut crate::scrollback::state::ScrollbackState,
     entry_id: Option<crate::scrollback::entry::EntryId>,
@@ -70,11 +70,12 @@ pub(crate) fn stamp_resumed_foreground_activity(parent: &mut AgentView) {
 }
 
 /// Resolve a subagent child view's live activity into the display label [`sync_subagent_activity`] stamps.
-/// A child that is busy between activities shows "Waiting".
+/// The phrase is the one the turn-status row paints for that activity.
+/// A child that is busy between activities shows "Waiting…".
 pub(super) fn subagent_activity_label(child_view: &AgentView) -> Option<String> {
     match child_view.resolve_turn_activity() {
-        Some(a) => Some(crate::app::subagent::format_activity_label(&a)),
-        None if child_view.session.state.is_busy() => Some("Waiting".to_string()),
+        Some(a) => Some(crate::views::turn_status::turn_status_activity_text(&a)),
+        None if child_view.session.state.is_busy() => Some("Waiting…".to_string()),
         None => None,
     }
 }

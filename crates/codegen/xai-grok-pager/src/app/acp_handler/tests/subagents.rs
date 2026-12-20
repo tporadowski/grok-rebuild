@@ -766,14 +766,17 @@
             &mut app,
         );
 
-        // A live child message chunk resolves "Responding" and stamps both the block and the info
+        // A live child message chunk resolves the turn-status phrase and stamps both the block and the info
         let _ = handle(
             make_agent_chunk_with_event(child_sid, "child text", "p-child", None),
             &mut app,
         );
         let agent = app.agents.get(&AgentId(0)).unwrap();
         let info = agent.subagent_sessions.get(child_sid).unwrap();
-        assert_eq!(info.attempt.activity_label.as_deref(), Some("Responding"));
+        let responding = crate::views::turn_status::turn_status_activity_text(
+            &crate::acp::tracker::TurnActivity::Responding,
+        );
+        assert_eq!(info.attempt.activity_label.as_deref(), Some(responding.as_str()));
         let entry_id = info.attempt.scrollback_entry_id.unwrap();
         let entry = agent.scrollback.get_by_id(entry_id).unwrap();
         let RenderBlock::Subagent(sb) = &entry.block else {
@@ -804,7 +807,7 @@
                 .unwrap()
                 .attempt.activity_label
                 .as_deref(),
-            Some("Responding")
+            Some(responding.as_str())
         );
 
         let _ = handle(
@@ -1088,16 +1091,19 @@
 
             let agent = app.agents.get(&AgentId(0)).unwrap();
             let info = agent.subagent_sessions.get(child_sid).unwrap();
-            assert_eq!(
-                info.attempt.activity_label.as_deref(),
-                Some("Running: Read foo")
+            let running = crate::views::turn_status::turn_status_activity_text(
+                &crate::acp::tracker::TurnActivity::ToolRunning {
+                    title: "Read foo".into(),
+                    description: None,
+                },
             );
+            assert_eq!(info.attempt.activity_label.as_deref(), Some(running.as_str()));
             let entry_id = info.attempt.scrollback_entry_id.unwrap();
             let entry = agent.scrollback.get_by_id(entry_id).unwrap();
             let crate::scrollback::block::RenderBlock::Subagent(block) = &entry.block else {
                 panic!("expected the parent subagent row");
             };
-            assert_eq!(block.activity_label.as_deref(), Some("Running: Read foo"));
+            assert_eq!(block.activity_label.as_deref(), Some(running.as_str()));
             assert_eq!(
                 child_scrollback_tool_call_count(agent, background_sid),
                 0,

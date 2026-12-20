@@ -56,6 +56,10 @@ Never decompile the official `grok` binary and never paste recovered pseudocode 
 
 Append new entries as `D-019`, `D-020`, and so on. Do not renumber.
 
+### D-364 — Subagent activity uses the turn-status phrase
+
+`v96-x01`. The collapsed subagent row, the tasks pane, and the fullscreen header stamp `turn_status_activity_text`: `Thinking…`, `Responding…`, `Compacting…`, `Run {command}`, `Search {query}`, `Fetch {url}`, `Waiting on answers for {detail}`, the status retry clause, and `Waiting…` when the child is busy with no activity. The terminal title and the dashboard parent row keep the shorter title wording (`Thinking`, `Running: {command}`).
+
 ### D-363 — Package version 1.0.95
 
 The package version and the embedded changelog now include 1.0.95. `/release-notes` still prepends CDN `# ` sections whose headings are absent from that file. Every 1.0.95 row is terminal. The next pending row is `v96-x01`.
@@ -1606,7 +1610,7 @@ Refresh these numbers at the end of a session.
 
 Catalog rows: 1287. Pending: 288. Skipped: 10. Done: 768. Already: 122. Deferred: 99.
 
-**Next:** `v96-x01`.
+**Next:** `v97-b01`.
 
 ## Waves
 
@@ -2770,7 +2774,7 @@ id | status | wave | kind | flag | covered | note
 - v93-x02 | already | W14 | Bug Fixes |  |  | **Subagent task output** no longer shows a duplicate "Worked for …" line. Mapping recorded as D-355.
 - v93-x05 | deferred | W14 | Bug Fixes |  |  | **Subagent stop failure** messages no longer repeat the prefix text.
 - v95-x06 | done | W14 | Bug Fixes |  |  | **Contextual hints** no longer appear under a session load spinner.
-- v96-x01 | pending | W14 | Bug Fixes |  |  | **Subagent activity labels** match the wording shown in the turn status row.
+- v96-x01 | done | W14 | Bug Fixes |  |  | **Subagent activity labels** match the wording shown in the turn status row.
 - v97-f03 | pending | W14 | Features |  |  | **Auto theme** now respects more terminal and editor environment variables for light/dark detection.
 - v97-f08 | pending | W14 | Features |  |  | **Shell integration** can start without the welcome card and exit once a turn has finished.
 - v99-x03 | pending | W14 | Bug Fixes |  |  | **Tool lists from flags and headers** now combine the same way with `-p` as without it.

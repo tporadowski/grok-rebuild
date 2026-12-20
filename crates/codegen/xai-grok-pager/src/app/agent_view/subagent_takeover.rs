@@ -192,8 +192,8 @@ impl AgentView {
         let activity_label: Option<String> = if is_running {
             self.subagent_views.get(child_sid).and_then(|cv| {
                 cv.resolve_turn_activity()
-                    .map(|a| crate::app::subagent::format_activity_label(&a))
-                    .or_else(|| cv.session.state.is_busy().then(|| "Waiting".to_string()))
+                    .map(|a| crate::views::turn_status::turn_status_activity_text(&a))
+                    .or_else(|| cv.session.state.is_busy().then(|| "Waiting…".to_string()))
             })
         } else {
             None

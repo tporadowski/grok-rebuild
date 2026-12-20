@@ -3818,7 +3818,10 @@
             &mut app,
         );
         let _ = handle(make_agent_chunk_with_event(turn_sid, "hi", "p-child", None), &mut app);
-        assert_eq!(Some("Responding"), label_of(&app, turn_sid).as_deref());
+        let responding = crate::views::turn_status::turn_status_activity_text(
+            &crate::acp::tracker::TurnActivity::Responding,
+        );
+        assert_eq!(Some(responding.as_str()), label_of(&app, turn_sid).as_deref());
         assert!(handle_ext_notification(
             &xai_turn_completed_notif(turn_sid, "p-child", "end_turn", false),
             &mut app,
@@ -3838,7 +3841,7 @@
             &mut app,
         );
         let _ = handle(make_agent_chunk_with_event(pc_sid, "hi", "p-pc", None), &mut app);
-        assert_eq!(Some("Responding"), label_of(&app, pc_sid).as_deref());
+        assert_eq!(Some(responding.as_str()), label_of(&app, pc_sid).as_deref());
         assert!(handle_ext_notification(
             &prompt_complete_ext_with_prompt_id(pc_sid, "p-pc", "end_turn"),
             &mut app,

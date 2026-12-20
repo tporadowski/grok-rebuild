@@ -109,7 +109,7 @@ impl FormattedRequestFailure {
 pub(crate) enum RetryLabelStyle {
     /// Composer / turn-status: `Retrying (attempt N)…`
     Status,
-    /// Title bar and subagent activity: `Retrying (N/M)`
+    /// Title bar: `Retrying (N/M)`. Subagent rows use the status form `Retrying (attempt N)…`.
     Compact,
 }
 

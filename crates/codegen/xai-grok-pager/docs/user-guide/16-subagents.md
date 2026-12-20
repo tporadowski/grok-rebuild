@@ -341,10 +341,10 @@ Subagents appear in several places in the interactive TUI:
 
 When a subagent is spawned, a compact lifecycle block is added to the *parent's* scrollback:
 
-- `Subagent running: "do the thing" (Implementer · grok-4.6) · Thinking`
+- `Subagent running: "do the thing" (Implementer · grok-4.6) · Thinking…`
 - Or for background subagents: `Subagent started: "..."`
 
-While running, the block shows a live activity suffix (e.g. "Running: cargo test", "Compacting", "Retrying (2/3)") pulled from the child's turn tracker. The bullet animates (or is colored) according to state.
+While running, the block shows a live activity suffix that uses the same words as the turn status row (e.g. "Run cargo test", "Compacting…", "Retrying (attempt 2)…") pulled from the child's turn tracker. The bullet animates (or is colored) according to state.
 
 Press **Enter** (or Ctrl-F) on the block to open the subagent's full transcript. A finished reply that names a subagent is a link. A plain click opens it, without Ctrl or Cmd, so the link still works over SSH from macOS.
 

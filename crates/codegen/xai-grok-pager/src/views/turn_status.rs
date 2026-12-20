@@ -367,47 +367,35 @@ pub fn render_turn_status(
     let mut queued_hint: Option<Span<'static>> = None;
     if is_tool {
         if let Some(TurnActivity::ToolRunning { title, description }) = activity {
-            if is_asking {
-                let detail = title
-                    .strip_prefix("Ask: ")
-                    .or_else(|| title.strip_prefix("Ask "))
-                    .unwrap_or(title.as_str());
-                let msg = format!("Waiting on answers for {detail}");
-                let display = truncate_str(&msg, available_for_label);
-                left_spans.push(Span::styled(display, activity_style));
-            } else if let Some(desc) = description
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-            {
-                let msg = crate::acp::tracker::format_waiting_for_subject(desc);
-                let display = truncate_str(&msg, available_for_label);
-                left_spans.push(Span::styled(display, activity_style));
-            } else if let Some(query) = title.strip_prefix("Web search: ") {
-                let prefix = "Search ";
-                let prefix_width = prefix.width();
-                let query = query.trim_matches('"');
-                let max_query = available_for_label.saturating_sub(prefix_width).max(5);
-                let display = truncate_str(query, max_query);
-                left_spans.push(Span::styled(prefix, Style::default().fg(theme.gray)));
-                left_spans.push(Span::styled(display, Style::default().fg(theme.command)));
-            } else if let Some(url) = title.strip_prefix("Fetch: ") {
-                let prefix = "Fetch ";
-                let prefix_width = prefix.width();
-                let max_url = available_for_label.saturating_sub(prefix_width).max(5);
-                let display = truncate_str(url, max_url);
-                left_spans.push(Span::styled(prefix, Style::default().fg(theme.gray)));
-                left_spans.push(Span::styled(display, Style::default().fg(theme.command)));
-            } else {
-                let prefix = "Run ";
-                let pretty = mcp_pretty_name_if_qualified(title.as_str());
-                let detail = pretty.as_str();
-                let prefix_width = prefix.width();
-                let max_cmd = available_for_label.saturating_sub(prefix_width).max(5);
-                let first_line = detail.lines().next().unwrap_or(detail);
-                let display = truncate_str(first_line, max_cmd);
-                left_spans.push(Span::styled(prefix, Style::default().fg(theme.gray)));
-                left_spans.extend(crate::views::tasks_pane::highlight_bash_command(&display));
+            match tool_activity_words(title, description.as_deref()) {
+                ToolActivityWords::Plain(msg) => {
+                    let display = truncate_str(&msg, available_for_label);
+                    left_spans.push(Span::styled(display, activity_style));
+                }
+                ToolActivityWords::Search { query } => {
+                    let prefix = "Search ";
+                    let prefix_width = prefix.width();
+                    let max_query = available_for_label.saturating_sub(prefix_width).max(5);
+                    let display = truncate_str(&query, max_query);
+                    left_spans.push(Span::styled(prefix, Style::default().fg(theme.gray)));
+                    left_spans.push(Span::styled(display, Style::default().fg(theme.command)));
+                }
+                ToolActivityWords::Fetch { url } => {
+                    let prefix = "Fetch ";
+                    let prefix_width = prefix.width();
+                    let max_url = available_for_label.saturating_sub(prefix_width).max(5);
+                    let display = truncate_str(&url, max_url);
+                    left_spans.push(Span::styled(prefix, Style::default().fg(theme.gray)));
+                    left_spans.push(Span::styled(display, Style::default().fg(theme.command)));
+                }
+                ToolActivityWords::Run { command } => {
+                    let prefix = "Run ";
+                    let prefix_width = prefix.width();
+                    let max_cmd = available_for_label.saturating_sub(prefix_width).max(5);
+                    let display = truncate_str(&command, max_cmd);
+                    left_spans.push(Span::styled(prefix, Style::default().fg(theme.gray)));
+                    left_spans.extend(crate::views::tasks_pane::highlight_bash_command(&display));
+                }
             }
         }
     } else {
@@ -482,6 +470,82 @@ pub fn render_turn_status(
         watching_cue: None,
     }
 }
+/// Words the turn-status row shows for a tool, before the row clips them to the width it has.
+enum ToolActivityWords {
+    /// One phrase, one color: an ask, or a wait whose description is the subject.
+    Plain(String),
+    /// `Search` plus the query.
+    Search { query: String },
+    /// `Fetch` plus the URL.
+    Fetch { url: String },
+    /// `Run` plus the command or tool name.
+    Run { command: String },
+}
+
+impl ToolActivityWords {
+    fn text(&self) -> String {
+        match self {
+            Self::Plain(msg) => msg.clone(),
+            Self::Search { query } => format!("Search {query}"),
+            Self::Fetch { url } => format!("Fetch {url}"),
+            Self::Run { command } => format!("Run {command}"),
+        }
+    }
+}
+
+fn tool_activity_words(title: &str, description: Option<&str>) -> ToolActivityWords {
+    if title.starts_with("Ask: ") || title.starts_with("Ask ") {
+        let detail = title
+            .strip_prefix("Ask: ")
+            .or_else(|| title.strip_prefix("Ask "))
+            .unwrap_or(title);
+        return ToolActivityWords::Plain(format!("Waiting on answers for {detail}"));
+    }
+    if let Some(desc) = description.map(str::trim).filter(|s| !s.is_empty()) {
+        return ToolActivityWords::Plain(crate::acp::tracker::format_waiting_for_subject(desc));
+    }
+    if let Some(query) = title.strip_prefix("Web search: ") {
+        return ToolActivityWords::Search {
+            query: query.trim_matches('"').to_string(),
+        };
+    }
+    if let Some(url) = title.strip_prefix("Fetch: ") {
+        return ToolActivityWords::Fetch {
+            url: url.to_string(),
+        };
+    }
+    let pretty = mcp_pretty_name_if_qualified(title);
+    let command = pretty.lines().next().unwrap_or(pretty.as_str()).to_string();
+    ToolActivityWords::Run { command }
+}
+
+/// The activity phrase painted on the turn-status row, before that row clips it.
+/// Subagent rows use this same phrase so the two labels cannot drift.
+pub(crate) fn turn_status_activity_text(activity: &TurnActivity) -> String {
+    match activity {
+        TurnActivity::Thinking => "Thinking…".to_string(),
+        TurnActivity::Responding => "Responding…".to_string(),
+        TurnActivity::AutoCompacting => "Compacting…".to_string(),
+        TurnActivity::ToolRunning { title, description } => {
+            tool_activity_words(title, description.as_deref()).text()
+        }
+        TurnActivity::Retrying {
+            attempt,
+            max_retries,
+            reason,
+            error_type,
+        } => crate::app::error_display::format_retry_activity_label(
+            *attempt,
+            *max_retries,
+            reason,
+            error_type.as_deref(),
+            crate::app::error_display::RetryLabelStyle::Status,
+        ),
+        TurnActivity::WritingToolCall(writing) => writing.label(),
+        TurnActivity::Waiting(reason) => reason.label(),
+    }
+}
+
 /// Compute activity style, label, and whether it's a tool.
 fn compute_activity(
     theme: &Theme,
@@ -503,12 +567,12 @@ fn compute_activity(
         ),
         (AgentState::TurnRunning, Some(TurnActivity::Thinking)) => (
             Style::default().fg(theme.text_secondary),
-            "Thinking…".to_string(),
+            turn_status_activity_text(&TurnActivity::Thinking),
             false,
         ),
         (AgentState::TurnRunning, Some(TurnActivity::Responding)) => (
             Style::default().fg(theme.text_secondary),
-            "Responding…".to_string(),
+            turn_status_activity_text(&TurnActivity::Responding),
             false,
         ),
         (AgentState::TurnRunning, Some(TurnActivity::ToolRunning { title, description })) => {
@@ -526,36 +590,22 @@ fn compute_activity(
         }
         (AgentState::TurnRunning, Some(TurnActivity::AutoCompacting)) => (
             Style::default().fg(theme.text_secondary),
-            "Compacting…".to_string(),
+            turn_status_activity_text(&TurnActivity::AutoCompacting),
             false,
         ),
-        (
-            AgentState::TurnRunning,
-            Some(TurnActivity::Retrying {
-                attempt,
-                max_retries,
-                reason,
-                error_type,
-            }),
-        ) => (
+        (AgentState::TurnRunning, Some(activity @ TurnActivity::Retrying { .. })) => (
             Style::default().fg(theme.warning),
-            crate::app::error_display::format_retry_activity_label(
-                *attempt,
-                *max_retries,
-                reason,
-                error_type.as_deref(),
-                crate::app::error_display::RetryLabelStyle::Status,
-            ),
+            turn_status_activity_text(activity),
             false,
         ),
-        (AgentState::TurnRunning, Some(TurnActivity::WritingToolCall(writing))) => (
+        (AgentState::TurnRunning, Some(activity @ TurnActivity::WritingToolCall(_))) => (
             Style::default().fg(theme.text_secondary),
-            writing.label(),
+            turn_status_activity_text(activity),
             false,
         ),
-        (AgentState::TurnRunning, Some(TurnActivity::Waiting(reason))) => (
+        (AgentState::TurnRunning, Some(activity @ TurnActivity::Waiting(_))) => (
             Style::default().fg(theme.text_secondary),
-            reason.label(),
+            turn_status_activity_text(activity),
             false,
         ),
         (AgentState::TurnRunning, None) if is_bash_turn => (
@@ -758,6 +808,53 @@ mod tests {
             false,
         );
         assert_eq!(label, "Responding…");
+    }
+    #[test]
+    fn painted_turn_status_uses_turn_status_activity_text() {
+        let cases = [
+            TurnActivity::Thinking,
+            TurnActivity::Responding,
+            TurnActivity::AutoCompacting,
+            TurnActivity::ToolRunning {
+                title: "cargo build".into(),
+                description: None,
+            },
+            TurnActivity::ToolRunning {
+                title: "Web search: \"rust async\"".into(),
+                description: None,
+            },
+            TurnActivity::ToolRunning {
+                title: "Fetch: https://example.com/a".into(),
+                description: None,
+            },
+            TurnActivity::ToolRunning {
+                title: "Ask: which file".into(),
+                description: None,
+            },
+            TurnActivity::ToolRunning {
+                title: "ignored".into(),
+                description: Some("Wait 5 seconds".into()),
+            },
+            TurnActivity::Waiting(WaitingReason::Model),
+            TurnActivity::Retrying {
+                attempt: 2,
+                max_retries: 5,
+                reason: String::new(),
+                error_type: None,
+            },
+        ];
+        for activity in cases {
+            let expected = turn_status_activity_text(&activity);
+            let held = Some(activity);
+            let mut args = idle_args(Watchers::default());
+            args.state = &AgentState::TurnRunning;
+            args.activity = &held;
+            let text = render_row_text(args, 160);
+            assert!(
+                text.contains(&expected),
+                "row {text:?} does not contain {expected:?}"
+            );
+        }
     }
     #[test]
     fn waiting_reason_renders_specific_label() {
