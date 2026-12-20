@@ -56,6 +56,12 @@ Never decompile the official `grok` binary and never paste recovered pseudocode 
 
 Append new entries as `D-019`, `D-020`, and so on. Do not renumber.
 
+### D-410 — MCP sign-in continues when the credential file cannot be read
+
+`v100-x08`. A missing `mcp_credentials.json` is already an empty store. A file that cannot be read or parsed made `McpCredentialStoreAdapter::load` return `AuthError::InternalError`. rmcp's HTTP auth client sends the request that starts sign-in only when `get_access_token` is `AuthorizationRequired`, which is `load` returning `Ok(None)`. Any other load error aborts before that request, and `initialize_from_store` fails hydration instead of reporting that no credentials were stored.
+
+`load` now warns and returns `Ok(None)` when the store cannot be read or parsed. A readable store is unchanged. `save` and `clear` already rebuild from an empty store when the read fails.
+
 ### D-409 — stream-json names read and shell tool calls
 
 `v100-f01`. A file read is `tool_call.readToolCall` and a shell command is `tool_call.shellToolCall`. Other tools stay `function` with the raw result, and a failed one of those still uses subtype `failed`.
@@ -1850,7 +1856,7 @@ Refresh these numbers at the end of a session.
 
 Catalog rows: 1287. Pending: 237. Skipped: 10. Done: 809. Already: 128. Deferred: 103.
 
-**Next:** `v100-x08`.
+**Next:** `v100-x04`.
 
 ## Waves
 
@@ -2674,7 +2680,7 @@ id | status | wave | kind | flag | covered | note
 - v97-f05 | done | W12 | Features |  |  | **`NODE_EXTRA_CA_CERTS`** is now used to trust extra CA certificates for HTTPS and MCP connections.
 - v98-x01 | done | W12 | Bug Fixes |  |  | **MCP sign-in URLs** are now easier to copy when running over SSH or inside tmux.
 - v99-x01 | done | W12 | Bug Fixes |  |  | **MCP server sign-in** now works with servers that only support client metadata documents.
-- v100-x08 | pending | W12 | Bug Fixes |  |  | **MCP sign-in** continues when the saved credential store cannot be read.
+- v100-x08 | done | W12 | Bug Fixes |  |  | **MCP sign-in** continues when the saved credential store cannot be read.
 - v102-x05 | pending | W12 | Bug Fixes |  |  | **The MCP startup chip** is no longer shown in the top row. `/mcps` still lists each server.
 - v104-x02 | pending | W12 | Bug Fixes |  |  | **`grok inspect`** and **`grok mcp doctor`** now name servers from `~/.cursor/mcp.json` or a project's `.cursor/mcp.json`, and doctor quotes a working `--trust` command.
 - v108-x05 | pending | W12 | Bug Fixes |  |  | **MCP trust hints** quote the correct `grok --trust mcp ...` command.

@@ -323,9 +323,21 @@ impl rmcp::transport::auth::CredentialStore for McpCredentialStoreAdapter {
     > {
         let name = self.server_name.clone();
         let url = self.server_url.clone();
+        // rmcp continues sign-in only when this returns `Ok(None)` (`AuthorizationRequired`).
+        // `Err` aborts the HTTP request before the 401 that starts the browser flow.
+        // A missing file is already an empty store. A file that cannot be read or parsed is the same for this load.
         let result = tokio::task::spawn_blocking(move || {
-            let store = McpCredentialStore::load_default()
-                .map_err(|e| rmcp::transport::auth::AuthError::InternalError(e.to_string()))?;
+            let store = match McpCredentialStore::load_default() {
+                Ok(store) => store,
+                Err(error) => {
+                    tracing::warn!(
+                        server = %name,
+                        %error,
+                        "mcp credentials: saved store cannot be read; continuing sign-in without stored credentials"
+                    );
+                    return Ok(None);
+                }
+            };
             Ok(store.get(&name, &url).cloned())
         })
         .await

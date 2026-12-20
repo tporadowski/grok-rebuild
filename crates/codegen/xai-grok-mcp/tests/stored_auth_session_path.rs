@@ -311,3 +311,108 @@ async fn entry_without_token_fail_fasts_until_out_of_band_login() {
         .await
         .expect("handshake with the stored token, no discovery");
 }
+
+fn credential_store_path() -> std::path::PathBuf {
+    xai_grok_mcp::isolate_grok_home_for_tests();
+    let home = std::env::var_os("GROK_HOME").expect("isolated GROK_HOME");
+    std::path::PathBuf::from(home).join("mcp_credentials.json")
+}
+
+struct CredentialStoreFile(std::path::PathBuf);
+
+impl CredentialStoreFile {
+    fn clear() -> Self {
+        let path = credential_store_path();
+        let _ = std::fs::remove_dir_all(&path);
+        let _ = std::fs::remove_file(&path);
+        Self(path)
+    }
+}
+
+impl Drop for CredentialStoreFile {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+async fn manager_on_default_store() -> rmcp::transport::auth::AuthorizationManager {
+    let url = "https://mcp.example.com/mcp";
+    let parsed = url::Url::parse(url).expect("server url");
+    let mut manager = rmcp::transport::auth::AuthorizationManager::new(url)
+        .await
+        .expect("auth manager");
+    manager.set_credential_store(xai_grok_mcp::credentials::McpCredentialStoreAdapter::new(
+        "srv".to_string(),
+        parsed,
+    ));
+    manager
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[serial]
+async fn unreadable_credential_store_lets_sign_in_continue() {
+    use rmcp::transport::auth::AuthError;
+
+    let store = CredentialStoreFile::clear();
+
+    std::fs::create_dir(&store.0).expect("directory where the credential file should be");
+    let mut manager = manager_on_default_store().await;
+    assert!(
+        matches!(manager.initialize_from_store().await, Ok(false)),
+        "an unreadable store hydrates as no credentials"
+    );
+    let client = rmcp::transport::auth::AuthClient::new((), manager);
+    let err = client
+        .get_access_token()
+        .await
+        .expect_err("no token when the store cannot be read");
+    assert!(
+        matches!(err, AuthError::AuthorizationRequired),
+        "sign-in continues from AuthorizationRequired, got {err}"
+    );
+
+    let _ = std::fs::remove_dir_all(&store.0);
+    std::fs::write(&store.0, b"{").expect("corrupt credential json");
+    let mut manager = manager_on_default_store().await;
+    assert!(
+        matches!(manager.initialize_from_store().await, Ok(false)),
+        "corrupt json hydrates as no credentials"
+    );
+    let client = rmcp::transport::auth::AuthClient::new((), manager);
+    let err = client
+        .get_access_token()
+        .await
+        .expect_err("no token when the store cannot be parsed");
+    assert!(
+        matches!(err, AuthError::AuthorizationRequired),
+        "corrupt json still continues sign-in, got {err}"
+    );
+
+    let _ = std::fs::remove_file(&store.0);
+    let mut manager = manager_on_default_store().await;
+    assert!(matches!(manager.initialize_from_store().await, Ok(false)));
+    let client = rmcp::transport::auth::AuthClient::new((), manager);
+    let err = client
+        .get_access_token()
+        .await
+        .expect_err("a missing file is no saved credentials");
+    assert!(matches!(err, AuthError::AuthorizationRequired));
+
+    let parsed = url::Url::parse("https://mcp.example.com/mcp").expect("server url");
+    let creds: rmcp::transport::auth::StoredCredentials = serde_json::from_str(
+        r#"{"client_id":"c","token_response":{"access_token":"at-readable","token_type":"bearer","refresh_token":"rt-1"}}"#,
+    )
+    .expect("stored credentials");
+    McpCredentialStore::load_default()
+        .unwrap_or_default()
+        .insert_and_save("srv", &parsed, creds)
+        .expect("write a readable store");
+    let manager = manager_on_default_store().await;
+    let client = rmcp::transport::auth::AuthClient::new((), manager);
+    let token = client
+        .get_access_token()
+        .await
+        .expect("a readable store still yields its token");
+    assert_eq!(token, "at-readable");
+}
