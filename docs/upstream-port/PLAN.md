@@ -56,6 +56,12 @@ Never decompile the official `grok` binary and never paste recovered pseudocode 
 
 Append new entries as `D-019`, `D-020`, and so on. Do not renumber.
 
+### D-418 — A worktree fork keeps source prompt attachments
+
+`v101-x05`. A worktree fork copies through `copy_session_data_sync` with a different cwd, so `transform_conversation_cwd` rewrites workspace paths in the copied chat text. The image content part stays as stored. `updates.jsonl` is copied line by line, and the notification session id becomes the child's.
+
+`worktree_fork_keeps_images_attached_files_and_code_citations` forks `/repo` into `/repo-worktree`. The copied prompt still has `<attached_files>`, `<code_selection>`, and `fn kept() {}`. The selection path is `/repo-worktree/src/lib.rs`. The image placeholder path follows the worktree. The image part stays `file:///repo/shot.png`. The four user chunks are still the text, the image bytes, the file link, and the citation body. Same-directory copy stays `v100-x03`.
+
 ### D-417 — Large-attachment fork has no size error that reaches the UI
 
 `v101-x08`. Forking creates the child directory in `create_session_dir_owner_only` before the copy returns. The following load uses `acp_send_bounded` (180s). Headless reports the same order: the fork id is already known, then the load error is reported. That is the UI failure the note describes, and it needs a call that fails because the attachments are large.
@@ -1904,7 +1910,7 @@ Refresh these numbers at the end of a session.
 
 Catalog rows: 1287. Pending: 227. Skipped: 10. Done: 815. Already: 131. Deferred: 104.
 
-**Next:** `v101-x05`.
+**Next:** `v101-x10`.
 
 ## Waves
 
@@ -2158,7 +2164,7 @@ id | status | wave | kind | flag | covered | note
 - v73-x13 | done | W7 | Bug Fixes |  |  | **`--restore-code`** restores its own stash even when another worktree changes the stash list meanwhile, and keeps your changes stashed when a post-checkout hook fails after the checkout.
 - v75-x01 | done | W7 | Bug Fixes |  |  | **Notes above a queued prompt**, such as a model switch result or a ready worktree, stay on screen when the prompt starts instead of scrolling out of view.
 - v90-x13 | done | W7 | Bug Fixes |  |  | **Worktree forks** preserve the original session title even when the source is renamed during creation.
-- v101-x05 | pending | W7 | Bug Fixes |  |  | **A fork into a new worktree in Grok Build 2.0** keeps images, attached files, and code citations from the source prompts.
+- v101-x05 | already | W7 | Bug Fixes |  |  | **A fork into a new worktree in Grok Build 2.0** keeps images, attached files, and code citations from the source prompts.
 - v108-x01 | pending | W7 | Bug Fixes |  |  | **Git commit and add** work inside git worktrees when using the workspace sandbox profile.
 - v110-x20 | pending | W7 | Bug Fixes |  |  | On Linux, `grok worktree rm` leaves a worktree in place when a sandbox profile is hiding a file in it.
 - v111-x07 | pending | W7 | Bug Fixes |  |  | **Worktree removal refusal** now prints the full path so the suggested recovery command succeeds.

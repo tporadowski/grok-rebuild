@@ -1009,6 +1009,157 @@ fn kept() {}
     assert!(saw_text && saw_image && saw_file && saw_citation);
 }
 
+/// A worktree fork rewrites workspace paths in the copied prompt and still keeps the image,
+/// the attached file, and the code citation.
+#[tokio::test]
+async fn worktree_fork_keeps_images_attached_files_and_code_citations() {
+    let temp_dir = TempDir::new().unwrap();
+    let adapter = JsonlStorageAdapter::with_root(temp_dir.path().to_path_buf());
+    let source_cwd = "/repo";
+    let worktree_cwd = "/repo-worktree";
+    let source_info = Info {
+        id: acp::SessionId::new("source-worktree"),
+        cwd: source_cwd.to_string(),
+    };
+    adapter
+        .init_session(&source_info, default_model_id())
+        .await
+        .unwrap();
+
+    let prompt = "\
+look at /repo/src/lib.rs
+<attached_files>
+<code_selection path=\"/repo/src/lib.rs\" lines=\"10-20\">
+fn kept() {}
+</code_selection>
+</attached_files>
+[Image #1: /repo/shot.png]";
+    let image_url = "file:///repo/shot.png";
+    let mut user = ConversationItem::user(prompt);
+    user.add_image(image_url);
+    adapter
+        .append_chat_message(&source_info, &user)
+        .await
+        .unwrap();
+
+    let image = acp::ImageContent::new("aGVsbG8=", "image/png").uri(image_url);
+    let file = acp::ResourceLink::new("lib.rs", "file:///repo/src/lib.rs#L10-L20");
+    let citation = acp::EmbeddedResource::new(acp::EmbeddedResourceResource::TextResourceContents(
+        acp::TextResourceContents::new("fn kept() {}", "file:///repo/src/lib.rs#L10-L20"),
+    ));
+    for block in [
+        acp::ContentBlock::Text(acp::TextContent::new(prompt.to_string())),
+        acp::ContentBlock::Image(image),
+        acp::ContentBlock::ResourceLink(file),
+        acp::ContentBlock::Resource(citation),
+    ] {
+        adapter
+            .append_update(
+                &source_info,
+                &SessionUpdate::Acp(Box::new(acp::SessionNotification::new(
+                    source_info.id.clone(),
+                    acp::SessionUpdate::UserMessageChunk(acp::ContentChunk::new(block)),
+                ))),
+            )
+            .await
+            .unwrap();
+    }
+
+    let target_info = Info {
+        id: acp::SessionId::new("fork-worktree"),
+        cwd: worktree_cwd.to_string(),
+    };
+    adapter
+        .copy_session_data(
+            &source_info,
+            &target_info,
+            CopySessionOptions {
+                parent_session_id: Some("source-worktree".to_string()),
+                session_kind: Some("worktree".to_string()),
+                source_workspace_dir: Some(source_cwd.to_string()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+
+    let loaded = adapter.load_session(&target_info).await.unwrap();
+    assert_eq!(loaded.summary.info.cwd, worktree_cwd);
+    assert_eq!(loaded.summary.session_kind.as_deref(), Some("worktree"));
+    let Some(ConversationItem::User(copied)) = loaded.chat_history.first() else {
+        panic!("expected the source prompt, got {:?}", loaded.chat_history);
+    };
+    let text = copied
+        .content
+        .iter()
+        .find_map(|part| match part {
+            crate::sampling::ContentPart::Text { text } => Some(text.as_ref()),
+            crate::sampling::ContentPart::Image { .. } => None,
+        })
+        .unwrap_or("");
+    assert!(text.contains("<attached_files>"), "{text}");
+    assert!(text.contains("<code_selection"), "{text}");
+    assert!(text.contains("fn kept() {}"), "{text}");
+    assert!(
+        text.contains("path=\"/repo-worktree/src/lib.rs\""),
+        "{text}"
+    );
+    assert!(
+        text.contains("[Image #1: /repo-worktree/shot.png]"),
+        "{text}"
+    );
+    assert!(
+        copied.content.iter().any(|part| matches!(
+            part,
+            crate::sampling::ContentPart::Image { url } if url.as_ref() == image_url
+        )),
+        "image part missing: {:?}",
+        copied.content
+    );
+
+    assert_eq!(loaded.updates.len(), 4);
+    let mut saw_text = false;
+    let mut saw_image = false;
+    let mut saw_file = false;
+    let mut saw_citation = false;
+    for update in &loaded.updates {
+        let SessionUpdate::Acp(notification) = update else {
+            panic!("expected an ACP update");
+        };
+        assert_eq!(notification.session_id.0.as_ref(), "fork-worktree");
+        let acp::SessionUpdate::UserMessageChunk(chunk) = &notification.update else {
+            panic!("expected a user chunk");
+        };
+        match &chunk.content {
+            acp::ContentBlock::Text(text) => {
+                assert!(text.text.contains("<attached_files>"));
+                assert!(text.text.contains("<code_selection"));
+                assert!(text.text.contains("fn kept() {}"));
+                saw_text = true;
+            }
+            acp::ContentBlock::Image(image) => {
+                assert_eq!(image.uri.as_deref(), Some(image_url));
+                assert_eq!(image.data, "aGVsbG8=");
+                saw_image = true;
+            }
+            acp::ContentBlock::ResourceLink(link) => {
+                assert_eq!(link.uri, "file:///repo/src/lib.rs#L10-L20");
+                saw_file = true;
+            }
+            acp::ContentBlock::Resource(resource) => match &resource.resource {
+                acp::EmbeddedResourceResource::TextResourceContents(body) => {
+                    assert_eq!(body.text, "fn kept() {}");
+                    assert_eq!(body.uri, "file:///repo/src/lib.rs#L10-L20");
+                    saw_citation = true;
+                }
+                _ => panic!("expected the citation text"),
+            },
+            other => panic!("unexpected block {other:?}"),
+        }
+    }
+    assert!(saw_text && saw_image && saw_file && saw_citation);
+}
+
 #[tokio::test]
 async fn fork_mints_identity_without_copying_source_agent() {
     let temp_dir = TempDir::new().unwrap();
