@@ -56,6 +56,10 @@ Never decompile the official `grok` binary and never paste recovered pseudocode 
 
 Append new entries as `D-019`, `D-020`, and so on. Do not renumber.
 
+### D-390 — `workflow` is already a `--tools` name
+
+`v99-f01`. Official 1.0.98 and 1.0.99 both accept `workflow` in `--tools` and `--disallowed-tools`. `--tools workflow` sends `search_tool`, `use_tool`, and `workflow`. `--tools read_file,workflow` adds `read_file`. `--disallowed-tools workflow` sends the default set without `workflow`. `Workflow` is not that name. Top-level `--help` matches on both binaries. This tree already does that on the parent grok-build toolset: `grok_build_core_toolset_with` includes `WorkflowTool` (`GrokBuild:workflow`), and `listed_tools` matches the short name `workflow`. An allowlist keeps that tool plus the MCP meta-tools. A denylist removes it. Child sessions still omit the workflow tool.
+
 ### D-389 — A changed `[auth]` command already runs on refresh
 
 `v99-x02`. Official 1.0.99 stores `auth_command_sha256` on the external credential when `[auth] auth_provider_command` runs. A credential inside the 120-second fresh-mint guard is still served after that command changes, including when the stored hash is zeroed. A credential outside that guard, and an expired one, is replaced by running the command in the current config with `GROK_AUTH_EXPIRED=1`. Official 1.0.98 already did that refresh. This tree does too: `AuthManager::auth` serves a live credential, and an external refresh runs `grok_com_config.auth_provider_command` from the config loaded for this process. A `[auth_provider.*] command` edit already drops that helper's in-memory token (`token_identity`).
@@ -1716,7 +1720,7 @@ Refresh these numbers at the end of a session.
 
 Catalog rows: 1287. Pending: 255. Skipped: 10. Done: 799. Already: 124. Deferred: 99.
 
-**Next:** `v99-f01`.
+**Next:** `v99-f06`.
 
 ## Waves
 
@@ -2633,7 +2637,7 @@ id | status | wave | kind | flag | covered | note
 - v89-x12 | done | W5 | Bug Fixes |  |  | **Phase timers** after `/goal pause` now start from zero instead of showing stale time.
 - v90-x07 | done | W5 | Bug Fixes |  |  | **Goal paused after 3 rounds without progress** explains why it stopped itself.
 - v97-f10 | done | W5 | Features |  |  | **The Tasks pane** now shows nested subagents indented under their parent.
-- v99-f01 | pending | W5 | Features |  |  | **Workflow** can now be named in `--tools` and `--disallowed-tools` in Grok Build 2.0.
+- v99-f01 | already | W5 | Features |  |  | **Workflow** can now be named in `--tools` and `--disallowed-tools` in Grok Build 2.0.
 - v107-x08 | pending | W5 | Bug Fixes |  |  | **In Grok Build 2.0**, Send Now while a `/goal` is still starting adds your text to that goal instead of cancelling it.
 - v108-x14 | pending | W5 | Bug Fixes |  |  | **In Grok Build 2.0**, bare `/feedback` and `/goal status` appear when you resume a session.
 - v86-x32 | done | W2 | Bug Fixes |  |  | Error messages for `grok -p --resume` when other flags are present are clearer.
