@@ -344,12 +344,15 @@ impl SessionActor {
                     Some(serde_json::json!({ "reason": "rewind" })),
                 );
                 state.rewindable = false;
-                // The cut is captured under the lock so later commits cannot move it
-                let target_prompt_index = self
-                    .chat_state_handle
-                    .get_prompt_index()
-                    .await
-                    .saturating_sub(1);
+                // The cut is captured under the lock so later commits cannot move it.
+                // A steer drained during the turn took a later slot; the running turn stays the cut.
+                let running_turn = self
+                    .tool_context
+                    .active_message_parent_prompt_index
+                    .load(std::sync::atomic::Ordering::Acquire);
+                let prompt_counter = self.chat_state_handle.get_prompt_index().await;
+                let target_prompt_index =
+                    rewind_target_for_running_turn(running_turn, prompt_counter);
                 let binding =
                     xai_message_delivery_core::TurnBinding::new(requested.to_owned(), turn_epoch);
                 let (message_completions, had_fallbacks) = self.transition_parent_messages(
@@ -1053,5 +1056,27 @@ impl SessionActor {
                 .kill_foreground_commands()
                 .await;
         }
+    }
+}
+
+/// A steer drained during the running turn takes a later prompt slot, so `prompt_counter - 1` would be the steer.
+pub(super) fn rewind_target_for_running_turn(running_turn: usize, prompt_counter: usize) -> usize {
+    if running_turn < prompt_counter {
+        running_turn
+    } else {
+        prompt_counter.saturating_sub(1)
+    }
+}
+
+#[cfg(test)]
+mod rewind_target_tests {
+    use super::rewind_target_for_running_turn;
+
+    #[test]
+    fn running_turn_stays_the_cancel_cut_when_steers_took_later_slots() {
+        assert_eq!(rewind_target_for_running_turn(3, 4), 3);
+        assert_eq!(rewind_target_for_running_turn(3, 6), 3);
+        assert_eq!(rewind_target_for_running_turn(0, 1), 0);
+        assert_eq!(rewind_target_for_running_turn(0, 0), 0);
     }
 }

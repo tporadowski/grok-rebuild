@@ -759,6 +759,10 @@ fn handle_interjection(notif: &acp::ExtNotification, app: &mut AppView) -> bool 
         return false;
     };
     let interjection_id = parsed.get("interjectionId").and_then(|v| v.as_str());
+    let prompt_index = parsed
+        .get("promptIndex")
+        .and_then(|v| v.as_u64())
+        .map(|v| v as usize);
     let sid = acp::SessionId::new(session_id.to_string());
     let Some(SessionMatch::Root(id)) = find_session_match(app, &sid) else {
         return false;
@@ -767,6 +771,12 @@ fn handle_interjection(notif: &acp::ExtNotification, app: &mut AppView) -> bool 
     let Some(agent) = app.agents.get_mut(&id) else {
         return false;
     };
+    // A drain stamp carries `promptIndex` and must land on the block already painted at enqueue.
+    // That check comes before originator dedup: a stamp that still carries an id would otherwise be dropped.
+    if let Some(prompt_index) = prompt_index {
+        let stamped = stamp_indexed_interjection(agent, text, prompt_index);
+        return stamped && is_active;
+    }
     if let Some(iid) = interjection_id {
         if agent.self_interjection_ids.remove(iid) {
             agent.interjection_painted_blocks.remove(iid);
@@ -793,6 +803,25 @@ fn handle_interjection(notif: &acp::ExtNotification, app: &mut AppView) -> bool 
         .scrollback
         .push_block(RenderBlock::interjection_prompt(text));
     is_active
+}
+
+/// Write `prompt_index` onto the first unindexed interjection whose text is the typed steer.
+/// Returns false when nothing matches, and does not insert a second block.
+fn stamp_indexed_interjection(agent: &mut AgentView, text: &str, prompt_index: usize) -> bool {
+    let len = agent.scrollback.len();
+    for index in 0..len {
+        let Some(entry) = agent.scrollback.entry_mut(index) else {
+            continue;
+        };
+        let RenderBlock::UserPrompt(block) = &mut entry.block else {
+            continue;
+        };
+        if block.is_interjection && block.prompt_index.is_none() && block.text == text {
+            block.prompt_index = Some(prompt_index);
+            return true;
+        }
+    }
+    false
 }
 fn handle_ext_method(ext: xai_acp_lib::AcpArgs<acp::ExtRequest>, app: &mut AppView) -> bool {
     match ext.request.method.as_ref() {

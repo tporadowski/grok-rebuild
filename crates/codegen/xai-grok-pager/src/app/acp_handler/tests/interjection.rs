@@ -196,6 +196,68 @@
     }
 
     #[test]
+    fn interjection_prompt_index_stamps_the_existing_block() {
+        let mut app = make_app_with_agent("sess-view");
+        app.agents.get_mut(&AgentId(0)).unwrap().scrollback.push_block(
+            RenderBlock::interjection_prompt("please also"),
+        );
+        let before = app.agents.get(&AgentId(0)).unwrap().scrollback.len();
+        let affected = handle_ext_notification(
+            &interjection_ext_with_prompt_index("sess-view", "please also", 1),
+            &mut app,
+        );
+        assert!(affected, "stamping the visible session must count as active");
+        let agent = app.agents.get(&AgentId(0)).unwrap();
+        assert_eq!(agent.scrollback.len(), before, "the stamp must not push a second block");
+        match agent.scrollback.get(0).map(|entry| &entry.block) {
+            Some(RenderBlock::UserPrompt(block)) => {
+                assert!(block.is_interjection);
+                assert_eq!(block.text, "please also");
+                assert_eq!(block.prompt_index, Some(1));
+            }
+            other => panic!("expected the painted interjection, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn interjection_prompt_index_fills_the_first_unindexed_match() {
+        let mut app = make_app_with_agent("sess-view");
+        {
+            let scrollback = &mut app.agents.get_mut(&AgentId(0)).unwrap().scrollback;
+            scrollback.push_block(RenderBlock::interjection_prompt("again"));
+            scrollback.push_block(RenderBlock::interjection_prompt("again"));
+        }
+        assert!(handle_ext_notification(
+            &interjection_ext_with_prompt_index("sess-view", "again", 3),
+            &mut app,
+        ));
+        assert!(handle_ext_notification(
+            &interjection_ext_with_prompt_index("sess-view", "again", 4),
+            &mut app,
+        ));
+        let agent = app.agents.get(&AgentId(0)).unwrap();
+        assert_eq!(agent.scrollback.len(), 2);
+        let indexes: Vec<Option<usize>> = (0..2)
+            .map(|index| match agent.scrollback.get(index).map(|entry| &entry.block) {
+                Some(RenderBlock::UserPrompt(block)) => block.prompt_index,
+                other => panic!("expected an interjection block, got {other:?}"),
+            })
+            .collect();
+        assert_eq!(indexes, vec![Some(3), Some(4)]);
+    }
+
+    #[test]
+    fn interjection_prompt_index_without_a_match_inserts_nothing() {
+        let mut app = make_app_with_agent("sess-view");
+        let affected = handle_ext_notification(
+            &interjection_ext_with_prompt_index("sess-view", "missing", 2),
+            &mut app,
+        );
+        assert!(!affected);
+        assert_eq!(app.agents.get(&AgentId(0)).unwrap().scrollback.len(), 0);
+    }
+
+    #[test]
     fn interjection_notification_dedups_originators_own_echo() {
         // The originator rendered an optimistic block in dispatch_interject and recorded the id
         // Its own broadcast echo must be dropped (no dup) and the id forgotten

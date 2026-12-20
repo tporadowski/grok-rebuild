@@ -327,6 +327,7 @@ pub(crate) mod chat_rebuild {
     struct ChatReducer {
         user_parts: Vec<ContentPart>,
         user_is_interjection: bool,
+        user_prompt_index: Option<usize>,
         agent_text: String,
         agent_tool_calls: Vec<ToolCall>,
 
@@ -344,6 +345,7 @@ pub(crate) mod chat_rebuild {
             Self {
                 user_parts: Vec::new(),
                 user_is_interjection: false,
+                user_prompt_index: None,
                 agent_text: String::new(),
                 agent_tool_calls: Vec::new(),
                 in_user_turn: false,
@@ -403,8 +405,12 @@ pub(crate) mod chat_rebuild {
             let interjection = super::is_interjection_chunk(chunk);
             let opens_interjection =
                 interjection && matches!(chunk.content, acp::ContentBlock::Text(_));
+            let chunk_pi = super::content_chunk_prompt_index(chunk);
             if interjection != self.user_is_interjection || opens_interjection {
                 out.extend(self.flush_user());
+                self.user_prompt_index = chunk_pi;
+            } else if self.user_prompt_index.is_none() {
+                self.user_prompt_index = chunk_pi;
             }
             self.user_is_interjection = interjection;
 
@@ -527,6 +533,7 @@ pub(crate) mod chat_rebuild {
 
         fn flush_user(&mut self) -> Option<ConversationItem> {
             let interjection = std::mem::take(&mut self.user_is_interjection);
+            let prompt_index = self.user_prompt_index.take();
             if self.user_parts.is_empty() {
                 return None;
             }
@@ -541,7 +548,7 @@ pub(crate) mod chat_rebuild {
                 synthetic_reason,
                 cwd_generation: None,
                 prior_turn_interrupt: None,
-                prompt_index: None,
+                prompt_index,
             });
             self.item_count += 1;
             Some(item)
@@ -573,6 +580,7 @@ pub(crate) mod chat_rebuild {
         fn reset(&mut self) {
             self.user_parts.clear();
             self.user_is_interjection = false;
+            self.user_prompt_index = None;
             self.agent_text.clear();
             self.agent_tool_calls.clear();
             self.tool_args.clear();
@@ -974,6 +982,16 @@ impl Default for CopySessionOptions {
     }
 }
 
+/// Chunk `_meta.promptIndex`, if present.
+fn content_chunk_prompt_index(chunk: &acp::ContentChunk) -> Option<usize> {
+    chunk
+        .meta
+        .as_ref()
+        .and_then(|m| m.get("promptIndex"))
+        .and_then(|v| v.as_u64())
+        .map(|v| v as usize)
+}
+
 /// Chunk `_meta.promptIndex` on an ACP `UserMessageChunk`, if present.
 fn acp_user_chunk_prompt_index(update: &SessionUpdate) -> Option<usize> {
     let SessionUpdate::Acp(n) = update else {
@@ -982,12 +1000,7 @@ fn acp_user_chunk_prompt_index(update: &SessionUpdate) -> Option<usize> {
     let acp::SessionUpdate::UserMessageChunk(chunk) = &n.update else {
         return None;
     };
-    chunk
-        .meta
-        .as_ref()
-        .and_then(|m| m.get("promptIndex"))
-        .and_then(|v| v.as_u64())
-        .map(|v| v as usize)
+    content_chunk_prompt_index(chunk)
 }
 
 pub(crate) const HOST_TURN_META_KEY: &str = "hostTurn";
@@ -1594,6 +1607,8 @@ pub(crate) struct RawChunkMetaPeek {
     pub prompt_index: Option<u64>,
     #[serde(default, rename = "hostTurn")]
     pub host_turn: Option<bool>,
+    #[serde(default)]
+    pub interjection: Option<bool>,
 }
 
 /// Role of one item in the rewind timeline, as seen by [`filter_rewind_by`].
@@ -2139,6 +2154,8 @@ pub(crate) struct ContentPeek<'a> {
 pub(crate) struct ContentMetaPeek<'a> {
     #[serde(borrow, default)]
     pub bash_command: Option<std::borrow::Cow<'a, str>>,
+    #[serde(borrow, default, rename = "displayText")]
+    pub display_text: Option<std::borrow::Cow<'a, str>>,
 }
 
 /// Parse one `updates.jsonl` line into a [`PromptExtractEvent`].
@@ -2192,10 +2209,22 @@ pub(crate) fn parse_prompt_extract_event(line: &str) -> PromptExtractEvent {
                 .meta
                 .as_ref()
                 .and_then(|m| m.prompt_index.map(|v| v as usize));
-            return PromptExtractEvent::UserTextChunk {
-                text: text.into_owned(),
-                prompt_index,
+            let interjection = peek
+                .update
+                .meta
+                .as_ref()
+                .is_some_and(|m| m.interjection == Some(true));
+            let text = if interjection {
+                content
+                    .meta
+                    .as_ref()
+                    .and_then(|m| m.display_text.clone())
+                    .map(|display| display.into_owned())
+                    .unwrap_or_else(|| text.into_owned())
+            } else {
+                text.into_owned()
             };
+            return PromptExtractEvent::UserTextChunk { text, prompt_index };
         }
         // user_message_chunk with non-text content (e.g., image) still ends any in-progress user message
         return PromptExtractEvent::NotUserMessage;
@@ -2359,6 +2388,49 @@ mod tests {
                     (framed("second"), true),
                     ("next prompt".to_string(), false),
                 ]
+            );
+        }
+
+        fn user_with_index(text: &str, prompt_index: usize) -> acp::SessionUpdate {
+            let mut meta = serde_json::Map::new();
+            meta.insert("promptIndex".into(), serde_json::json!(prompt_index));
+            acp::SessionUpdate::UserMessageChunk(text_chunk(text).meta(Some(meta)))
+        }
+
+        fn interjection_with_index(typed: &str, prompt_index: usize) -> acp::SessionUpdate {
+            let mut meta = serde_json::Map::new();
+            meta.insert(INTERJECTION_META_KEY.into(), serde_json::json!(true));
+            meta.insert("promptIndex".into(), serde_json::json!(prompt_index));
+            acp::SessionUpdate::UserMessageChunk(
+                text_chunk(&xai_interjection_core::format_interjection(
+                    typed.to_string(),
+                ))
+                .meta(Some(meta)),
+            )
+        }
+
+        /// A steer marker must not be the only marker after a rebuild, or unmarked human turns drop out of truncation.
+        #[test]
+        fn rebuilt_user_items_keep_chunk_prompt_index() {
+            let items = rebuild(vec![
+                user_with_index("alpha", 0),
+                agent("working"),
+                interjection_with_index("please also add tests", 1),
+                user_with_index("bravo", 2),
+            ]);
+            let indexes: Vec<(bool, Option<usize>)> = items
+                .iter()
+                .filter_map(|item| match item {
+                    ConversationItem::User(u) => Some((
+                        u.synthetic_reason == SyntheticReason::Interjection,
+                        u.prompt_index,
+                    )),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(
+                indexes,
+                vec![(false, Some(0)), (true, Some(1)), (false, Some(2))]
             );
         }
     }
@@ -3062,6 +3134,17 @@ mod tests {
         );
     }
 
+    #[test]
+    fn parse_interjection_chunk_uses_display_text_and_prompt_index() {
+        let line = acp_envelope(
+            r#"{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"<user_query>\nplease also add tests\n</user_query>","_meta":{"displayText":"please also add tests"}},"_meta":{"interjection":true,"promptIndex":1}}"#,
+        );
+        assert_eq!(
+            parse_prompt_extract_event(&line),
+            PromptExtractEvent::user_text_pi("please also add tests", 1)
+        );
+    }
+
     fn user_chunk(text: &str, prompt_index: Option<usize>) -> SessionUpdate {
         let mut chunk = acp::ContentChunk::new(acp::ContentBlock::Text(acp::TextContent::new(
             text.to_string(),
@@ -3073,6 +3156,26 @@ mod tests {
                     .cloned(),
             );
         }
+        SessionUpdate::Acp(Box::new(acp::SessionNotification::new(
+            acp::SessionId::new("s"),
+            acp::SessionUpdate::UserMessageChunk(chunk),
+        )))
+    }
+
+    fn interjection_chunk(frame: &str, display: &str, prompt_index: usize) -> SessionUpdate {
+        let text = acp::TextContent::new(frame.to_string()).meta(
+            serde_json::json!({ "displayText": display })
+                .as_object()
+                .cloned(),
+        );
+        let chunk = acp::ContentChunk::new(acp::ContentBlock::Text(text)).meta(
+            serde_json::json!({
+                "interjection": true,
+                "promptIndex": prompt_index,
+            })
+            .as_object()
+            .cloned(),
+        );
         SessionUpdate::Acp(Box::new(acp::SessionNotification::new(
             acp::SessionId::new("s"),
             acp::SessionUpdate::UserMessageChunk(chunk),
@@ -3174,6 +3277,31 @@ mod tests {
         assert_eq!(
             truncate_for_prompt_by(&updates, 5, rewind_step_for_update),
             6
+        );
+    }
+
+    /// A marked interjection is its own counted turn. Target 0 keeps P0 and cuts at the steer.
+    /// Target 1 keeps the steer and cuts at P2.
+    #[test]
+    fn updates_truncate_cuts_at_a_marked_interjection() {
+        let updates = vec![
+            user_chunk("P0", Some(0)),
+            agent_chunk("A0"),
+            interjection_chunk(
+                "<user_query>\nplease also add tests\n</user_query>",
+                "please also add tests",
+                1,
+            ),
+            agent_chunk("after steer"),
+            user_chunk("P2", Some(2)),
+        ];
+        assert_eq!(
+            truncate_for_prompt_by(&updates, 0, rewind_step_for_update),
+            2
+        );
+        assert_eq!(
+            truncate_for_prompt_by(&updates, 1, rewind_step_for_update),
+            4
         );
     }
 

@@ -2883,6 +2883,36 @@ mod tests {
         assert_eq!(conversation_truncate_for_prompt(&conversation, 1), 5);
     }
 
+    /// A steer that consumed a prompt slot is a cut. An unmarked interjection above stays a phantom.
+    #[test]
+    fn test_truncate_for_prompt_marked_interjection_is_its_own_cut() {
+        let marked = |text: &str, idx: usize| {
+            let mut item = ConversationItem::user(text);
+            item.set_prompt_index(idx);
+            item
+        };
+        let mut steer = ConversationItem::interjection("please also add tests");
+        steer.set_prompt_index(1);
+        let conversation = vec![
+            ConversationItem::system("System"),
+            marked("alpha", 0),
+            ConversationItem::assistant("working"),
+            steer,
+            marked("bravo", 2),
+        ];
+        let at = |idx: usize| {
+            conversation
+                .iter()
+                .position(
+                    |item| matches!(item, ConversationItem::User(u) if u.prompt_index == Some(idx)),
+                )
+                .unwrap_or_else(|| panic!("missing prompt {idx}"))
+        };
+        assert_eq!(conversation_truncate_for_prompt(&conversation, 0), at(0));
+        assert_eq!(conversation_truncate_for_prompt(&conversation, 1), at(1));
+        assert_eq!(conversation_truncate_for_prompt(&conversation, 2), at(2));
+    }
+
     /// Explicit `UserItem::prompt_index` markers are authoritative.
     /// They resync the running index regardless of synthetic reasons.
     /// They also locate the cut in compaction-rebuilt prefixes where counting is structurally wrong.

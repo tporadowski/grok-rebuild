@@ -5243,9 +5243,50 @@ fn replay_interjection_chunk_renders_as_interjection_block() {
             );
             assert_eq!(
                 block.prompt_index, None,
-                "the shell never numbers interjections"
+                "an interjection without promptIndex stays unnumbered"
             );
             assert!(!block.is_cron && !block.is_bash);
+        }
+        other => panic!("expected UserPrompt, got {:?}", other),
+    }
+}
+fn interjection_user_message_with_prompt_index(
+    typed: &str,
+    prompt_index: u64,
+) -> acp::SessionUpdate {
+    let mut chunk_meta = serde_json::Map::new();
+    chunk_meta.insert("modelId".into(), serde_json::json!("test-model"));
+    chunk_meta.insert("interjection".into(), serde_json::Value::Bool(true));
+    chunk_meta.insert("promptIndex".into(), serde_json::json!(prompt_index));
+    let mut text_meta = serde_json::Map::new();
+    text_meta.insert("displayText".into(), serde_json::json!(typed));
+    let framed = xai_interjection_core::format_interjection(typed.to_string());
+    acp::SessionUpdate::UserMessageChunk(
+        acp::ContentChunk::new(acp::ContentBlock::Text(
+            acp::TextContent::new(framed).meta(Some(text_meta)),
+        ))
+        .meta(Some(chunk_meta)),
+    )
+}
+#[test]
+fn replay_indexed_interjection_chunk_keeps_its_prompt_index() {
+    let mut sb = ScrollbackState::new();
+    let mut tracker = AcpUpdateTracker::new();
+    let replay = NotificationMeta {
+        is_replay: true,
+        ..Default::default()
+    };
+    assert!(tracker.handle_update(
+        interjection_user_message_with_prompt_index("please also add tests", 1),
+        &replay,
+        &mut sb
+    ));
+    assert_eq!(sb.len(), 1);
+    match &sb.get(0).unwrap().block {
+        RenderBlock::UserPrompt(block) => {
+            assert_eq!(block.text, "please also add tests");
+            assert!(block.is_interjection);
+            assert_eq!(block.prompt_index, Some(1));
         }
         other => panic!("expected UserPrompt, got {:?}", other),
     }

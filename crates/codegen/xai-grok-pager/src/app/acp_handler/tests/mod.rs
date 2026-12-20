@@ -1365,6 +1365,19 @@ pub(super) fn interjection_ext_with_id(
     }
     acp_fixtures::ext_notification("x.ai/session/interjection", &payload)
 }
+/// Drain stamp: the same method, plus the steer's `promptIndex`, and no originator id.
+pub(super) fn interjection_ext_with_prompt_index(
+    session_id: &str,
+    text: &str,
+    prompt_index: u64,
+) -> acp::ExtNotification {
+    let payload = serde_json::json!({
+        "sessionId": session_id,
+        "text": text,
+        "promptIndex": prompt_index,
+    });
+    acp_fixtures::ext_notification("x.ai/session/interjection", &payload)
+}
 /// Text of the most recent user prompt block in scrollback, if any.
 /// Interjections render as standard user prompt blocks.
 pub(super) fn last_interjection_text(sb: &ScrollbackState) -> Option<String> {

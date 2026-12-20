@@ -814,6 +814,105 @@ fn shell_prompt_index_at_resolves_interjection_to_enclosing_turn() {
     assert_eq!(shell_prompt_index_at(&sb, ij_idx + 1), Some(0));
 }
 
+/// A steer the shell has numbered is its own rewind point. The agent text after it still belongs to the turn.
+#[test]
+fn shell_prompt_index_at_returns_an_indexed_steer() {
+    use super::super::rewind::shell_prompt_index_at;
+
+    let mut sb = ScrollbackState::new();
+    sb.push_block(user_block("alpha", Some(0)));
+    sb.push_block(RenderBlock::agent_message("a"));
+    let ij = sb.push_block(interjection_block("please also add tests", Some(1)));
+    sb.push_block(RenderBlock::agent_message("a2"));
+    sb.push_block(user_block("bravo", Some(2)));
+
+    let ij_idx = sb.index_of_id(ij).unwrap();
+    assert_eq!(shell_prompt_index_at(&sb, ij_idx), Some(1));
+    assert_eq!(shell_prompt_index_at(&sb, ij_idx + 1), Some(0));
+}
+
+fn interjection_block(text: &str, pi: Option<usize>) -> RenderBlock {
+    let mut block = UserPromptBlock::interjection(text);
+    block.prompt_index = pi;
+    RenderBlock::UserPrompt(block)
+}
+
+fn rewind_point_preview(
+    prompt_index: usize,
+    preview: &str,
+) -> crate::views::rewind::RewindPointInfo {
+    crate::views::rewind::RewindPointInfo {
+        prompt_index,
+        created_at: String::new(),
+        num_file_snapshots: 0,
+        prompt_preview: Some(preview.into()),
+        has_file_changes: false,
+    }
+}
+
+/// Selecting a numbered steer and rewinding confirms that steer's point, and the selection stays on the steer.
+#[test]
+fn rewind_from_selected_steer_opens_confirm_on_that_steer() {
+    let mut app = test_app_with_agent();
+    let id = AgentId(0);
+    let steer_idx = {
+        let agent = app.agents.get_mut(&id).unwrap();
+        agent.scrollback.push_block(user_block("alpha", Some(0)));
+        agent
+            .scrollback
+            .push_block(RenderBlock::agent_message("working"));
+        agent
+            .scrollback
+            .push_block(interjection_block("please also add tests", Some(1)));
+        agent
+            .scrollback
+            .push_block(RenderBlock::agent_message("still working"));
+        agent.scrollback.push_block(user_block("bravo", Some(2)));
+        agent.scrollback.prepare_layout(80, 40);
+        agent.scrollback.set_selected(Some(2));
+        agent.scrollback.selected()
+    };
+    assert_eq!(steer_idx, Some(2));
+
+    let effects = dispatch(Action::Rewind, &mut app);
+    assert!(
+        matches!(effects.first(), Some(Effect::FetchRewindPoints { .. })),
+        "got {effects:?}"
+    );
+    let effects = dispatch(
+        Action::TaskComplete(TaskResult::RewindPointsLoaded {
+            agent_id: id,
+            points: vec![
+                rewind_point_preview(0, "alpha"),
+                rewind_point_preview(1, "please also add tests"),
+                rewind_point_preview(2, "bravo"),
+            ],
+        }),
+        &mut app,
+    );
+    assert!(
+        effects.is_empty(),
+        "confirm waits for Yes/No, got {effects:?}"
+    );
+
+    match agent_ref(&app, id).rewind_state.as_ref().unwrap().phase {
+        crate::views::rewind::RewindPhase::Confirm {
+            target_prompt_index,
+            ref prompt_preview,
+            ..
+        } => {
+            assert_eq!(target_prompt_index, 1);
+            assert_eq!(prompt_preview.as_deref(), Some("please also add tests"));
+        }
+        ref other => panic!("expected confirm on the steer, got {other:?}"),
+    }
+    assert_eq!(
+        agent_ref(&app, id).scrollback.selected(),
+        steer_idx,
+        "selection stays on the steer, not the turn-start prompt"
+    );
+}
+
 /// Legacy meta-less scrollbacks: the positional count inside `shell_prompt_index_at` must also exclude interjections.
 #[test]
 fn shell_prompt_index_at_counting_fallback_skips_interjections() {

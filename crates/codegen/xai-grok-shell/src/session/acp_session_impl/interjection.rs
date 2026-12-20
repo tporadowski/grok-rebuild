@@ -169,6 +169,24 @@ impl SessionActor {
         }
     }
 
+    /// Tell every client which prompt slot a drained steer took, so rewind can open on that block.
+    /// The enqueue broadcast stays index-less; this one carries `promptIndex` and no originator id.
+    fn broadcast_interjection_prompt_index(&self, text: &str, prompt_index: usize) {
+        let payload = serde_json::json!({
+            "sessionId": self.session_info.id.0.as_ref(),
+            "text": text,
+            "promptIndex": prompt_index,
+        });
+        if let Ok(params) = serde_json::value::to_raw_value(&payload) {
+            self.notifications
+                .gateway
+                .forward_fire_and_forget(acp::ExtNotification::new(
+                    "x.ai/session/interjection",
+                    params.into(),
+                ));
+        }
+    }
+
     /// Persist and optionally notify the pager for a synthetic user message.
     pub(super) async fn persist_synthetic_user_message(
         &self,
@@ -177,7 +195,7 @@ impl SessionActor {
         images: &[acp::ImageContent],
     ) {
         let model_id = self.current_model_id().await;
-        self.persist_synthetic_user_message_with_model(text, None, images, &model_id);
+        self.persist_synthetic_user_message_with_model(text, None, None, images, &model_id);
 
         // Notify pager (skipped for interjections; the pager has a local block)
         if notify_pager {
@@ -204,11 +222,15 @@ impl SessionActor {
         &self,
         text: &str,
         interjection_display_text: Option<&str>,
+        prompt_index: Option<usize>,
         images: &[acp::ImageContent],
         model_id: &str,
     ) {
         let mut user_chunk_meta = serde_json::Map::new();
         user_chunk_meta.insert("modelId".into(), serde_json::json!(model_id));
+        if let Some(prompt_index) = prompt_index {
+            user_chunk_meta.insert("promptIndex".into(), serde_json::json!(prompt_index));
+        }
         let mut text_block = acp::TextContent::new(text.to_string());
         if let Some(display_text) = interjection_display_text {
             user_chunk_meta.insert(
@@ -369,15 +391,21 @@ impl SessionActor {
             for img in &images {
                 item.add_image(pick_user_image_url(img));
             }
-            prepared.push((wrapped, sanitized, images, item));
+            // `text` is the typed buffer. displayText, the rewind cache, and the pager stamp all use it.
+            prepared.push((wrapped, text.clone(), images, item));
         }
-        // Last await before the submit; from here persistence is deliberately synchronous so no
-        // cancellation point can separate the submitted batch from its persisted user chunks
+        // Last awaits before the submit; from here persistence is deliberately synchronous so no
+        // cancellation point can separate the submitted batch from its persisted user chunks.
         let model_id = self.current_model_id().await;
-        let (persist_parts, chat_items): (Vec<_>, Vec<_>) = prepared
+        // The slot is allocated when the conversation item exists. Side effects wait until the push lands.
+        let base = self.chat_state_handle.get_prompt_index().await;
+        let (persist_parts, mut chat_items): (Vec<_>, Vec<_>) = prepared
             .into_iter()
-            .map(|(wrapped, typed, images, item)| ((wrapped, typed, images), item))
+            .map(|(wrapped, raw, images, item)| ((wrapped, raw, images), item))
             .unzip();
+        for (offset, item) in chat_items.iter_mut().enumerate() {
+            item.set_prompt_index(base + offset);
+        }
         if self
             .chat_state_handle
             .try_push_user_messages_batch(chat_items)
@@ -393,13 +421,18 @@ impl SessionActor {
         // Persist only after the submit succeeded: on the failure/cancel paths the entries go back
         // to the buffer and the fallback-prompt turn persists them, so persisting here too would
         // duplicate the user chunks in updates.jsonl
-        for (wrapped, typed, images) in persist_parts {
+        for (offset, (wrapped, raw, images)) in persist_parts.into_iter().enumerate() {
+            let prompt_index = base + offset;
+            self.chat_state_handle.increment_prompt_index();
+            self.chat_state_handle.cache_prompt_text(raw.clone());
             self.persist_synthetic_user_message_with_model(
                 &wrapped,
-                Some(&typed),
+                Some(&raw),
+                Some(prompt_index),
                 &images,
                 &model_id,
             );
+            self.broadcast_interjection_prompt_index(&raw, prompt_index);
         }
         guard.defuse();
         tracing::info!("Injected mid-turn interjections as standalone synthetic user messages");

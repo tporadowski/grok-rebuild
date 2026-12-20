@@ -56,6 +56,10 @@ Never decompile the official `grok` binary and never paste recovered pseudocode 
 
 Append new entries as `D-019`, `D-020`, and so on. Do not renumber.
 
+### D-411 — Rewind from a selected steer opens on that steer
+
+`v100-x04`. A drained steer takes the next `prompt_index` slot. The chat-state counter increments, `prompt_texts` stores the typed buffer text, the conversation item records that index, and the persisted chunk stores `_meta.promptIndex` plus `displayText` of that typed text. The pager stamps the index onto the existing interjection block through `x.ai/session/interjection` with `promptIndex`. `shell_prompt_index_at` returns that index when the selected block is the indexed steer. A later entry in the same turn still maps to the turn's starting prompt. An interjection with no `promptIndex` stays out of the positional count. Cancelling the running turn uses `active_message_parent_prompt_index` while that index is below the prompt counter, so the turn remains the cancel cut after a mid-turn steer. File snapshots stay on the turn index. Picker preselect when a steer row disappears is `v101-x07`, `v102-x07`, and `v102-x14`.
+
 ### D-410 — MCP sign-in continues when the credential file cannot be read
 
 `v100-x08`. A missing `mcp_credentials.json` is already an empty store. A file that cannot be read or parsed made `McpCredentialStoreAdapter::load` return `AuthError::InternalError`. rmcp's HTTP auth client sends the request that starts sign-in only when `get_access_token` is `AuthorizationRequired`, which is `load` returning `Ok(None)`. Any other load error aborts before that request, and `initialize_from_store` fails hydration instead of reporting that no credentials were stored.
@@ -1856,7 +1860,7 @@ Refresh these numbers at the end of a session.
 
 Catalog rows: 1287. Pending: 237. Skipped: 10. Done: 809. Already: 128. Deferred: 103.
 
-**Next:** `v100-x04`.
+**Next:** `v100-x07`.
 
 ## Waves
 
@@ -3031,7 +3035,7 @@ id | status | wave | kind | flag | covered | note
 - v99-x11 | deferred | W14 | Bug Fixes |  |  | **Messages you type while a `&` send is starting** now go to the cloud session.
 - v99-x13 | done | W14 | Bug Fixes |  |  | **Fixed duplicate display** of linked files when echoing a prompt that names a file.
 - v99-x15 | deferred | W14 | Bug Fixes |  |  | **Send Now** now tells the user when a copy of the row was also queued and could not be cancelled.
-- v100-x04 | pending | W14 | Bug Fixes |  |  | **Rewind from a selected steer** opens on that steer, rather than the whole turn.
+- v100-x04 | done | W14 | Bug Fixes |  |  | **Rewind from a selected steer** opens on that steer, rather than the whole turn.
 - v100-x07 | pending | W14 | Bug Fixes |  |  | **Send Now** on a queued row says the row is still waiting when Send Now is unavailable, rather than saying the row already left the queue.
 - v101-f01 | pending | W14 | Features |  |  | **`.cursor/rules/*.mdc` files** load by their frontmatter (`alwaysApply`, `globs`, and `description`).
 - v101-x03 | pending | W14 | Bug Fixes |  |  | **A failed start with exit status 127** explains that the shell could not find or start the command.

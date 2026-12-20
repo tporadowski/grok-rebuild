@@ -497,8 +497,13 @@ impl ReplayState {
         let text = std::mem::take(&mut self.current_user_text);
         let pi = self.current_user_prompt_index.take();
         if interjection {
-            // Tagged like the live drain's item; never a counted turn
-            self.conversation.push(ConversationItem::interjection(text));
+            // An indexed steer is its own rewind point. An unmarked interjection stays a phantom.
+            let mut item = ConversationItem::interjection(text);
+            if let Some(pi) = pi {
+                item.set_prompt_index(pi);
+                self.prompt_counter += 1;
+            }
+            self.conversation.push(item);
             return;
         }
         if let Some(pi) = pi {
@@ -1067,6 +1072,74 @@ mod tests {
             result.prompt_index_reached, 2,
             "interjections are never counted as turns"
         );
+    }
+
+    fn make_indexed_interjection_update(
+        session_id: &str,
+        typed: &str,
+        prompt_index: usize,
+    ) -> SessionUpdate {
+        SessionUpdate::Acp(Box::new(acp::SessionNotification::new(
+            acp::SessionId::new(session_id),
+            acp::SessionUpdate::UserMessageChunk(
+                acp::ContentChunk::new(acp::ContentBlock::Text(acp::TextContent::new(
+                    xai_interjection_core::format_interjection(typed.to_string()),
+                )))
+                .meta(
+                    serde_json::json!({
+                        crate::session::storage::INTERJECTION_META_KEY: true,
+                        "promptIndex": prompt_index,
+                    })
+                    .as_object()
+                    .cloned(),
+                ),
+            ),
+        )))
+    }
+
+    #[test]
+    fn test_replay_indexed_interjection_counts_as_its_own_point() {
+        let tmp = TempDir::new().unwrap();
+        let updates = vec![
+            make_user_update_pi("s1", "P0", 0),
+            make_indexed_interjection_update("s1", "please also add tests", 1),
+            make_user_update_pi("s1", "P2", 2),
+            make_agent_update("s1", "A2"),
+        ];
+        let kept = replay_updates(&updates, tmp.path(), 2);
+        let users: Vec<(String, bool, Option<usize>)> = kept
+            .conversation
+            .iter()
+            .filter_map(|c| match c {
+                ConversationItem::User(u) => Some((
+                    c.text_content(),
+                    u.synthetic_reason == crate::sampling::SyntheticReason::Interjection,
+                    u.prompt_index,
+                )),
+                _ => None,
+            })
+            .collect();
+        let framed = |t: &str| xai_interjection_core::format_interjection(t.to_string());
+        assert_eq!(
+            users,
+            vec![
+                ("P0".to_string(), false, Some(0)),
+                (framed("please also add tests"), true, Some(1)),
+            ]
+        );
+        assert_eq!(kept.prompt_index_reached, 2);
+
+        let full = replay_updates(&updates, tmp.path(), 3);
+        assert_eq!(full.prompt_index_reached, 3);
+        let full_indexes: Vec<Option<usize>> = full
+            .conversation
+            .iter()
+            .filter_map(|c| match c {
+                ConversationItem::User(u) => Some(u.prompt_index),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(full_indexes, vec![Some(0), Some(1), Some(2)]);
     }
 
     #[test]

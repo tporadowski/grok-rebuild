@@ -9,7 +9,8 @@ use crate::scrollback::state::ScrollbackState;
 use crate::views::prompt_widget::{PromptWidget, StashedPrompt};
 use crate::views::rewind::{RewindPhase, RewindState};
 
-/// Interjections render as user prompts but the shell never numbers them, so counting them would skew the positional prompt-to-entry mapping.
+/// Positional counting skips every interjection, including an indexed steer.
+/// That steer is a rewind target through its own `prompt_index` (`shell_prompt_index_at`), not through this count.
 /// Known approximation: an interjection the shell converted into its own `interject-fallback-` turn IS shell-numbered.
 /// The positional fallback thus under-counts around it until a resume replays it as an indexed prompt.
 fn is_indexed_user_prompt(block: &RenderBlock) -> bool {
@@ -32,8 +33,14 @@ pub(in crate::app) fn shell_prompt_index_at(
         if let Some(e) = scrollback.get(idx)
             && let RenderBlock::UserPrompt(ref block) = e.block
         {
-            // A mid-turn interjection belongs to the enclosing turn; keep walking back to that turn's starting prompt
+            // The selected indexed steer is its own rewind point.
+            // Any other interjection still belongs to the enclosing turn.
             if block.is_interjection {
+                if idx == entry_idx
+                    && let Some(pi) = block.prompt_index
+                {
+                    return Some(pi);
+                }
                 continue;
             }
             if let Some(pi) = block.prompt_index {

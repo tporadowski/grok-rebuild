@@ -144,19 +144,47 @@ async fn drain_multiple_interjections_pushes_one_user_message_each_in_order() {
             }
 
             let persisted = persisted_user_text_chunks(&mut persistence_rx);
-            let expected = |typed: &str| PersistedUserText {
+            let expected = |typed: &str, prompt_index: usize| PersistedUserText {
                 text: format_interjection(typed.to_string()),
                 display_text: Some(typed.to_string()),
                 interjection: true,
+                prompt_index: Some(prompt_index),
             };
             assert_eq!(
                 persisted,
                 [
-                    expected("first steer"),
-                    expected("second steer"),
-                    expected("third steer")
+                    expected("first steer", 0),
+                    expected("second steer", 1),
+                    expected("third steer", 2)
                 ],
-                "the drain must persist the model-facing frame, the typed displayText, and the interjection flag, in FIFO order"
+                "the drain must persist the model-facing frame, the typed displayText, the interjection flag, and each steer's promptIndex, in FIFO order"
+            );
+
+            let indexes: Vec<Option<usize>> = conversation
+                .iter()
+                .filter_map(|item| match item {
+                    ConversationItem::User(u)
+                        if u.synthetic_reason == SyntheticReason::Interjection =>
+                    {
+                        Some(u.prompt_index)
+                    }
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(indexes, vec![Some(0), Some(1), Some(2)]);
+            let snapshot = actor
+                .chat_state_handle
+                .snapshot()
+                .await
+                .expect("chat snapshot");
+            assert_eq!(snapshot.prompt_index, 3);
+            assert_eq!(
+                snapshot.prompt_texts,
+                vec![
+                    "first steer".to_string(),
+                    "second steer".to_string(),
+                    "third steer".to_string()
+                ]
             );
         })
         .await;
@@ -168,6 +196,7 @@ struct PersistedUserText {
     text: String,
     display_text: Option<String>,
     interjection: bool,
+    prompt_index: Option<usize>,
 }
 
 fn persisted_user_text_chunks(
@@ -187,6 +216,12 @@ fn persisted_user_text_chunks(
                                 .and_then(|v| v.as_str())
                                 .map(str::to_string),
                             interjection: crate::session::storage::is_interjection_chunk(chunk),
+                            prompt_index: chunk
+                                .meta
+                                .as_ref()
+                                .and_then(|m| m.get("promptIndex"))
+                                .and_then(|v| v.as_u64())
+                                .map(|v| v as usize),
                         }),
                         _ => None,
                     },
@@ -221,8 +256,119 @@ async fn followup_message_persists_without_interjection_flag() {
                     text: "use the staging bucket".to_string(),
                     display_text: None,
                     interjection: false,
+                    prompt_index: None,
                 }]
             );
+        })
+        .await;
+}
+
+/// A steer drained after a real turn is the next rewind point, and the pager hears that index.
+#[tokio::test]
+async fn drain_interjection_is_its_own_rewind_point() {
+    let local = tokio::task::LocalSet::new();
+    local
+        .run_until(async {
+            let (gateway_tx, mut gateway_rx) =
+                tokio::sync::mpsc::unbounded_channel::<xai_acp_lib::AcpClientMessage>();
+            let (persistence_tx, mut persistence_rx) =
+                tokio::sync::mpsc::unbounded_channel::<PersistenceMsg>();
+            let actor = create_test_actor(0, 256_000, 85, gateway_tx, persistence_tx).await;
+
+            actor.chat_state_handle.increment_prompt_index();
+            actor
+                .chat_state_handle
+                .cache_prompt_text("alpha".to_string());
+            let mut turn = ConversationItem::user("alpha");
+            turn.set_prompt_index(0);
+            actor
+                .chat_state_handle
+                .push_user_message_and_ack(turn)
+                .await
+                .expect("seeded turn must reach chat state");
+
+            let typed = "please also add tests";
+            actor.pending_interjections.push(PendingInterjection {
+                text: typed.to_string(),
+                attachments: vec![],
+            });
+            assert!(actor.drain_pending_interjections().await);
+
+            let conversation = actor.chat_state_handle.get_conversation().await;
+            let at = |idx: usize| {
+                conversation.iter().position(|item| {
+                    matches!(item, ConversationItem::User(u) if u.prompt_index == Some(idx))
+                })
+            };
+            let alpha_at = at(0).expect("the seeded turn keeps prompt 0");
+            let steer_at = at(1).expect("the steer takes prompt 1");
+            assert!(steer_at > alpha_at);
+            assert_eq!(
+                crate::sampling::conversation_truncate_for_prompt(&conversation, 0),
+                alpha_at
+            );
+            assert_eq!(
+                crate::sampling::conversation_truncate_for_prompt(&conversation, 1),
+                steer_at
+            );
+            match conversation.get(steer_at) {
+                Some(ConversationItem::User(user)) => {
+                    assert_eq!(user.synthetic_reason, SyntheticReason::Interjection);
+                    assert_eq!(user.prompt_index, Some(1));
+                }
+                other => panic!("steer row missing, got {other:?}"),
+            }
+
+            let snapshot = actor
+                .chat_state_handle
+                .snapshot()
+                .await
+                .expect("chat snapshot");
+            assert_eq!(snapshot.prompt_index, 2);
+            assert_eq!(
+                snapshot.prompt_texts,
+                vec!["alpha".to_string(), typed.to_string()]
+            );
+
+            let points = actor.get_rewind_points().await;
+            assert!(
+                points.rewind_points.iter().any(|point| {
+                    point.prompt_index == 1
+                        && point.prompt_preview.as_deref() == Some(typed)
+                }),
+                "rewind points must list the steer, got {:?}",
+                points.rewind_points
+            );
+
+            let persisted = persisted_user_text_chunks(&mut persistence_rx);
+            assert!(
+                persisted.iter().any(|chunk| {
+                    chunk.interjection
+                        && chunk.prompt_index == Some(1)
+                        && chunk.display_text.as_deref() == Some(typed)
+                }),
+                "the persisted steer chunk must carry promptIndex 1 and the typed displayText, got {persisted:?}"
+            );
+
+            let mut stamped = None;
+            while let Ok(msg) = gateway_rx.try_recv() {
+                if let xai_acp_lib::AcpClientMessage::ExtNotification(args) = msg
+                    && args.request.method.as_ref() == "x.ai/session/interjection"
+                {
+                    let payload =
+                        serde_json::from_str::<serde_json::Value>(args.request.params.get()).ok();
+                    if payload
+                        .as_ref()
+                        .is_some_and(|value| value.get("promptIndex").is_some())
+                    {
+                        stamped = payload;
+                    }
+                }
+            }
+            let stamped = stamped.expect("drain must stamp the steer's prompt index");
+            assert_eq!(stamped.get("text").and_then(|v| v.as_str()), Some(typed));
+            assert_eq!(stamped.get("promptIndex").and_then(|v| v.as_u64()), Some(1));
+            assert!(stamped.get("interjectionId").is_none());
         })
         .await;
 }

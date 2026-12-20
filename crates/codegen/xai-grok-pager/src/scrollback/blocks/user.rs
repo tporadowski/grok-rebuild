@@ -145,8 +145,8 @@ pub struct UserPromptBlock {
     /// Whether this prompt was injected by the scheduler (cron/loop).
     pub is_cron: bool,
     /// Mid-turn interjection.
-    /// Renders identically to a typed prompt but is excluded from shell prompt-index bookkeeping.
-    /// The shell numbers only turn-starting prompts, so counting interjections would skew the positional prompt-to-entry mapping rewind uses.
+    /// An indexed steer (`prompt_index` set) is its own rewind target.
+    /// An unindexed interjection still belongs to the enclosing turn, and the positional count skips every interjection.
     pub is_interjection: bool,
     pub prompt_index: Option<usize>,
     /// Sanitized byte ranges into `text` rendered in the skill accent color (recognized `/command` tokens).
