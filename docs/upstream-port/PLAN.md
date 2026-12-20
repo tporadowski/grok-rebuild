@@ -56,6 +56,10 @@ Never decompile the official `grok` binary and never paste recovered pseudocode 
 
 Append new entries as `D-019`, `D-020`, and so on. Do not renumber.
 
+### D-370 — marketplace update matches a name, URL, or path
+
+`v97-x06`. `grok plugin marketplace update <arg>` updates every configured source with that name. When the argument is not a name, it matches one source by git URL or by local path, including a path relative to the working directory, using the same resolution as `marketplace remove`. The printed lines stay the `v97-x02` text.
+
 ### D-369 — marketplace list, remove, and update are one line
 
 `v97-x02`. Plain `marketplace list` pads each name to the longest, then two spaces, the word `local`, three spaces, and the path or git URL. That middle word is `local` for a directory and for a git URL. JSON still reports `kind` as `local` or `git`, and a missing branch is `null`. An empty list or an update with no sources prints `No marketplaces configured.` `marketplace remove` prints `✓ Removed marketplace <name>`. A name, URL, or path that matches nothing prints `No marketplace matches "<input>".` and, when any source is configured, ` Available: <names>`. `marketplace update` prints `✓ Updated marketplace <name>: N plugin(s) indexed` for each source it could read. A source with no plugins prints `<name>: no installable plugins found` on stderr. A git refresh that fails prints `<name>: ` plus the git error on stderr. Success lines stay on stdout. Any of those failures exits 1, and the process does not add an `Error:` prefix. Update still selects by source name.
@@ -1632,7 +1636,7 @@ Refresh these numbers at the end of a session.
 
 Catalog rows: 1287. Pending: 287. Skipped: 10. Done: 769. Already: 122. Deferred: 99.
 
-**Next:** `v97-x06`.
+**Next:** `v97-f02`.
 
 ## Waves
 
@@ -2561,7 +2565,7 @@ id | status | wave | kind | flag | covered | note
 - v97-f06 | done | W2 | Features |  |  | **`grok plugin marketplace add --git-ref`** pins a source to a branch, tag, or commit.
 - v97-f07 | done | W2 | Features |  |  | **`grok plugin marketplace add`** lists the source's plugins and refuses a source that has none.
 - v97-x02 | done | W2 | Bug Fixes |  |  | **`grok plugin marketplace`** list, remove, and update print one-line results, and a failed update exits 1.
-- v97-x06 | pending | W2 | Bug Fixes |  |  | **`grok plugin marketplace update`** now accepts a git URL or path as well as a name.
+- v97-x06 | done | W2 | Bug Fixes |  |  | **`grok plugin marketplace update`** now accepts a git URL or path as well as a name.
 - v98-f01 | pending | W2 | Features |  |  | **grok plugin marketplace list --format json** now works and includes gitUrl, gitRef and scope.
 - v98-f02 | pending | W2 | Features |  |  | **Repeated flags** are now accepted; switches turn on, single-value flags keep the last value, and tool lists join.
 - v98-x05 | pending | W2 | Bug Fixes |  |  | **grok ls** and session search now clean titles and snippets consistently.

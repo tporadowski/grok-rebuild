@@ -1257,10 +1257,12 @@ fn marketplace_update(
     sources: &[xai_grok_plugin_marketplace::MarketplaceSource],
     name: Option<&str>,
 ) -> Result<()> {
+    let cwd = std::env::current_dir().unwrap_or_default();
     emit_marketplace_text(marketplace_update_with_cache_root(
         sources,
         name,
         &xai_grok_plugin_marketplace::git::default_cache_root(),
+        &cwd,
     ))
 }
 
@@ -1268,6 +1270,7 @@ fn marketplace_update_with_cache_root(
     sources: &[xai_grok_plugin_marketplace::MarketplaceSource],
     name: Option<&str>,
     cache_root: &Path,
+    cwd: &Path,
 ) -> MarketplaceCliText {
     if name.is_none() && sources.is_empty() {
         return MarketplaceCliText {
@@ -1279,15 +1282,24 @@ fn marketplace_update_with_cache_root(
 
     let selected: Vec<&xai_grok_plugin_marketplace::MarketplaceSource> = if let Some(filter) = name
     {
-        let matched: Vec<_> = sources.iter().filter(|source| source.name == filter).collect();
-        if matched.is_empty() {
-            return MarketplaceCliText {
-                stdout: String::new(),
-                stderr: no_marketplace_match(filter, sources),
-                failed: true,
-            };
+        let by_name: Vec<_> = sources
+            .iter()
+            .filter(|source| source.name == filter)
+            .collect();
+        if !by_name.is_empty() {
+            by_name
+        } else {
+            match find_removal_source(sources, filter, cwd) {
+                Ok(source) => vec![source],
+                Err(message) => {
+                    return MarketplaceCliText {
+                        stdout: String::new(),
+                        stderr: message,
+                        failed: true,
+                    };
+                }
+            }
         }
-        matched
     } else {
         sources.iter().collect()
     };
@@ -1844,7 +1856,8 @@ mod tests {
         let first_head = current_head(&cache_dir);
         add_commit(remote.path(), "second.txt", "second");
 
-        let updated = marketplace_update_with_cache_root(&[source], None, cache_root.path());
+        let updated =
+            marketplace_update_with_cache_root(&[source], None, cache_root.path(), Path::new("."));
         assert!(!updated.failed, "{}", updated.stderr);
         assert_eq!(
             updated.stdout,
@@ -1929,29 +1942,32 @@ gitrepo  local   file:///tmp/gitrepo
                 kind: SourceKind::Local { path: empty },
             },
         ];
-        let mixed = marketplace_update_with_cache_root(&local_sources, None, &cache);
+        let mixed = marketplace_update_with_cache_root(&local_sources, None, &cache, Path::new("."));
         assert!(mixed.failed);
         assert_eq!(
             mixed.stdout,
             "✓ Updated marketplace with-mp: 2 plugins indexed\n"
         );
         assert_eq!(mixed.stderr, "empty-mp: no installable plugins found");
-        let one = marketplace_update_with_cache_root(&local_sources, Some("with-mp"), &cache);
+        let one =
+            marketplace_update_with_cache_root(&local_sources, Some("with-mp"), &cache, Path::new("."));
         assert!(!one.failed);
         assert_eq!(
             one.stdout,
             "✓ Updated marketplace with-mp: 2 plugins indexed\n"
         );
-        let missing = marketplace_update_with_cache_root(&local_sources, Some("nope"), &cache);
+        let missing =
+            marketplace_update_with_cache_root(&local_sources, Some("nope"), &cache, Path::new("."));
         assert!(missing.failed);
         assert_eq!(
             missing.stderr,
             "No marketplace matches \"nope\". Available: with-mp, empty-mp"
         );
-        let none = marketplace_update_with_cache_root(&[], None, &cache);
+        let none = marketplace_update_with_cache_root(&[], None, &cache, Path::new("."));
         assert!(!none.failed);
         assert_eq!(none.stdout, "No marketplaces configured.\n");
-        let none_named = marketplace_update_with_cache_root(&[], Some("nope"), &cache);
+        let none_named =
+            marketplace_update_with_cache_root(&[], Some("nope"), &cache, Path::new("."));
         assert!(none_named.failed);
         assert_eq!(none_named.stderr, "No marketplace matches \"nope\".");
 
@@ -1984,7 +2000,8 @@ gitrepo  local   file:///tmp/gitrepo
                 },
             },
         ];
-        let git_update = marketplace_update_with_cache_root(&git_sources, None, &cache);
+        let git_update =
+            marketplace_update_with_cache_root(&git_sources, None, &cache, Path::new("."));
         assert!(git_update.failed, "{}", git_update.stderr);
         assert_eq!(
             git_update.stdout,
@@ -2004,6 +2021,48 @@ gitrepo  local   file:///tmp/gitrepo
             "{}",
             git_update.stderr
         );
+        let plugin_path = match &local_sources[0].kind {
+            SourceKind::Local { path } => path.clone(),
+            SourceKind::Git { .. } => panic!("with-mp is a local source"),
+        };
+        let path_arg = plugin_path.display().to_string();
+        let by_path = marketplace_update_with_cache_root(
+            &local_sources,
+            Some(&path_arg),
+            &cache,
+            Path::new("."),
+        );
+        assert!(!by_path.failed, "{}", by_path.stderr);
+        assert_eq!(
+            by_path.stdout,
+            "✓ Updated marketplace with-mp: 2 plugins indexed\n"
+        );
+        let parent = plugin_path.parent().expect("plugin dir has a parent");
+        let relative_arg = format!(
+            "./{}",
+            plugin_path.file_name().unwrap().to_string_lossy()
+        );
+        let relative = marketplace_update_with_cache_root(
+            &local_sources,
+            Some(&relative_arg),
+            &cache,
+            parent,
+        );
+        assert!(!relative.failed, "{}", relative.stderr);
+        assert_eq!(relative.stdout, by_path.stdout);
+        let url_arg = git_sources[0].identity();
+        let by_url = marketplace_update_with_cache_root(
+            &git_sources,
+            Some(&url_arg),
+            &cache,
+            Path::new("."),
+        );
+        assert!(!by_url.failed, "{}", by_url.stderr);
+        assert_eq!(
+            by_url.stdout,
+            "✓ Updated marketplace gitrepo: 1 plugin indexed\n"
+        );
+
         let emitted = emit_marketplace_text(MarketplaceCliText {
             stdout: String::new(),
             stderr: "empty-mp: no installable plugins found".to_string(),
