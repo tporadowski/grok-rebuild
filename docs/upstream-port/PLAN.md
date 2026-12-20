@@ -1600,7 +1600,7 @@ Refresh these numbers at the end of a session.
 
 Catalog rows: 1287. Pending: 297. Skipped: 10. Done: 759. Already: 122. Deferred: 99.
 
-**Next:** `v95-p01`.
+**Next:** `v96-x01`.
 
 ## Waves
 
@@ -2941,7 +2941,7 @@ id | status | wave | kind | flag | covered | note
 - v88-p01 | done | W15 | Performance |  |  | **Startup** now overlaps terminal protocol queries with the agent connection for a faster first frame.
 - v88-p02 | done | W15 | Performance |  |  | **Inline and minimal mode** startup no longer delays the first frame on terminals that answer the cursor question slowly.
 - v92-p01 | deferred | W15 | Performance |  |  | **grok** no longer watches every directory when only tracking the current git branch.
-- v95-p01 | pending | W15 | Performance |  |  | **Resuming large sessions** is faster because replayed Markdown blocks render only on first draw.
+- v95-p01 | done | W15 | Performance |  |  | **Resuming large sessions** is faster because replayed Markdown blocks render only on first draw.
 - v98-p01 | pending | W15 | Performance |  |  | **Headless mode** now starts faster by listing MCP servers without waiting for connections.
 - v99-p01 | pending | W15 | Performance |  |  | **Image attachment checks** are now faster for messages with multiple images.
 - v99-p02 | deferred | W15 | Performance |  |  | **Cloud sends** (`&`, `grok cloud send`) now upload far less data by asking the server what it already has.

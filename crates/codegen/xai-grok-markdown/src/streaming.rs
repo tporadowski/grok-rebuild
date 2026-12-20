@@ -232,6 +232,19 @@ impl StreamingMarkdownRenderer {
         }
     }
 
+    /// Flush bytes the delimiter normalizer held back, without rendering.
+    /// Replay finishes a message this way so the first draw renders the complete source once.
+    pub fn flush_held_bytes(&mut self) {
+        let flushed = self.normalizer.finish();
+        if flushed.is_empty() {
+            return;
+        }
+        self.source.push_str(&flushed);
+        if self.layout_released {
+            self.search_text = None;
+        }
+    }
+
     /// Push a new chunk of markdown text (no rendering).
     /// Call `render()` to process accumulated content, or use `push_and_render()` for convenience.
     pub fn push(&mut self, chunk: &str) {

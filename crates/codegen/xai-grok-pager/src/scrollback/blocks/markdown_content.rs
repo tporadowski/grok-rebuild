@@ -35,6 +35,12 @@ struct RenderState {
     frozen_pre_wrap_count: usize,
     /// Number of post-wrap lines produced by the frozen prefix.
     frozen_wrapped_count: usize,
+    /// Replay appended source with [`MarkdownContent::push_chunk_deferred`] and has not rendered it yet.
+    defer_render: bool,
+    /// A markdown render has produced lines (live chunks, `finish`, or the first draw).
+    rendered: bool,
+    /// Times [`MarkdownContent::ensure_wrapped`] actually rendered. A cache hit does not count.
+    paint_renders: u64,
 }
 
 /// Shared markdown content with generation-tracked word-wrap cache. The wrap cache is keyed on `(width,
@@ -116,6 +122,9 @@ impl MarkdownContent {
                 cache_joiners: Vec::new(),
                 frozen_pre_wrap_count: 0,
                 frozen_wrapped_count: 0,
+                defer_render: false,
+                rendered: true,
+                paint_renders: 0,
             }),
             current_raw: false,
             finished: true,
@@ -135,6 +144,9 @@ impl MarkdownContent {
                 cache_joiners: Vec::new(),
                 frozen_pre_wrap_count: 0,
                 frozen_wrapped_count: 0,
+                defer_render: false,
+                rendered: false,
+                paint_renders: 0,
             }),
             current_raw: false,
             finished: false,
@@ -144,30 +156,51 @@ impl MarkdownContent {
 
     /// Append a streaming chunk and re-render.
     pub fn push_chunk(&mut self, chunk: &str) {
-        self.state
-            .get_mut()
-            .renderer
-            .push_and_render(chunk, Some(get_syntect()));
+        let state = self.state.get_mut();
+        state.renderer.push_and_render(chunk, Some(get_syntect()));
+        state.rendered = true;
         self.generation += 1;
     }
 
-    /// Append a chunk without rendering immediately.
-    ///
-    /// Used for historical replay during `session/load` so the pager can batch markdown work and render once after replay completes.
+    /// Append a replay chunk without rendering.
+    /// The markdown render waits for the first [`Self::output`] after [`Self::finish`].
     pub fn push_chunk_deferred(&mut self, chunk: &str) {
-        self.state.get_mut().renderer.push(chunk);
+        let state = self.state.get_mut();
+        state.renderer.push(chunk);
+        state.defer_render = true;
         self.generation += 1;
     }
 
-    /// Finish streaming: full re-render for correctness.
+    /// Finish streaming.
+    /// A live reply re-renders now. A replayed reply only flushes held delimiter bytes; the first draw renders it.
     pub fn finish(&mut self) {
         let state = self.state.get_mut();
+        if state.defer_render && !state.rendered {
+            state.renderer.flush_held_bytes();
+            state.frozen_pre_wrap_count = 0;
+            state.frozen_wrapped_count = 0;
+            self.finished = true;
+            self.generation += 1;
+            return;
+        }
         state.renderer.finish(Some(get_syntect()));
         // finish() does a full re-render; reset frozen tracking so the next ensure_wrapped re-wraps everything from the new output
         state.frozen_pre_wrap_count = 0;
         state.frozen_wrapped_count = 0;
+        state.rendered = true;
+        state.defer_render = false;
         self.finished = true;
         self.generation += 1;
+    }
+
+    /// Whether a markdown render has produced lines.
+    pub fn has_rendered_layout(&self) -> bool {
+        self.state.borrow().rendered
+    }
+
+    /// How many times a draw rendered this block. Replay stays at zero until the first paint.
+    pub fn paint_renders(&self) -> u64 {
+        self.state.borrow().paint_renders
     }
 
     /// A one-shot document, or a stream after [`Self::finish`].
@@ -214,7 +247,13 @@ impl MarkdownContent {
     ///
     /// Useful for copy-to-clipboard in pretty mode. After an off-screen layout release this is the retained snapshot of those words, so search still matches the display rather than the raw source.
     pub fn rendered_plain_text(&self) -> String {
-        self.state.borrow().renderer.rendered_plain_text()
+        let state = self.state.borrow();
+        let plain = state.renderer.rendered_plain_text();
+        // Replay has not rendered yet. Search and copy still see the source until the first draw.
+        if plain.is_empty() && state.defer_render && !state.rendered {
+            return state.renderer.source().to_string();
+        }
+        plain
     }
 
     /// Whether [`Self::release_offscreen_layout`] dropped the styled pre-wrap lines.
@@ -332,6 +371,8 @@ impl MarkdownContent {
             // set_pretty resets renderer frozen state
             state.frozen_pre_wrap_count = 0;
             state.frozen_wrapped_count = 0;
+            state.rendered = true;
+            state.defer_render = false;
             self.generation += 1;
         }
     }
@@ -367,6 +408,9 @@ impl MarkdownContent {
         // Update table width and re-render (only re-renders tail internally).
         state.renderer.set_max_table_width(Some(width));
         state.renderer.render(Some(get_syntect()));
+        state.rendered = true;
+        state.defer_render = false;
+        state.paint_renders = state.paint_renders.saturating_add(1);
 
         let frozen_count = state.renderer.frozen_lines_count();
 

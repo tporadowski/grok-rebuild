@@ -15,7 +15,10 @@ pub struct AgentMessageBlock {
     /// Cached video references extracted from the markdown source.
     video_refs: Vec<crate::prompt_images::ScrollbackVideoRef>,
     /// Detected ` ```mermaid ` diagrams and render skeleton, populated at construction/finish (never per streaming chunk) like the media refs.
-    mermaid: MermaidContent,
+    /// Replay leaves this empty until the first draw renders the markdown.
+    mermaid: std::cell::RefCell<MermaidContent>,
+    /// Set once the stored diagram list matches a completed render.
+    mermaid_ready: std::cell::Cell<bool>,
     /// Finished-reply render with subagent ids replaced by labels. Keyed by the label-set generation and the source generation.
     labeled: std::cell::RefCell<Option<LabeledMarkdown>>,
 }
@@ -41,7 +44,8 @@ impl AgentMessageBlock {
             content,
             image_refs,
             video_refs,
-            mermaid,
+            mermaid: std::cell::RefCell::new(mermaid),
+            mermaid_ready: std::cell::Cell::new(true),
             labeled: std::cell::RefCell::new(None),
         }
     }
@@ -52,7 +56,8 @@ impl AgentMessageBlock {
             content: MarkdownContent::streaming_reply(),
             image_refs: Vec::new(),
             video_refs: Vec::new(),
-            mermaid: MermaidContent::default(),
+            mermaid: std::cell::RefCell::new(MermaidContent::default()),
+            mermaid_ready: std::cell::Cell::new(false),
             labeled: std::cell::RefCell::new(None),
         }
     }
@@ -85,13 +90,23 @@ impl AgentMessageBlock {
         let text = self.content.text();
         self.image_refs = crate::prompt_images::extract_image_refs(&text);
         self.video_refs = crate::prompt_images::extract_video_refs(&text);
-        // Detection runs once the render is final, after the renderer freezes, never per streaming chunk
-        self.mermaid = self.content.mermaid_content();
+        // Detection runs once the render is final, after the renderer freezes, never per streaming chunk.
+        // A replayed reply has not rendered yet; the first draw fills this.
+        if self.content.has_rendered_layout() {
+            *self.mermaid.borrow_mut() = self.content.mermaid_content();
+            self.mermaid_ready.set(true);
+        }
     }
 
-    /// The detected Mermaid diagrams for this message (empty until finished or constructed from complete text).
-    pub fn mermaid(&self) -> &MermaidContent {
-        &self.mermaid
+    /// The detected Mermaid diagrams for this message.
+    /// Empty until finish for a live reply, and until the first draw for a replayed one.
+    pub fn mermaid(&self) -> std::cell::Ref<'_, MermaidContent> {
+        if !self.mermaid_ready.get() && self.content.has_rendered_layout() {
+            let detected = self.content.mermaid_content();
+            *self.mermaid.borrow_mut() = detected;
+            self.mermaid_ready.set(true);
+        }
+        self.mermaid.borrow()
     }
 
     /// Set the raw mode, re-rendering if it changed.
@@ -227,14 +242,15 @@ impl AgentMessageBlock {
         Vec<crate::scrollback::code_copy::CodeCopyAffordance>,
     ) {
         let mut out = content.output(ctx.width as usize);
+        let mermaid = self.mermaid();
         let mut diagrams = Vec::new();
         let show_diagrams = !ctx.raw
-            && !self.mermaid.is_empty()
+            && !mermaid.is_empty()
             && self.mermaid_display_mode() == mermaid_content::MermaidDisplay::Affordances;
         if show_diagrams {
             let ranges = content.mermaid_block_ranges();
             diagrams = mermaid_content::apply_affordance_rows(&mut out, &ranges, |idx| {
-                self.mermaid.source(idx).unwrap_or_default().to_string()
+                mermaid.source(idx).unwrap_or_default().to_string()
             });
         }
         let tables = if ctx.raw || content.is_raw() {
@@ -342,7 +358,7 @@ impl BlockContent for AgentMessageBlock {
 
     fn diagram_affordances(&self, ctx: &BlockContext) -> Vec<mermaid_content::DiagramAffordance> {
         if ctx.raw
-            || self.mermaid.is_empty()
+            || self.mermaid().is_empty()
             || self.mermaid_display_mode() != mermaid_content::MermaidDisplay::Affordances
         {
             return Vec::new();
@@ -376,12 +392,15 @@ impl BlockContent for AgentMessageBlock {
             return 0;
         }
         let tables = self.content.table_count() as u16;
-        let diagrams = if self.mermaid.is_empty()
-            || self.mermaid_display_mode() == mermaid_content::MermaidDisplay::SourceOnly
-        {
-            0
-        } else {
-            self.mermaid.len() as u16
+        let diagrams = {
+            let mermaid = self.mermaid();
+            if mermaid.is_empty()
+                || self.mermaid_display_mode() == mermaid_content::MermaidDisplay::SourceOnly
+            {
+                0
+            } else {
+                mermaid.len() as u16
+            }
         };
         let codes = self
             .content
@@ -818,6 +837,81 @@ mod tests {
         let finished = streaming.code_copy_affordances(&pretty);
         assert_eq!(finished.len(), 1);
         assert_eq!(finished[0].clipboard_text().trim_end(), "hidden **md**");
+    }
+
+    #[test]
+    fn replayed_markdown_renders_on_the_first_draw() {
+        let mut scrollback = crate::scrollback::ScrollbackState::new();
+        scrollback.begin_batch();
+        let id = scrollback.start_streaming_agent();
+        assert!(scrollback.push_chunk_to_agent_deferred(
+            id,
+            "Hello **world**\n\n```rust\nfn main() {}\n```\n"
+        ));
+        scrollback.finish_running(id);
+        scrollback.end_batch();
+
+        let block = scrollback
+            .get_by_id(id)
+            .expect("replayed message")
+            .block
+            .as_agent_message()
+            .expect("agent message");
+        assert!(block.content().is_finished());
+        assert!(
+            !block.content().has_rendered_layout(),
+            "replay must not render markdown before the first draw"
+        );
+        assert_eq!(block.content().paint_renders(), 0);
+        assert!(
+            block.content().pre_wrap_lines().is_empty(),
+            "no styled lines until the first draw"
+        );
+        let source_copy = block.copy_text(false);
+        assert!(
+            source_copy.contains("**world**"),
+            "before the first draw, copy still has the source, got {source_copy:?}"
+        );
+
+        let pretty = ctx(80, false);
+        let first: Vec<String> = block.output(&pretty).lines.iter().map(line_text).collect();
+        let painted = first.join("\n");
+        assert!(
+            painted.contains("world"),
+            "the first draw renders the reply, got {painted:?}"
+        );
+        assert!(
+            !painted.contains("**"),
+            "the first draw is pretty markdown, got {painted:?}"
+        );
+        assert!(
+            painted.contains("fn main"),
+            "the code block renders on the first draw, got {painted:?}"
+        );
+        assert!(block.content().has_rendered_layout());
+        assert_eq!(block.content().paint_renders(), 1);
+        let copied = block.copy_text(false);
+        assert!(
+            copied.contains("world") && !copied.contains("**"),
+            "copy after the first draw is the rendered words, got {copied:?}"
+        );
+
+        let second: Vec<String> = block.output(&pretty).lines.iter().map(line_text).collect();
+        assert_eq!(first, second);
+        assert_eq!(
+            block.content().paint_renders(),
+            1,
+            "a second draw at the same width uses the cache"
+        );
+
+        let mut live = AgentMessageBlock::streaming();
+        live.push_chunk("Hello **live**\n");
+        live.finish();
+        assert!(
+            live.content().has_rendered_layout(),
+            "a live reply still renders when it finishes"
+        );
+        assert_eq!(live.content().paint_renders(), 0);
     }
 
     #[test]
