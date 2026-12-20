@@ -107,12 +107,12 @@ impl AgentView {
                     }
                     return InputOutcome::Changed;
                 }
-                // The reject row says to type feedback. `j` and `k` are letters in that
-                // sentence, so they must not walk the highlight before the text is taken.
+                // The reject row says to type feedback. Digits are part of that sentence:
+                // `2` must not answer option 2, and Enter right after it sends the text.
+                // `j` and `k` stay text too, so they do not walk the highlight first.
                 if let Some(opt) = perm.options.get(perm.active_idx)
                     && opt.kind == agent_client_protocol::PermissionOptionKind::RejectOnce
                     && crate::input::key::is_text_input_key(key)
-                    && matches!(key.code, KeyCode::Char(c) if !c.is_ascii_digit())
                 {
                     perm.focus = PermissionFocus::FollowupInput;
                     let _ = self.prompt.handle_key(key);
@@ -1917,6 +1917,52 @@ mod permission_mouse_tests {
             perm.focus,
             crate::views::permission_view::PermissionFocus::Options
         );
+    }
+
+    /// A digit on the reject row is feedback. Enter sends that text and does not
+    /// answer the option the digit names. Off that row, a bare digit still answers.
+    #[test]
+    fn number_in_reject_feedback_is_not_an_option_answer() {
+        let mut agent = make_agent();
+        setup_permission(&mut agent);
+        agent.permission_queue.front_mut().unwrap().active_idx = 2;
+
+        let digit = agent.handle_permission_key(&key(KeyCode::Char('2'), KeyModifiers::NONE));
+        assert!(matches!(digit, InputOutcome::Changed), "{digit:?}");
+        let perm = agent.permission_queue.front().unwrap();
+        assert_eq!(perm.active_idx, 2, "2 must not move off the reject row");
+        assert_eq!(
+            perm.focus,
+            crate::views::permission_view::PermissionFocus::FollowupInput
+        );
+        assert_eq!(agent.prompt.text(), "2");
+
+        let entered = agent.handle_permission_key(&key(KeyCode::Enter, KeyModifiers::NONE));
+        match entered {
+            InputOutcome::Action(Action::PermissionFollowup(text)) => assert_eq!(text, "2"),
+            other => panic!("Enter right after a number key must send feedback, got {other:?}"),
+        }
+
+        let mut agent = make_agent();
+        setup_permission(&mut agent);
+        agent.permission_queue.front_mut().unwrap().active_idx = 2;
+        let _ = agent.handle_permission_key(&key(KeyCode::Char('p'), KeyModifiers::NONE));
+        let _ = agent.handle_permission_key(&key(KeyCode::Char('1'), KeyModifiers::NONE));
+        let submitted = agent.handle_permission_key(&key(KeyCode::Enter, KeyModifiers::NONE));
+        match submitted {
+            InputOutcome::Action(Action::PermissionFollowup(text)) => assert_eq!(text, "p1"),
+            other => panic!("a number inside feedback must not answer an option, got {other:?}"),
+        }
+
+        let mut agent = make_agent();
+        setup_permission(&mut agent);
+        agent.permission_queue.front_mut().unwrap().active_idx = 0;
+        match agent.handle_permission_key(&key(KeyCode::Char('1'), KeyModifiers::NONE)) {
+            InputOutcome::Action(Action::PermissionSelect(id)) => {
+                assert_eq!(id.0.as_ref(), "opt-allow-once");
+            }
+            other => panic!("plain 1 off the reject row must still answer, got {other:?}"),
+        }
     }
 }
 #[cfg(test)]
