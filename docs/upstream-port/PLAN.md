@@ -56,6 +56,14 @@ Never decompile the official `grok` binary and never paste recovered pseudocode 
 
 Append new entries as `D-019`, `D-020`, and so on. Do not renumber.
 
+### D-403 — `--add-dir` refuses a shared parent
+
+`v100-x02`. The 1.0.100 user guide refuses `--add-dir` when every folder of the session sits directly in one parent folder. The 1.0.99 guide had the trust refusal and the working-directory-only refusal, and lacked that parent clause. Short help now says the folder is in addition to the working directory.
+
+`refuse_untrusted_add_dirs` takes the session working directory. A relative `--add-dir` is joined to that directory. A missing folder and an untrusted folder still fail with those messages. When every named folder exists and is trusted, the set is refused if the working directory and each `--add-dir` have the same immediate parent. A folder under another parent, including a nested folder, is kept. Sandbox extra write roots and the headless `additional_directories` attachment stay on that path.
+
+Signed-in local-model runs of `grok-1.0.99` and `grok-1.0.100` rejected every `additionalDirectories` list before a parent check, with `additionalDirectories is not supported: a session works only in its cwd`. That sentence is absent from this tree. Interactive `NewSessionRequest` does not attach startup dirs. `new_session` ignores `additional_directories`.
+
 ### D-402 — Package version 1.0.99
 
 The package version and the embedded changelog now include 1.0.99. `/release-notes` still prepends CDN `# ` sections whose headings are absent from that file. Every 1.0.99 row is terminal. The next pending row is `v100-x02`.
@@ -1800,7 +1808,7 @@ Refresh these numbers at the end of a session.
 
 Catalog rows: 1287. Pending: 237. Skipped: 10. Done: 809. Already: 128. Deferred: 103.
 
-**Next:** `v100-x02`.
+**Next:** `v100-x03`.
 
 ## Waves
 
@@ -2741,7 +2749,7 @@ id | status | wave | kind | flag | covered | note
 - v99-f08 | already | W2 | Features |  |  | **The Grok Build 2.0 Windows installer** now includes Git.
 - v99-x08 | deferred | W2 | Bug Fixes |  |  | **`grok cloud send` and `&`** now explain when this session uses a custom model endpoint and cannot start a cloud session.
 - v99-x14 | deferred | W2 | Bug Fixes |  |  | **Remote control requests** now show a clear message when Grok Build cannot control another computer yet.
-- v100-x02 | pending | W2 | Bug Fixes |  |  | **`--add-dir`** works again in Grok Build 2.0, except when every folder shares one parent.
+- v100-x02 | done | W2 | Bug Fixes |  |  | **`--add-dir`** works again in Grok Build 2.0, except when every folder shares one parent.
 - v100-x03 | pending | W2 | Bug Fixes |  |  | **A forked session in Grok Build 2.0** keeps images, attached files, and code citations from the source prompts.
 - v100-x05 | pending | W2 | Bug Fixes |  |  | **A prompt that links more files than the mention cap** names the links that were not checked, in Grok Build 2.0.
 - v100-x06 | pending | W2 | Bug Fixes |  |  | **Session content search** finds an unused fork after Grok restarts.

@@ -549,7 +549,7 @@ pub struct PagerArgs {
     /// Working directory.
     #[arg(long)]
     pub cwd: Option<PathBuf>,
-    /// Extra workspace directory. Repeatable. Refused when the folder is not trusted.
+    /// Also work in this folder, in addition to the working directory (repeatable). Refused when the folder is not trusted, or when every folder of the session sits directly in one parent folder.
     #[arg(
         long = "add-dir",
         value_name = "DIR",

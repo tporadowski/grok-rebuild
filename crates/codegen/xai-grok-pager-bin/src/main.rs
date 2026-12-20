@@ -2375,7 +2375,15 @@ async fn async_main(mut args: PagerArgs) -> Result<()> {
         }
     }
     if !args.add_dir.is_empty() {
+        let cwd = match std::env::current_dir() {
+            Ok(cwd) => cwd,
+            Err(e) => {
+                eprintln!("error: --add-dir: cannot resolve the working directory: {e}");
+                std::process::exit(1);
+            }
+        };
         match xai_grok_pager::app::add_dir::refuse_untrusted_add_dirs(
+            &cwd,
             &args.add_dir,
             xai_grok_pager::app::add_dir::directory_trust,
         ) {
