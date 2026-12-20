@@ -1662,7 +1662,7 @@ Refresh these numbers at the end of a session.
 
 Catalog rows: 1287. Pending: 264. Skipped: 10. Done: 790. Already: 124. Deferred: 99.
 
-**Next:** `v98-f02`.
+**Next:** `v98-x05`.
 
 ## Waves
 
@@ -2593,7 +2593,7 @@ id | status | wave | kind | flag | covered | note
 - v97-x02 | done | W2 | Bug Fixes |  |  | **`grok plugin marketplace`** list, remove, and update print one-line results, and a failed update exits 1.
 - v97-x06 | done | W2 | Bug Fixes |  |  | **`grok plugin marketplace update`** now accepts a git URL or path as well as a name.
 - v98-f01 | done | W2 | Features |  |  | **grok plugin marketplace list --format json** now works and includes gitUrl, gitRef and scope.
-- v98-f02 | pending | W2 | Features |  |  | **Repeated flags** are now accepted; switches turn on, single-value flags keep the last value, and tool lists join.
+- v98-f02 | done | W2 | Features |  |  | **Repeated flags** are now accepted; switches turn on, single-value flags keep the last value, and tool lists join.
 - v98-x05 | pending | W2 | Bug Fixes |  |  | **grok ls** and session search now clean titles and snippets consistently.
 - v98-x06 | pending | W2 | Bug Fixes |  |  | **grok plugin marketplace add** no longer suggests --force for a pinned commit the remote answers with a different one.
 - v99-f03 | pending | W2 | Features |  |  | **`grok about`** now shows version, account and system details in text or JSON.

@@ -170,7 +170,7 @@ pub struct MarketplaceArgs {
 
 /// `grok plugin marketplace list --format`.
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq, clap::ValueEnum)]
-enum MarketplaceListFormat {
+pub(crate) enum MarketplaceListFormat {
     #[default]
     Text,
     Json,

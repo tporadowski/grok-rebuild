@@ -580,8 +580,8 @@ grok -p "Your prompt here"
 | `--output-format <FMT>` | Output format: `plain`, `json`, `streaming-json`      |
 | `--always-approve`      | Auto-approve tool executions                          |
 | `--rules <TEXT>`        | Custom rules for the system prompt                    |
-| `--tools <TOOLS>`       | Allowlist of built-in tools (comma-separated). Only the listed tools will be available; all others are removed. Headless mode only. |
-| `--disallowed-tools <TOOLS>` | Denylist of built-in tools to remove (comma-separated). Listed tools are stripped from the agent's toolset. Supports `Agent` / `Agent(type)` entries to restrict subagent spawning (see below). Headless mode only. |
+| `--tools <TOOLS>`       | Allowlist of built-in tools (comma-separated, repeatable; the lists join). Only the listed tools will be available; all others are removed. Headless mode only. |
+| `--disallowed-tools <TOOLS>` | Denylist of built-in tools to remove (comma-separated, repeatable; the lists join). Listed tools are stripped from the agent's toolset. Supports `Agent` / `Agent(type)` entries to restrict subagent spawning (see below). Headless mode only. |
 | `--max-turns <N>`       | Maximum number of agentic turns before stopping       |
 | `--reasoning-effort` / `--effort <LEVEL>` | Reasoning effort (`none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`; also per-model menu ids like `deep`). TUI and headless. |
 | `--permission-mode <MODE>` | Permission mode for tool approvals                 |
@@ -590,7 +590,7 @@ grok -p "Your prompt here"
 
 #### Tool Filtering (`--tools` / `--disallowed-tools`)
 
-Use `--tools` to restrict the agent to an explicit set of tools (allowlist), or `--disallowed-tools` to remove specific tools from the default set (denylist). Both accept a comma-separated list of tool names.
+Use `--tools` to restrict the agent to an explicit set of tools (allowlist), or `--disallowed-tools` to remove specific tools from the default set (denylist). Both accept a comma-separated list of tool names. Repeating either flag joins the lists (`--tools read --tools write` is `read,write`).
 
 Tool names correspond to the internal tool IDs shown below. For quick reference:
 

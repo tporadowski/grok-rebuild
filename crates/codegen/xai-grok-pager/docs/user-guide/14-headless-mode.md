@@ -32,8 +32,8 @@ Grok processes the prompt, runs any necessary tools, and prints the result to st
 | `--show-thinking` | Headless only, and hidden from `--help`. With the default `plain` format or `stream-json`, the run stops before the session and prints `Error: --show-thinking requires --output-format json`. `json`, `streaming-json`, and `streaming-messages-json` accept the flag. It takes no value. |
 | `--yolo`                | Auto-approve all tool executions                      |
 | `--rules <TEXT>`        | Custom rules for the system prompt                    |
-| `--tools <TOOLS>`       | Allowlist of built-in tools (comma-separated). MCP meta-tools remain available unless denied. Headless only. |
-| `--disallowed-tools <TOOLS>` | Denylist of built-in tools to remove (comma-separated). Supports `Agent` entries. Headless only. |
+| `--tools <TOOLS>`       | Allowlist of built-in tools (comma-separated, repeatable; the lists join). MCP meta-tools remain available unless denied. Headless only. |
+| `--disallowed-tools <TOOLS>` | Denylist of built-in tools to remove (comma-separated, repeatable; the lists join). Supports `Agent` entries. Headless only. |
 | `--max-turns <N>`       | Maximum number of agentic turns before stopping. Headless only. |
 | `--reasoning-effort` / `--effort <LEVEL>` | Reasoning effort for reasoning models. Canonical levels: `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max` (each a distinct tier; a model only accepts the levels its menu advertises). Also accepts per-model menu option ids (e.g. `deep` → mapped wire value), same as `/effort`. Works in TUI and headless. On `grok -p`, an unknown level is an error. A model that does not support reasoning effort prints a warning and the run continues. |
 | `--permission-mode <MODE>` | Permission mode. `bypassPermissions` enables always-approve (see [Permissions and safety](22-permissions-and-safety.md#permission-modes)); for deny-by-default use `defaultMode` in `.claude/settings.json`. |
@@ -49,7 +49,7 @@ Grok processes the prompt, runs any necessary tools, and prints the result to st
 
 ### Tool Filtering
 
-Use `--tools` to restrict the agent to an explicit set of tools (allowlist), or `--disallowed-tools` to remove specific tools from the default set (denylist). Both accept comma-separated tool names.
+Use `--tools` to restrict the agent to an explicit set of tools (allowlist), or `--disallowed-tools` to remove specific tools from the default set (denylist). Both accept comma-separated tool names. Repeating either flag joins the lists (`--tools read --tools write` is `read,write`).
 
 Tool names are internal tool IDs (e.g. the shell tool is `run_terminal_cmd`, not `bash`).
 

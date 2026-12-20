@@ -2696,6 +2696,8 @@ async fn async_main(mut args: PagerArgs) -> Result<()> {
         let memory_flush = args.memory_flush;
         // Resolve before the literal moves `cwd`, `model`, `rules`, and `resume_*` out of `args`.
         let system_prompt_override = args.resolve_system_prompt_override()?;
+        let cli_tools = args.joined_cli_tools();
+        let cli_disallowed_tools = args.joined_cli_disallowed_tools();
         return xai_grok_pager::headless::run_single_turn(
             headless_prompt,
             args.verbatim,
@@ -2720,8 +2722,8 @@ async fn async_main(mut args: PagerArgs) -> Result<()> {
                 restore_code: args.restore_code,
                 agent: args.agent.clone(),
                 agents_json: args.agents_json.clone(),
-                cli_tools: args.cli_tools.clone(),
-                cli_disallowed_tools: args.cli_disallowed_tools.clone(),
+                cli_tools,
+                cli_disallowed_tools,
                 disable_web_search: args.disable_web_search,
                 allow_rules: args.allow_rules.clone(),
                 deny_rules: args.deny_rules.clone(),

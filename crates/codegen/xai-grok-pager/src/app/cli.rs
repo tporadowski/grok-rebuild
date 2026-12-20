@@ -526,6 +526,7 @@ pub struct LeaderArgs {
     about = "Grok Build TUI",
     disable_version_flag = true,
     disable_help_subcommand = true,
+    args_override_self = true,
     next_display_order = None,
     help_template = "\
 {before-help}{about-with-newline}
@@ -817,12 +818,16 @@ pub struct PagerArgs {
     /// Inline subagent definitions as JSON.
     #[arg(long = "agents", value_name = "JSON")]
     pub agents_json: Option<String>,
-    /// Built-in tools to allow (comma-separated).
-    #[arg(long = "tools", value_name = "TOOLS")]
-    pub cli_tools: Option<String>,
-    /// Built-in tools to remove (comma-separated).
-    #[arg(long = "disallowed-tools", value_name = "TOOLS")]
-    pub cli_disallowed_tools: Option<String>,
+    /// Built-in tools to allow (comma-separated, repeatable; the lists join)
+    #[arg(long = "tools", value_name = "TOOLS", action = ArgAction::Append)]
+    pub cli_tools: Vec<String>,
+    /// Built-in tools to remove (comma-separated, repeatable; the lists join)
+    #[arg(
+        long = "disallowed-tools",
+        value_name = "TOOLS",
+        action = ArgAction::Append
+    )]
+    pub cli_disallowed_tools: Vec<String>,
     /// Maximum number of agent turns.
     #[arg(
         long = "max-turns",
@@ -1161,12 +1166,28 @@ pub(crate) fn system_prompt_value_or_file(value: &str) -> (String, Option<String
         Err(err) => (value.to_string(), Some(warn(&err.to_string()))),
     }
 }
+/// Join repeated `--tools` / `--disallowed-tools` occurrences into the comma-separated list consumers already parse.
+fn join_repeated_csv(parts: &[String]) -> Option<String> {
+    if parts.is_empty() {
+        None
+    } else {
+        Some(parts.join(","))
+    }
+}
 fn strip_cur_dir(path: PathBuf) -> PathBuf {
     path.components()
         .filter(|component| !matches!(component, std::path::Component::CurDir))
         .collect()
 }
 impl PagerArgs {
+    /// `--tools` occurrences joined for [`crate::headless::parse_comma_list`].
+    pub fn joined_cli_tools(&self) -> Option<String> {
+        join_repeated_csv(&self.cli_tools)
+    }
+    /// `--disallowed-tools` occurrences joined for [`crate::headless::parse_comma_list`].
+    pub fn joined_cli_disallowed_tools(&self) -> Option<String> {
+        join_repeated_csv(&self.cli_disallowed_tools)
+    }
     pub fn memory_enabled_override(&self) -> Option<bool> {
         if self.experimental_memory {
             Some(true)
@@ -1645,6 +1666,198 @@ mod tests {
             help.contains("--allowed-tools"),
             "help must show the alias: {help}"
         );
+    }
+    #[test]
+    fn repeated_flags_keep_last_value_and_join_tool_lists() {
+        let args = PagerArgs::try_parse_prepared([
+            "grok",
+            "--debug",
+            "--debug",
+            "--always-approve",
+            "--yolo",
+            "--model",
+            "first",
+            "--model",
+            "second",
+            "--cwd",
+            "/tmp/first",
+            "--cwd",
+            "/tmp/second",
+            "--output-format",
+            "json",
+            "--output-format",
+            "plain",
+            "--reasoning-effort",
+            "low",
+            "--effort",
+            "high",
+            "--tools",
+            "read",
+            "--tools",
+            "write",
+            "--disallowed-tools",
+            "web_search",
+            "--disallowed-tools",
+            "web_fetch",
+            "--allow",
+            "Bash(ls)",
+            "--allow",
+            "Read",
+            "--add-dir",
+            "/tmp/a",
+            "--add-dir",
+            "/tmp/b",
+            "--image",
+            "one.png",
+            "--image",
+            "two.png",
+        ])
+        .expect("repeated flags parse");
+        assert!(args.debug);
+        assert!(args.yolo);
+        assert_eq!(args.model.as_deref(), Some("second"));
+        assert_eq!(args.cwd.as_deref(), Some(Path::new("/tmp/second")));
+        assert_eq!(args.output_format, OutputFormat::Plain);
+        assert_eq!(args.reasoning_effort.as_deref(), Some("high"));
+        assert_eq!(
+            crate::headless::parse_comma_list(args.joined_cli_tools().as_deref()),
+            Some(vec!["read".to_string(), "write".to_string()])
+        );
+        assert_eq!(
+            crate::headless::parse_comma_list(args.joined_cli_disallowed_tools().as_deref()),
+            Some(vec!["web_search".to_string(), "web_fetch".to_string()])
+        );
+        assert_eq!(args.allow_rules, vec!["Bash(ls)", "Read"]);
+        assert_eq!(
+            args.add_dir,
+            vec![PathBuf::from("/tmp/a"), PathBuf::from("/tmp/b")]
+        );
+        assert_eq!(
+            args.images,
+            vec![PathBuf::from("one.png"), PathBuf::from("two.png")]
+        );
+
+        let joined = PagerArgs::try_parse_prepared([
+            "grok",
+            "--tools",
+            "read,write",
+            "--tools",
+            "grep",
+            "--disallowed-tools",
+            "web_search,web_fetch",
+            "--disallowed-tools",
+            "grep",
+        ])
+        .expect("tool lists join");
+        assert_eq!(
+            crate::headless::parse_comma_list(joined.joined_cli_tools().as_deref()),
+            Some(vec![
+                "read".to_string(),
+                "write".to_string(),
+                "grep".to_string()
+            ])
+        );
+        assert_eq!(
+            crate::headless::parse_comma_list(joined.joined_cli_disallowed_tools().as_deref()),
+            Some(vec![
+                "web_search".to_string(),
+                "web_fetch".to_string(),
+                "grep".to_string()
+            ])
+        );
+
+        let help = PagerArgs::cli_command().render_help().to_string();
+        assert!(
+            help.contains("Built-in tools to allow (comma-separated, repeatable; the lists join)"),
+            "{help}"
+        );
+        assert!(
+            help.contains("Built-in tools to remove (comma-separated, repeatable; the lists join)"),
+            "{help}"
+        );
+
+        let repeated_json = PagerArgs::try_parse_prepared([
+            "grok",
+            "plugin",
+            "marketplace",
+            "list",
+            "--json",
+            "--json",
+        ])
+        .expect("repeated --json");
+        let Some(Command::Plugin(plugin)) = &repeated_json.command else {
+            panic!("expected plugin");
+        };
+        let crate::plugin_cmd::PluginCommand::Marketplace(marketplace) = &plugin.command else {
+            panic!("expected marketplace");
+        };
+        let crate::plugin_cmd::MarketplaceCommand::List { json, format } = &marketplace.command
+        else {
+            panic!("expected list");
+        };
+        assert!(*json);
+        assert_eq!(*format, crate::plugin_cmd::MarketplaceListFormat::Text);
+
+        let last_format = PagerArgs::try_parse_prepared([
+            "grok",
+            "plugin",
+            "marketplace",
+            "list",
+            "--format",
+            "text",
+            "--format",
+            "json",
+        ])
+        .expect("last --format wins");
+        let Some(Command::Plugin(plugin)) = &last_format.command else {
+            panic!("expected plugin");
+        };
+        let crate::plugin_cmd::PluginCommand::Marketplace(marketplace) = &plugin.command else {
+            panic!("expected marketplace");
+        };
+        let crate::plugin_cmd::MarketplaceCommand::List { json, format } = &marketplace.command
+        else {
+            panic!("expected list");
+        };
+        assert!(!*json);
+        assert_eq!(*format, crate::plugin_cmd::MarketplaceListFormat::Json);
+
+        let both = PagerArgs::try_parse_prepared([
+            "grok",
+            "plugin",
+            "marketplace",
+            "list",
+            "--json",
+            "--format",
+            "json",
+        ])
+        .expect_err("json and format still conflict");
+        assert_eq!(both.kind(), clap::error::ErrorKind::ArgumentConflict);
+
+        let resume = PagerArgs::try_parse_prepared(["grok", "--resume", "sess", "--continue"])
+            .expect_err("resume and continue still conflict");
+        assert_eq!(resume.kind(), clap::error::ErrorKind::ArgumentConflict);
+
+        let forced = PagerArgs::try_parse_prepared([
+            "grok",
+            "plugin",
+            "marketplace",
+            "add",
+            "--force",
+            "--force",
+            "https://example.com/repo.git",
+        ])
+        .expect("repeated --force");
+        let Some(Command::Plugin(plugin)) = &forced.command else {
+            panic!("expected plugin");
+        };
+        let crate::plugin_cmd::PluginCommand::Marketplace(marketplace) = &plugin.command else {
+            panic!("expected marketplace");
+        };
+        let crate::plugin_cmd::MarketplaceCommand::Add { force, .. } = &marketplace.command else {
+            panic!("expected add");
+        };
+        assert!(*force);
     }
     #[test]
     fn help_gives_each_command_and_option_a_one_line_summary() {
