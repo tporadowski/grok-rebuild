@@ -1557,7 +1557,10 @@ fn turning_bypass_off_without_a_session_restores_prompts_on_every_open_session()
         !test_agent(&app, other).session.is_yolo(),
         "an open session that was not named also leaves bypass and will prompt"
     );
-    assert!(!app.default_yolo, "the launch default must not keep bypass on");
+    assert!(
+        !app.default_yolo,
+        "the launch default must not keep bypass on"
+    );
     assert!(
         effects.iter().any(|effect| matches!(
             effect,
@@ -2311,6 +2314,255 @@ fn cycle_auto_with_nudge_jumps_to_plan() {
         )),
         "expected PersistPermissionMode(ask), got {effects:?}"
     );
+}
+
+fn show_plan_nudge_and_enter(app: &mut AppView, id: AgentId) -> Vec<Effect> {
+    app.contextual_hints.plan_mode = true;
+    app.agents.get_mut(&id).unwrap().last_terminal_size = (80, 30);
+    let _ = dispatch(Action::ShowPlanNudge, app);
+    dispatch(Action::CycleMode, app)
+}
+
+fn mount_in_turn_plan_approval(agent: &mut AgentView) {
+    let (tx, _rx) = tokio::sync::oneshot::channel();
+    let request = crate::views::plan_approval_view::ExitPlanModeExtRequest {
+        session_id: "test-session".into(),
+        tool_call_id: "call-1".into(),
+        plan_content: Some("# Plan\n\nDo the thing".into()),
+    };
+    agent.plan_approval_view = Some(
+        crate::views::plan_approval_view::PlanApprovalViewState::new(
+            request,
+            agent.prompt.stash(),
+            tx,
+        ),
+    );
+}
+
+fn persisted_canonicals(effects: &[Effect]) -> Vec<&str> {
+    effects
+        .iter()
+        .filter_map(|effect| match effect {
+            Effect::PersistPermissionMode { canonical, .. } => Some(*canonical),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Approving a plan entered from the nudge restores Auto-review. Entry still collapses to ask.
+#[test]
+fn approve_plan_restores_auto_review_entered_from_the_nudge() {
+    use crate::app::actions::PermissionModeKind;
+    use crate::app::app_view::InputOutcome;
+
+    let mut app = test_app_with_agent();
+    let id = AgentId(0);
+    app.current_ui.permission_mode = Some("auto".into());
+    app.agents.get_mut(&id).unwrap().session.auto_mode = true;
+
+    let entry = show_plan_nudge_and_enter(&mut app, id);
+
+    assert_eq!(
+        test_agent(&app, id).permission_before_plan,
+        Some("auto"),
+        "entry must remember Auto-review before collapsing it"
+    );
+    assert!(!test_agent(&app, id).session.is_auto());
+    assert_eq!(app.current_ui.permission_mode.as_deref(), Some("ask"));
+    assert!(
+        persisted_canonicals(&entry).contains(&"ask"),
+        "nudge entry still persists ask, got {entry:?}"
+    );
+
+    let outcome = {
+        let agent = app.agents.get_mut(&id).unwrap();
+        mount_in_turn_plan_approval(agent);
+        agent.approve_plan()
+    };
+    let InputOutcome::Action(action) = outcome else {
+        panic!("in-turn approve with no notes must restore Auto-review, got {outcome:?}");
+    };
+    assert!(
+        matches!(action, Action::SetPermissionMode(PermissionModeKind::Auto)),
+        "got {action:?}"
+    );
+    assert!(test_agent(&app, id).permission_before_plan.is_none());
+
+    let effects = dispatch(action, &mut app);
+    assert!(test_agent(&app, id).session.is_auto());
+    assert!(!test_agent(&app, id).session.is_yolo());
+    assert_eq!(app.current_ui.permission_mode.as_deref(), Some("auto"));
+    assert!(
+        persisted_canonicals(&effects).contains(&"auto"),
+        "approve must persist auto, got {effects:?}"
+    );
+}
+
+/// Same restore for Always-Approve. Entry still collapses that mode to ask.
+#[test]
+fn approve_plan_restores_always_approve_entered_from_the_nudge() {
+    use crate::app::actions::PermissionModeKind;
+    use crate::app::app_view::InputOutcome;
+
+    let mut app = test_app_with_agent();
+    let id = AgentId(0);
+    let _ = dispatch(Action::SetYoloMode(true), &mut app);
+    assert!(test_agent(&app, id).session.is_yolo());
+
+    let entry = show_plan_nudge_and_enter(&mut app, id);
+    assert_eq!(
+        test_agent(&app, id).permission_before_plan,
+        Some("always-approve")
+    );
+    assert!(!test_agent(&app, id).session.is_yolo());
+    assert_eq!(app.current_ui.permission_mode.as_deref(), Some("ask"));
+    assert!(persisted_canonicals(&entry).contains(&"ask"));
+
+    let outcome = {
+        let agent = app.agents.get_mut(&id).unwrap();
+        mount_in_turn_plan_approval(agent);
+        agent.approve_plan()
+    };
+    let InputOutcome::Action(action) = outcome else {
+        panic!("expected SetPermissionMode, got {outcome:?}");
+    };
+    assert!(matches!(
+        action,
+        Action::SetPermissionMode(PermissionModeKind::AlwaysApprove)
+    ));
+    let effects = dispatch(action, &mut app);
+    assert!(test_agent(&app, id).session.is_yolo());
+    assert_eq!(
+        app.current_ui.permission_mode.as_deref(),
+        Some("always-approve")
+    );
+    assert!(
+        persisted_canonicals(&effects).contains(&"always-approve"),
+        "got {effects:?}"
+    );
+}
+
+/// Abandon keeps ask. Restoring on leave belongs to a later note.
+#[test]
+fn abandon_plan_does_not_restore_the_permission_mode_entered_from() {
+    use crate::app::app_view::InputOutcome;
+
+    let mut app = test_app_with_agent();
+    let id = AgentId(0);
+    app.current_ui.permission_mode = Some("auto".into());
+    app.agents.get_mut(&id).unwrap().session.auto_mode = true;
+    let _ = show_plan_nudge_and_enter(&mut app, id);
+
+    let outcome = {
+        let agent = app.agents.get_mut(&id).unwrap();
+        mount_in_turn_plan_approval(agent);
+        agent.abandon_plan()
+    };
+    assert!(
+        matches!(outcome, InputOutcome::Changed),
+        "abandon must not dispatch a permission change, got {outcome:?}"
+    );
+    assert!(test_agent(&app, id).permission_before_plan.is_none());
+    assert!(!test_agent(&app, id).session.is_auto());
+    assert_eq!(app.current_ui.permission_mode.as_deref(), Some("ask"));
+}
+
+/// Shift+Tab out of Plan does not put Always-Approve back. The ring's next step is Auto-review.
+#[test]
+fn shift_tab_out_of_plan_does_not_restore_the_entered_permission() {
+    let mut app = test_app_with_agent();
+    let id = AgentId(0);
+    let _ = dispatch(Action::SetYoloMode(true), &mut app);
+    let _ = show_plan_nudge_and_enter(&mut app, id);
+    assert_eq!(
+        test_agent(&app, id).permission_before_plan,
+        Some("always-approve")
+    );
+
+    let _ = dispatch(Action::CycleMode, &mut app);
+
+    assert!(
+        test_agent(&app, id).permission_before_plan.is_none(),
+        "leaving Plan drops the captured mode"
+    );
+    assert!(!test_agent(&app, id).session.is_yolo());
+    assert_ne!(
+        app.current_ui.permission_mode.as_deref(),
+        Some("always-approve")
+    );
+}
+
+/// Post-turn approve returns ExecutePlan first. The commit queues the restore and the flush applies it.
+#[test]
+fn post_turn_approve_restores_auto_review_when_the_commit_flushes() {
+    use crate::app::app_view::InputOutcome;
+
+    let mut app = test_app_with_agent();
+    let id = AgentId(0);
+    app.current_ui.permission_mode = Some("auto".into());
+    app.agents.get_mut(&id).unwrap().session.auto_mode = true;
+    let _ = show_plan_nudge_and_enter(&mut app, id);
+
+    let outcome = {
+        let agent = app.agents.get_mut(&id).unwrap();
+        agent.post_turn_plan_review = true;
+        agent.kept_plan = crate::app::agent_view::KeptPlan::kept(Some("# Build it\n".into()), None);
+        agent.open_post_turn_plan_review();
+        agent.approve_plan()
+    };
+    assert!(
+        matches!(outcome, InputOutcome::Action(Action::ExecutePlan { .. })),
+        "post-turn approve must not restore before the commit, got {outcome:?}"
+    );
+    assert_eq!(test_agent(&app, id).permission_before_plan, Some("auto"));
+    assert!(test_agent(&app, id).permission_restore_after_plan.is_none());
+
+    app.agents
+        .get_mut(&id)
+        .unwrap()
+        .commit_post_turn_plan_approved();
+    assert!(test_agent(&app, id).permission_before_plan.is_none());
+    assert_eq!(
+        test_agent(&app, id).permission_restore_after_plan,
+        Some("auto")
+    );
+
+    let effects = crate::app::dispatch::flush_plan_approval_permission_restore(&mut app, id);
+    assert!(test_agent(&app, id).session.is_auto());
+    assert_eq!(app.current_ui.permission_mode.as_deref(), Some("auto"));
+    assert!(test_agent(&app, id).permission_restore_after_plan.is_none());
+    assert!(
+        persisted_canonicals(&effects).contains(&"auto"),
+        "got {effects:?}"
+    );
+}
+
+/// Entering Plan with `/plan` while already in Auto-review does not persist ask on approve.
+#[test]
+fn approve_after_plan_entered_in_auto_review_keeps_auto_without_another_persist() {
+    use crate::app::actions::PlanModeKind;
+    use crate::app::app_view::InputOutcome;
+
+    let mut app = test_app_with_agent();
+    let id = AgentId(0);
+    app.current_ui.permission_mode = Some("auto".into());
+    app.agents.get_mut(&id).unwrap().session.auto_mode = true;
+    let _ = dispatch(Action::SetPlanMode(PlanModeKind::On), &mut app);
+    assert_eq!(test_agent(&app, id).permission_before_plan, Some("auto"));
+    assert!(test_agent(&app, id).session.is_auto());
+
+    let outcome = {
+        let agent = app.agents.get_mut(&id).unwrap();
+        mount_in_turn_plan_approval(agent);
+        agent.approve_plan()
+    };
+    assert!(
+        matches!(outcome, InputOutcome::Changed),
+        "already in Auto-review must not emit SetPermissionMode, got {outcome:?}"
+    );
+    assert!(test_agent(&app, id).session.is_auto());
+    assert_eq!(app.current_ui.permission_mode.as_deref(), Some("auto"));
+    assert!(test_agent(&app, id).permission_before_plan.is_none());
 }
 
 /// The shared/peek cycle body with Always-Approve and the nudge must NOT jump to Plan.

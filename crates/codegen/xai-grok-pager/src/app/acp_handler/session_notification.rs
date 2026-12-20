@@ -1436,6 +1436,10 @@ pub(super) fn handle_session_notification_with_origin(
         }
     };
     let mut changed = changed;
+    // The match borrow of `agent` ends here. PlanExecuting has already queued a restore.
+    drop(agent);
+    let restore = crate::app::dispatch::flush_plan_approval_permission_restore(app, parent_id);
+    app.pending_effects.extend(restore);
     if status_snapshot_applied && is_active {
         app.refresh_status_line_now();
         changed |= app.status_line.take_changed();
@@ -2102,6 +2106,10 @@ pub(crate) fn detect_plan_mode_change_replayed(
             plan_active = now_active,
             "Plan mode state updated (from CurrentModeUpdate)"
         );
+    }
+    // Leave drops a mode that approve has not queued. A queued post-turn restore stays.
+    if !now_active && was_active && agent.permission_restore_after_plan.is_none() {
+        agent.permission_before_plan = None;
     }
     Some(match (was_active, now_active) {
         (false, true) if user_requested => PlanModeTransition::EnteredByUser,

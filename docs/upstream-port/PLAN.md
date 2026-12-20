@@ -1600,7 +1600,7 @@ Refresh these numbers at the end of a session.
 
 Catalog rows: 1287. Pending: 297. Skipped: 10. Done: 759. Already: 122. Deferred: 99.
 
-**Next:** `v95-x04`.
+**Next:** `v95-x05`.
 
 ## Waves
 
@@ -2464,7 +2464,7 @@ id | status | wave | kind | flag | covered | note
 - v95-x01 | done | W3 | Bug Fixes |  |  | **Approval prompts** now handle narrow or short terminal windows without letting hidden options be chosen by accident.
 - v95-x02 | done | W3 | Bug Fixes |  |  | **Quoted grep patterns** no longer trigger unnecessary permission prompts.
 - v95-x03 | done | W3 | Bug Fixes |  |  | **Permission prompts** no longer treat a number inside typed text, or Enter right after a number key, as an answer.
-- v95-x04 | pending | W3 | Bug Fixes |  |  | **Approving a plan** keeps the permission mode you entered plan from, including Auto-review, instead of switching to ask.
+- v95-x04 | done | W3 | Bug Fixes |  |  | **Approving a plan** keeps the permission mode you entered plan from, including Auto-review, instead of switching to ask.
 - v97-f02 | pending | W3 | Features |  |  | **`grok --sandbox enabled`** now starts the workspace sandbox.
 - v99-x02 | pending | W3 | Bug Fixes |  |  | **Changing the [auth] command** in config now correctly runs the new command instead of reusing an old token.
 - v99-x10 | deferred | W3 | Bug Fixes |  |  | **Fixed error messages** when the Node.js binary for Grok's background service lacks execute permissions.

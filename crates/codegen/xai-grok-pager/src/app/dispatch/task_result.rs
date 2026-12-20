@@ -898,7 +898,10 @@ pub(super) fn dispatch_task_result(result: TaskResult, app: &mut AppView) -> Vec
             http_status,
             prompt_id,
         } => {
-            let effects = handle_prompt_response(app, agent_id, result, http_status, prompt_id);
+            let mut effects = handle_prompt_response(app, agent_id, result, http_status, prompt_id);
+            effects.extend(super::modes::flush_plan_approval_permission_restore(
+                app, agent_id,
+            ));
             app.refresh_status_line_for(agent_id);
             effects
         }

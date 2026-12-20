@@ -46,7 +46,9 @@ pub(crate) use dashboard::{
     dashboard_stop_readiness, home_session_has_unpromoted_slash_catalog,
     unpromoted_home_session_slash_commands,
 };
-pub(crate) use modes::{downgrade_displayed_auto_if_gated, effective_auto};
+pub(crate) use modes::{
+    downgrade_displayed_auto_if_gated, effective_auto, flush_plan_approval_permission_restore,
+};
 pub(crate) use notes::FEEDBACK_TRACE_UPLOAD_TIMEOUT_MS;
 pub(crate) use notes::{recap_unavailable_toast, scrollback_has_user_messages};
 pub(crate) use permissions::resolve_permission_queue_transition;

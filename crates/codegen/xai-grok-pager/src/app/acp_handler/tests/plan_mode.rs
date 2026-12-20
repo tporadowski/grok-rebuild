@@ -818,6 +818,52 @@
     }
 
     #[test]
+    fn plan_executing_restores_permission_captured_before_plan() {
+        let mut app = make_app_with_agent("sess-plan");
+        app.auto_mode_gate = true;
+        app.current_ui.permission_mode = Some("ask".into());
+        {
+            let agent = app.agents.get_mut(&AgentId(0)).unwrap();
+            agent.post_turn_plan_review = true;
+            agent.plan_mode_active = true;
+            agent.session.auto_mode = false;
+            agent.permission_before_plan = Some("auto");
+        }
+        let _ = handle(
+            plan_kept_msg("sess-plan", "file:///tmp/p.plan.md", "# Build it\n"),
+            &mut app,
+        );
+        app.agents
+            .get_mut(&AgentId(0))
+            .unwrap()
+            .open_post_turn_plan_review();
+        let _ = handle(
+            make_ext_session_notification("sess-plan", XaiSessionUpdate::PlanExecuting),
+            &mut app,
+        );
+        let agent = test_agent(&app, AgentId(0));
+        assert!(agent.plan_approval_view.is_none());
+        assert!(
+            agent.session.is_auto(),
+            "PlanExecuting must put Auto-review back"
+        );
+        assert_eq!(app.current_ui.permission_mode.as_deref(), Some("auto"));
+        assert!(agent.permission_before_plan.is_none());
+        assert!(agent.permission_restore_after_plan.is_none());
+        assert!(
+            app.pending_effects.iter().any(|effect| matches!(
+                effect,
+                crate::app::actions::Effect::PersistPermissionMode {
+                    canonical: "auto",
+                    ..
+                }
+            )),
+            "the shell must be told, got {:?}",
+            app.pending_effects
+        );
+    }
+
+    #[test]
     fn replayed_plan_kept_does_not_set_a_keep() {
         let mut app = make_app_with_agent("sess-plan");
         app.agents.get_mut(&AgentId(0)).unwrap().session.loading_replay = true;

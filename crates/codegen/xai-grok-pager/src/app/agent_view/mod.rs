@@ -1349,6 +1349,13 @@ pub struct AgentView {
     /// Cleared to `None` when `detect_plan_mode_change_replayed` confirms real state.
     /// The cycle logic uses `plan_mode_pending.unwrap_or(plan_mode_active)` so rapid Shift+Tab presses advance correctly without waiting for ACP.
     pub(crate) plan_mode_pending: Option<bool>,
+    /// Permission canonical from the moment plan was entered, before a plan nudge
+    /// collapses Auto-review or Always-Approve to ask. Approve restores it.
+    /// Abandon and Shift+Tab leave drop it.
+    pub(crate) permission_before_plan: Option<&'static str>,
+    /// Queued when a post-turn approve commits. Prompt-response and PlanExecuting
+    /// flush it through `set_permission_mode` once the agent borrow ends.
+    pub(crate) permission_restore_after_plan: Option<&'static str>,
     /// Modes from the session response, in ring order. Empty means Shift+Tab stays on the plan/permission cycle.
     pub(crate) available_modes: Vec<agent_client_protocol::SessionMode>,
     /// Last confirmed mode. Plan surfaces still read `plan_mode_active`; this covers the rest.

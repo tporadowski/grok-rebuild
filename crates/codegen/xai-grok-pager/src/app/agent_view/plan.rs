@@ -153,7 +153,41 @@ impl AgentView {
     /// until Default confirms, so a refused SetSessionMode does not commit.
     /// An unmounted keep is forgotten immediately. Leaving to Ask matches
     /// the worker: the keep is forgotten once the mode update lands.
+    /// Session flags first. `ui_mode` is the active tab's canonical; pass `None`
+    /// when this agent is not the one `current_ui` describes.
+    /// Yolo wins, then auto (session flag or a trusted `"auto"` ui), then `"default"`.
+    pub(crate) fn permission_canonical_for_restore(&self, ui_mode: Option<&str>) -> &'static str {
+        if self.session.is_yolo() {
+            "always-approve"
+        } else if self.session.is_auto() || ui_mode == Some("auto") {
+            "auto"
+        } else if ui_mode == Some("default") {
+            "default"
+        } else {
+            "ask"
+        }
+    }
+    /// Remember the mode once, and only from outside plan. A later `stage_plan_mode(true)`
+    /// must not overwrite a capture taken before the nudge collapsed Auto or Always-Approve.
+    pub(crate) fn remember_permission_before_plan(&mut self, ui_mode: Option<&str>) {
+        if self.permission_before_plan.is_some() {
+            return;
+        }
+        if self.plan_mode_pending.unwrap_or(self.plan_mode_active) {
+            return;
+        }
+        self.permission_before_plan = Some(self.permission_canonical_for_restore(ui_mode));
+    }
+    /// Drop the captured mode without restoring it (abandon, Shift+Tab leave).
+    pub(crate) fn forget_permission_before_plan(&mut self) {
+        self.permission_before_plan = None;
+    }
     pub(crate) fn stage_plan_mode(&mut self, on: bool) {
+        if on {
+            self.remember_permission_before_plan(None);
+        } else {
+            self.forget_permission_before_plan();
+        }
         self.plan_mode_pending = Some(on);
         if on {
             self.pending_post_turn_commit = None;
@@ -546,13 +580,40 @@ impl AgentView {
         };
         pav.send_approved();
         self.close_plan_review_and_forget(PlanReviewOutcome::Approved);
-        if let Some(text) = review_comments {
-            return InputOutcome::Action(Action::Interject {
+        let outcome = if let Some(text) = review_comments {
+            InputOutcome::Action(Action::Interject {
                 text,
                 images: vec![],
-            });
+            })
+        } else {
+            InputOutcome::Changed
+        };
+        // In-turn approve answers now. Post-turn approve returned ExecutePlan above
+        // and keeps the capture until `commit_post_turn_plan_approved`.
+        self.outcome_restoring_entered_permission(outcome)
+    }
+    /// When the captured mode differs from the live session flags, dispatch a
+    /// restore first so the shell hears it. Equal modes consume the capture and
+    /// leave the outcome alone (no second persist).
+    fn outcome_restoring_entered_permission(&mut self, outcome: InputOutcome) -> InputOutcome {
+        let Some(saved) = self.permission_before_plan.take() else {
+            return outcome;
+        };
+        if saved == self.permission_canonical_for_restore(None) {
+            return outcome;
         }
-        InputOutcome::Changed
+        let Some(kind) = crate::app::actions::PermissionModeKind::from_canonical(saved) else {
+            return outcome;
+        };
+        let restore = Action::SetPermissionMode(kind);
+        match outcome {
+            InputOutcome::Changed => InputOutcome::Action(restore),
+            InputOutcome::Action(original) => InputOutcome::ActionPair(restore, original),
+            other => {
+                self.permission_restore_after_plan.get_or_insert(saved);
+                other
+            }
+        }
     }
     /// Fold freeform-only images into the session draft.
     /// Prefill clones share `display_number` *and* payload with the session image and are dropped.
@@ -651,6 +712,10 @@ impl AgentView {
         if self.plan_mode_pending.unwrap_or(self.plan_mode_active) {
             self.plan_mode_pending = Some(false);
         }
+        // Approve takes the capture into the restore action. Leave and abandon do not restore.
+        if outcome != PlanReviewOutcome::Approved {
+            self.forget_permission_before_plan();
+        }
         self.clear_kept_plan();
         self.finish_plan_review_ui(outcome);
     }
@@ -664,6 +729,20 @@ impl AgentView {
             PlanReviewOutcome::Approved => "build",
             PlanReviewOutcome::Abandoned => "abandon",
         });
+    }
+    /// Move a captured mode onto the post-turn queue. A second commit finds the
+    /// review already unmounted and must not take again.
+    fn queue_permission_restore_after_plan(&mut self) {
+        if self.permission_restore_after_plan.is_some() {
+            return;
+        }
+        let Some(saved) = self.permission_before_plan.take() else {
+            return;
+        };
+        if saved == self.permission_canonical_for_restore(None) {
+            return;
+        }
+        self.permission_restore_after_plan = Some(saved);
     }
     /// Close a post-turn review only after its follow-up dispatch is accepted.
     /// Approve, revise, and abandon share this so a refuse cannot record a
@@ -712,6 +791,7 @@ impl AgentView {
                 pav.send_approved();
                 self.finish_plan_review_ui(PlanReviewOutcome::Approved);
                 self.leave_plan_after_approved_build();
+                self.queue_permission_restore_after_plan();
             }
             PostTurnPlanCommit::Abandoned => {
                 pav.send_abandoned();

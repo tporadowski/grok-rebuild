@@ -501,6 +501,43 @@ pub(super) fn set_permission_mode(
     }]
 }
 
+/// Apply a permission mode queued by post-turn plan approval.
+/// No-op when this agent is not the active tab: `set_permission_mode` keys off
+/// `active_view`, and a background tab must not rewrite the visible mode.
+/// The queue stays until a later flush runs while this agent is active.
+pub(crate) fn flush_plan_approval_permission_restore(
+    app: &mut AppView,
+    id: crate::app::agent::AgentId,
+) -> Vec<Effect> {
+    let ActiveView::Agent(active) = app.active_view else {
+        return vec![];
+    };
+    if active != id {
+        return vec![];
+    }
+    let Some(saved) = app
+        .agents
+        .get(&id)
+        .and_then(|agent| agent.permission_restore_after_plan)
+    else {
+        return vec![];
+    };
+    let live = app
+        .agents
+        .get(&id)
+        .map(|agent| agent.permission_canonical_for_restore(None));
+    if let Some(agent) = app.agents.get_mut(&id) {
+        agent.permission_restore_after_plan = None;
+    }
+    if live == Some(saved) {
+        return vec![];
+    }
+    let Some(kind) = crate::app::actions::PermissionModeKind::from_canonical(saved) else {
+        return vec![];
+    };
+    set_permission_mode(app, kind)
+}
+
 /// Leave bypass on every open agent. A turn-off that names no session is not limited to the active tab,
 /// so a permission request on another session is shown instead of auto-approved.
 fn clear_yolo_on_open_agents(app: &mut AppView) {
@@ -656,21 +693,30 @@ fn collapse_to_ask_for_nudge_jump(app: &mut AppView) -> Option<Vec<Effect>> {
     let ActiveView::Agent(id) = app.active_view else {
         return None;
     };
-    let agent = app.agents.get(&id)?;
-    if agent.ephemeral_tip.current_key() != Some(crate::tips::plan_nudge::PLAN_NUDGE_KEY) {
-        return None;
+    // Copy first: the agent borrow below cannot also read `current_ui`.
+    let ui_mode = app.current_ui.permission_mode.clone();
+    let (in_yolo, session_id) = {
+        let agent = app.agents.get(&id)?;
+        if agent.ephemeral_tip.current_key() != Some(crate::tips::plan_nudge::PLAN_NUDGE_KEY) {
+            return None;
+        }
+        let in_plan = agent.plan_mode_pending.unwrap_or(agent.plan_mode_active);
+        if in_plan {
+            return None;
+        }
+        let in_yolo = agent.session.is_yolo();
+        let in_auto = agent.session.is_auto();
+        // Normal to Plan is already a single ring step; only collapse Auto / yolo
+        if !in_yolo && !in_auto {
+            return None;
+        }
+        let session_id = agent.session.session_id.clone()?;
+        (in_yolo, session_id)
+    };
+    // Before ask is written. A later `stage_plan_mode(true)` will not overwrite a Some.
+    if let Some(agent) = app.agents.get_mut(&id) {
+        agent.remember_permission_before_plan(ui_mode.as_deref());
     }
-    let in_plan = agent.plan_mode_pending.unwrap_or(agent.plan_mode_active);
-    if in_plan {
-        return None;
-    }
-    let in_yolo = agent.session.is_yolo();
-    let in_auto = agent.session.is_auto();
-    // Normal to Plan is already a single ring step; only collapse Auto / yolo
-    if !in_yolo && !in_auto {
-        return None;
-    }
-    let session_id = agent.session.session_id.clone()?;
 
     if in_yolo {
         set_yolo_mode_inner(app, false);
@@ -751,6 +797,7 @@ fn dispatch_cycle_mode_inner(app: &mut AppView) -> Vec<Effect> {
         let persist_canonical: Option<&'static str> = match (in_plan, in_auto, in_yolo) {
             // Normal to Plan
             (false, false, false) => {
+                agent.remember_permission_before_plan(None);
                 agent.plan_mode_pending = Some(true);
                 agent.deferred_session_mode = Some(xai_grok_tools::types::SessionMode::Plan);
                 agent.show_mode_switch_banner("Plan");
@@ -759,6 +806,7 @@ fn dispatch_cycle_mode_inner(app: &mut AppView) -> Vec<Effect> {
             }
             // Plan to Auto (or Plan to Always-Approve when the auto feature is gated off, matching the legacy Normal, Plan, Always-Approve cycle)
             (true, false, false) => {
+                agent.forget_permission_before_plan();
                 agent.plan_mode_pending = Some(false);
                 agent.deferred_session_mode = None;
                 if auto_gate {
@@ -818,6 +866,7 @@ fn dispatch_cycle_mode_inner(app: &mut AppView) -> Vec<Effect> {
             // Plan + Always-Approve to Always-Approve (keep yolo)
             // Under the pin the staged yolo is stale and falls through to the reset below
             (true, false, true) if yolo_locked.is_none() => {
+                agent.forget_permission_before_plan();
                 agent.plan_mode_pending = Some(false);
                 agent.deferred_session_mode = None;
                 // CreateSession seeds yolo from `default_yolo`; an `ask` left by an earlier ring pass must not be replayed over it
@@ -829,6 +878,7 @@ fn dispatch_cycle_mode_inner(app: &mut AppView) -> Vec<Effect> {
             // Plan + Auto to Auto (keep the classifier)
             // With the gate off Auto is not a displayable mode and falls through to the reset below
             (true, true, false) if auto_gate => {
+                agent.forget_permission_before_plan();
                 agent.plan_mode_pending = Some(false);
                 agent.deferred_session_mode = None;
                 // A launch-seeded default_yolo would start the session in yolo while the UI shows Auto
@@ -841,6 +891,7 @@ fn dispatch_cycle_mode_inner(app: &mut AppView) -> Vec<Effect> {
             // MUST agree with the with-session catch-all on the same input
             // Clear stale yolo so enforcement matches the displayed mode.
             (true, _, _) => {
+                agent.forget_permission_before_plan();
                 agent.plan_mode_pending = Some(false);
                 agent.deferred_session_mode = None;
                 agent.session.yolo_mode = false;

@@ -402,6 +402,8 @@ impl AgentView {
             question_scroll_region: None,
             plan_mode_active: false,
             plan_mode_pending: None,
+            permission_before_plan: None,
+            permission_restore_after_plan: None,
             available_modes: Vec::new(),
             session_mode: xai_grok_tools::types::SessionMode::Default,
             session_mode_pending: None,
