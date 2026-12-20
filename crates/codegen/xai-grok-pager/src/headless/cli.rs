@@ -263,6 +263,26 @@ pub fn refuse_headless_resume(
     Ok(())
 }
 
+/// `--show-thinking` on a headless run. Plain and `stream-json` fail before the
+/// session. `json`, `streaming-json`, and `streaming-messages-json` accept the flag.
+/// The process printer adds the `Error:` prefix; this message does not.
+pub fn refuse_show_thinking_without_json(
+    show_thinking: bool,
+    format: OutputFormat,
+) -> anyhow::Result<()> {
+    if !show_thinking {
+        return Ok(());
+    }
+    match format {
+        OutputFormat::Plain | OutputFormat::StreamJson => {
+            anyhow::bail!("--show-thinking requires --output-format json");
+        }
+        OutputFormat::Json
+        | OutputFormat::StreamingJson
+        | OutputFormat::StreamingMessagesJson => Ok(()),
+    }
+}
+
 /// True when `--resume` or `-r` is immediately followed by another flag.
 /// That flag is not the session id (`num_args = 0..=1` leaves the resume value empty).
 pub fn flag_follows_resume_token(argv: &[&str]) -> bool {
@@ -751,6 +771,81 @@ mod tests {
         assert_eq!(
             json.echoed_text_blocks(),
             vec!["one".to_string(), "two".to_string()]
+        );
+    }
+
+    #[test]
+    fn show_thinking_refuses_plain_and_stream_json_before_a_session() {
+        use clap::{CommandFactory, Parser};
+
+        use crate::app::cli::PagerArgs;
+
+        const REQUIRED: &str = "--show-thinking requires --output-format json";
+
+        let plain = PagerArgs::try_parse_from(["grok", "-p", "ping", "--show-thinking"])
+            .expect("the flag parses");
+        assert!(plain.show_thinking);
+        assert_eq!(plain.output_format, super::OutputFormat::Plain);
+        assert!(plain.single.as_deref() == Some("ping"));
+        let refused = super::refuse_show_thinking_without_json(plain.show_thinking, plain.output_format)
+            .expect_err("plain headless refuses the flag");
+        assert_eq!(format!("Error: {refused:#}"), format!("Error: {REQUIRED}"));
+
+        let stream = PagerArgs::try_parse_from([
+            "grok",
+            "-p",
+            "ping",
+            "--show-thinking",
+            "--output-format",
+            "stream-json",
+        ])
+        .expect("stream-json parses");
+        assert_eq!(stream.output_format, super::OutputFormat::StreamJson);
+        let stream_err = super::refuse_show_thinking_without_json(
+            stream.show_thinking,
+            stream.output_format,
+        )
+        .expect_err("stream-json refuses the flag");
+        assert_eq!(stream_err.to_string(), REQUIRED);
+
+        for format_name in ["json", "streaming-json", "streaming-messages-json"] {
+            let args = PagerArgs::try_parse_from([
+                "grok",
+                "-p",
+                "ping",
+                "--show-thinking",
+                "--output-format",
+                format_name,
+            ])
+            .unwrap_or_else(|err| panic!("{format_name} parses: {err}"));
+            assert!(args.show_thinking);
+            super::refuse_show_thinking_without_json(args.show_thinking, args.output_format)
+                .unwrap_or_else(|err| panic!("{format_name} accepts the flag: {err}"));
+        }
+
+        let absent = PagerArgs::try_parse_from(["grok", "-p", "ping"]).expect("plain without the flag");
+        assert!(!absent.show_thinking);
+        super::refuse_show_thinking_without_json(absent.show_thinking, absent.output_format)
+            .expect("an absent flag is allowed");
+        super::refuse_show_thinking_without_json(false, super::OutputFormat::StreamJson)
+            .expect("stream-json without the flag is allowed");
+
+        let valued = PagerArgs::try_parse_from(["grok", "-p", "ping", "--show-thinking=true"]);
+        let valued_err = valued.expect_err("the flag takes no value");
+        let valued_text = valued_err.to_string();
+        assert!(
+            valued_text.contains("unexpected value") && valued_text.contains("show-thinking"),
+            "{valued_text}"
+        );
+
+        let interactive = PagerArgs::try_parse_from(["grok", "--show-thinking"]).expect("interactive parses");
+        assert!(interactive.show_thinking);
+        assert!(interactive.single.is_none());
+
+        let help = PagerArgs::command().render_long_help().to_string();
+        assert!(
+            !help.contains("--show-thinking"),
+            "official help does not list the flag"
         );
     }
 }

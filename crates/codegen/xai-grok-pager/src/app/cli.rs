@@ -586,6 +586,10 @@ pub struct PagerArgs {
     /// Only affects `--output-format streaming-messages-json`.
     #[clap(long = "include-partial-messages")]
     pub include_partial_messages: bool,
+    /// Headless flag. Plain and `stream-json` fail before the session; JSON-shaped formats accept it.
+    /// Hidden from `--help`, matching the official client.
+    #[clap(long = "show-thinking", action = ArgAction::SetTrue, hide = true)]
+    pub show_thinking: bool,
     /// JSON Schema for structured output. When set, the model is constrained to produce JSON matching this schema.
     /// Implies --output-format json.
     /// Example: --json-schema '{"type":"object","properties":{"name":{"type":"string"}}}'

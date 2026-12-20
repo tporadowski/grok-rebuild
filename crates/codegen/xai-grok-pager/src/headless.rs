@@ -51,7 +51,7 @@ pub(crate) use cli::parse_comma_list;
 pub use cli::{
     HeadlessPrompt, OutputFormat, flag_follows_resume_token, headless_prompt_with_images,
     launch_is_headless, parse_json_schema, parse_permission_rules_lenient,
-    refuse_blank_headless_resume, refuse_headless_resume,
+    refuse_blank_headless_resume, refuse_headless_resume, refuse_show_thinking_without_json,
 };
 pub(crate) use cli::{ResolvedAgent, resolve_agent_arg};
 use cli::{apply_agent_flag, parse_cli_agents, parse_permission_rules_strict};
@@ -67,6 +67,8 @@ pub struct HeadlessOptions {
     pub output_format: OutputFormat,
     /// Emit `stream_event` deltas for `streaming-messages-json`.
     pub include_partial_messages: bool,
+    /// `--show-thinking`. Refused for plain and `stream-json` before the session opens.
+    pub show_thinking: bool,
     pub json_schema: Option<serde_json::Value>,
     pub model: Option<String>,
     pub rules: Option<String>,
@@ -1197,6 +1199,7 @@ pub async fn run_single_turn(
 ) -> Result<()> {
     // Blank `--resume` is not "most recent". Refuse it before signals, config, or session lookup.
     refuse_blank_headless_resume(true, options.resume.as_deref())?;
+    refuse_show_thinking_without_json(options.show_thinking, options.output_format)?;
     let signals = HeadlessSignals::install().await?;
     xai_grok_shell::http::set_process_client_mode_headless();
     let cwd = match options.cwd {

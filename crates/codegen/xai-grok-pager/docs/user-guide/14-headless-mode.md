@@ -29,6 +29,7 @@ Grok processes the prompt, runs any necessary tools, and prints the result to st
 | `--cwd <PATH>`          | Set working directory                                 |
 | `--output-format <FMT>` | Output format: `plain`, `json`, `streaming-json`, `streaming-messages-json`, `stream-json` |
 | `--include-partial-messages` | Emit raw `stream_event` deltas. Only affects `--output-format streaming-messages-json`; ignored (with a warning) otherwise. |
+| `--show-thinking` | Headless only, and hidden from `--help`. With the default `plain` format or `stream-json`, the run stops before the session and prints `Error: --show-thinking requires --output-format json`. `json`, `streaming-json`, and `streaming-messages-json` accept the flag. It takes no value. |
 | `--yolo`                | Auto-approve all tool executions                      |
 | `--rules <TEXT>`        | Custom rules for the system prompt                    |
 | `--tools <TOOLS>`       | Allowlist of built-in tools (comma-separated). MCP meta-tools remain available unless denied. Headless only. |
