@@ -56,6 +56,14 @@ Never decompile the official `grok` binary and never paste recovered pseudocode 
 
 Append new entries as `D-019`, `D-020`, and so on. Do not renumber.
 
+### D-408 — Unsent composer restore has no literal or run-alone options
+
+`v100-x01`. A prompt returned to the composer before the server acknowledges it is `rewind_in_flight_prompt` in `dispatch/turn.rs`. That restore puts the stashed text, chips, images, and cursor back. `InFlightPrompt` stores those fields. `StashedPrompt` stores text, cursor, images, chips, and the image undo stash.
+
+The send path's `literal` argument skips slash parsing for that one call. Plan revise and follow-up notes pass it. The value is not stored on the in-flight prompt or the composer, so the next Enter has nothing to read. Searched the pager, the shell prompt request, `PromptBlockMeta`, `QueueEntryMeta`, and the prompt-queue combine gates for `run_alone`, `run-alone`, and a per-prompt opt-out of combine. None of those is a composer option. The keyboard and slash pages do not describe one. Headless `--verbatim` skips `<user_query>` wrapping on `-p`. The 1.0.100 bullet does not name the key, the meta field, or how the options are set.
+
+`v102-x06` and `v103-x11` name a literal mark on a steer, Send Now, a refused send, and a model switch. Those rows stay pending.
+
 ### D-407 — A blocked prompt is not the next model send
 
 `v100-x09`. A `UserPromptSubmit` block requeues that prompt at the front of the local queue and arms `hook_block_hold`. A later composer submit, bash line, interjection, or send-now removes that row before anything drains. A follower parked behind it is the next send, and the new text waits behind that follower. The blocked-prompt card closes, and its composer draft returns.
@@ -1832,7 +1840,7 @@ Refresh these numbers at the end of a session.
 
 Catalog rows: 1287. Pending: 237. Skipped: 10. Done: 809. Already: 128. Deferred: 103.
 
-**Next:** `v100-x01`.
+**Next:** `v100-f01`.
 
 ## Waves
 
@@ -2871,7 +2879,7 @@ id | status | wave | kind | flag | covered | note
 - v95-x08 | done | W9 | Bug Fixes |  |  | **Ctrl+U** on the welcome screen now acts only when the line that offers it is visible.
 - v99-f02 | done | W9 | Features |  |  | **Long messages waiting for a subagent** now appear in full in the queue.
 - v99-x12 | deferred | W9 | Bug Fixes |  |  | **Cancelled `&` sends** with queued messages no longer restore the send text to the prompt.
-- v100-x01 | pending | W9 | Bug Fixes |  |  | **A prompt returned to the composer unsent** keeps its literal and run-alone options on the next send.
+- v100-x01 | deferred | W9 | Bug Fixes |  |  | **A prompt returned to the composer unsent** keeps its literal and run-alone options on the next send.
 - v101-x09 | pending | W9 | Bug Fixes |  |  | **`/compact` in Grok Build 2.0** is refused while a compaction is already queued, and the command returns to the composer.
 - v103-x06 | pending | W9 | Bug Fixes |  |  | **A second `/compact` in Grok Build 2.0** is refused when the first is still waiting after its turn has ended, and the command returns to the composer.
 - v106-x01 | pending | W9 | Bug Fixes |  |  | **Ctrl+]** switches to the next session on terminals that send the key as Ctrl+5.
