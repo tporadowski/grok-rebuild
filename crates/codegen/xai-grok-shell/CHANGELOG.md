@@ -1,5 +1,24 @@
 # Changelog
 
+# 1.0.100 — 2026-12-02
+
+## Features
+
+- **Headless `--output-format stream-json`** writes file reads as `readToolCall` and shell commands as `shellToolCall`, and writes shell output as text.
+
+## Bug Fixes
+
+- **A prompt returned to the composer unsent** keeps its literal and run-alone options on the next send.
+- **`--add-dir`** works again in Grok Build 2.0, except when every folder shares one parent.
+- **A forked session in Grok Build 2.0** keeps images, attached files, and code citations from the source prompts.
+- **Rewind from a selected steer** opens on that steer, rather than the whole turn.
+- **A prompt that links more files than the mention cap** names the links that were not checked, in Grok Build 2.0.
+- **Session content search** finds an unused fork after Grok restarts.
+- **Send Now** on a queued row says the row is still waiting when Send Now is unavailable, rather than saying the row already left the queue.
+- **MCP sign-in** continues when the saved credential store cannot be read.
+- **A prompt blocked by a submit hook** is not sent to the model on the next turn.
+
+
 # 1.0.99 — 2026-12-01
 
 ## Features
