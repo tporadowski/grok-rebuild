@@ -2,6 +2,7 @@
 //!
 //! It replaces the separate `BgTaskPane` and `SubagentPane`.
 //! Items are sorted running-first, then by start time (newest first).
+//! A nested subagent is listed under the subagent that spawned it and indented two more spaces per level.
 //! Each entry dispatches to the correct action type (kill task vs kill agent, view output vs view session) based on its variant.
 use super::list_pane::{
     ListItem, ListPane, ListPaneConfig, ListPaneState, ListPaneStyle, WrapMode,
@@ -186,6 +187,10 @@ pub enum TaskEntry {
         /// Capitalized persona / role / tag label (e.g. `Reviewer`, `Subagent`).
         /// Used to order subagents by display label within their group.
         type_label: String,
+        /// Spawning session, when this row should sit under that agent.
+        parent_session_id: Option<String>,
+        /// Indent levels under the parent row. Zero is a top-level subagent.
+        depth: u8,
     },
     Scheduled {
         id: u64,
@@ -371,6 +376,8 @@ impl TaskEntry {
             running: info.is_running(),
             started_at: info.attempt.started_at,
             type_label,
+            parent_session_id: info.parent_session_id.as_deref().map(str::to_owned),
+            depth: 0,
         }
     }
     fn from_workflow_run(run: &crate::views::workflows::WorkflowRunSnapshot) -> Self {
@@ -559,6 +566,7 @@ impl ListItem for TaskEntry {
     fn prefix(&self) -> Option<Line<'_>> {
         match self {
             TaskEntry::Header { .. } => None,
+            TaskEntry::Agent { depth, .. } => Some(Line::from(Span::raw(subagent_indent(*depth)))),
             _ => Some(Line::from(Span::raw("  "))),
         }
     }
@@ -588,6 +596,131 @@ impl ListItem for TaskEntry {
             TaskEntry::Header { group, .. } => group.label(),
         }
     }
+}
+
+/// Deepest extra indent stored on a row. Deeper chains stay in order and keep this indent.
+const MAX_SUBAGENT_INDENT_DEPTH: u8 = 8;
+
+fn subagent_indent(depth: u8) -> &'static str {
+    const INDENTS: [&str; 9] = [
+        "  ",
+        "    ",
+        "      ",
+        "        ",
+        "          ",
+        "            ",
+        "              ",
+        "                ",
+        "                  ",
+    ];
+    let index = usize::from(depth.min(MAX_SUBAGENT_INDENT_DEPTH));
+    INDENTS[index]
+}
+
+/// Reorder the already-sorted subagent slice so each child follows its parent.
+/// A parent that is not in the slice (the root session, a hidden row, a workflow) stays a top-level row.
+/// A cycle is listed once, with the first sorted row as the top of that cycle.
+fn nest_subagent_rows(items: &mut Vec<TaskEntry>) {
+    let Some(start) = items
+        .iter()
+        .position(|item| matches!(item, TaskEntry::Agent { .. }))
+    else {
+        return;
+    };
+    let count = items[start..]
+        .iter()
+        .take_while(|item| matches!(item, TaskEntry::Agent { .. }))
+        .count();
+    if count == 0 {
+        return;
+    }
+    let mut agents: Vec<TaskEntry> = items.drain(start..start + count).collect();
+    let mut index_of: HashMap<&str, usize> = HashMap::with_capacity(agents.len());
+    for (index, agent) in agents.iter().enumerate() {
+        let TaskEntry::Agent {
+            child_session_id, ..
+        } = agent
+        else {
+            continue;
+        };
+        index_of.entry(child_session_id.as_str()).or_insert(index);
+    }
+    let mut children: Vec<Vec<usize>> = vec![Vec::new(); agents.len()];
+    let mut roots: Vec<usize> = Vec::new();
+    for (index, agent) in agents.iter().enumerate() {
+        let TaskEntry::Agent {
+            parent_session_id, ..
+        } = agent
+        else {
+            roots.push(index);
+            continue;
+        };
+        let parent = parent_session_id
+            .as_deref()
+            .and_then(|id| index_of.get(id).copied())
+            .filter(|parent| *parent != index);
+        if let Some(parent) = parent {
+            children[parent].push(index);
+        } else {
+            roots.push(index);
+        }
+    }
+    let mut depths = vec![0u8; agents.len()];
+    let mut order = Vec::with_capacity(agents.len());
+    let mut seen = vec![0u8; agents.len()];
+    fn walk(
+        index: usize,
+        depth: u8,
+        children: &[Vec<usize>],
+        depths: &mut [u8],
+        order: &mut Vec<usize>,
+        seen: &mut [u8],
+    ) {
+        if seen[index] != 0 {
+            return;
+        }
+        seen[index] = 1;
+        depths[index] = depth;
+        order.push(index);
+        let next = depth.saturating_add(1).min(MAX_SUBAGENT_INDENT_DEPTH);
+        for &child in &children[index] {
+            walk(child, next, children, depths, order, seen);
+        }
+        seen[index] = 2;
+    }
+    for &root in &roots {
+        walk(
+            root,
+            0,
+            &children,
+            &mut depths,
+            &mut order,
+            &mut seen,
+        );
+    }
+    for index in 0..agents.len() {
+        if seen[index] == 0 {
+            walk(
+                index,
+                0,
+                &children,
+                &mut depths,
+                &mut order,
+                &mut seen,
+            );
+        }
+    }
+    for (index, agent) in agents.iter_mut().enumerate() {
+        if let TaskEntry::Agent { depth, .. } = agent {
+            *depth = depths[index];
+        }
+    }
+    let mut slots: Vec<Option<TaskEntry>> = agents.into_iter().map(Some).collect();
+    let nested: Vec<TaskEntry> = order
+        .into_iter()
+        .filter_map(|index| slots[index].take())
+        .collect();
+    items.splice(start..start, nested);
 }
 /// Temporary data for the overlay pass (avoids borrowing entries during mutation).
 fn overlay_entry_data(entry: &TaskEntry) -> Option<OverlayEntryData> {
@@ -871,6 +1004,8 @@ impl TasksPane {
                 })
                 .then_with(|| a.stable_id().cmp(&b.stable_id()))
         });
+        // Parents keep the order above. Each child is placed directly under its parent.
+        nest_subagent_rows(&mut self.items);
         if !self.collapsed_groups.is_empty() {
             let mut present = [false; GROUP_KIND_COUNT];
             for it in &self.items {
@@ -1719,6 +1854,32 @@ impl TasksPane {
 #[path = "tasks_pane_status_tests.rs"]
 mod status_tests;
 #[cfg(test)]
+impl TasksPane {
+    pub(crate) fn agent_indent_rows(&self) -> Vec<(String, String)> {
+        self.entries
+            .iter()
+            .filter_map(|entry| {
+                let TaskEntry::Agent {
+                    child_session_id, ..
+                } = entry
+                else {
+                    return None;
+                };
+                let indent = entry.prefix().map(|line| {
+                    line.spans
+                        .iter()
+                        .map(|span| span.content.as_ref())
+                        .collect::<String>()
+                });
+                Some((
+                    child_session_id.clone(),
+                    indent.unwrap_or_default(),
+                ))
+            })
+            .collect()
+    }
+}
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::collections::{BTreeMap, HashMap};
@@ -1741,6 +1902,7 @@ mod tests {
         SubagentInfo {
             subagent_id: Arc::from("sa-1"),
             child_session_id: Arc::from("cs-1"),
+            parent_session_id: None,
             description: Arc::from("Find API endpoints"),
             subagent_type: Arc::from("explore"),
             attempt: crate::app::subagent::SubagentAttemptInfo {
@@ -3582,5 +3744,114 @@ mod tests {
         );
         let done = row_text(&buf, 0);
         assert!(done.contains("No tasks or agents."), "{done:?}");
+    }
+
+    fn agent_with_parent(
+        child: &str,
+        parent: Option<&str>,
+        persona: Option<&str>,
+    ) -> SubagentInfo {
+        let mut info = make_info();
+        info.subagent_id = Arc::from(child);
+        info.child_session_id = Arc::from(child);
+        info.parent_session_id = parent.map(Arc::from);
+        info.attempt.persona = persona.map(Arc::from);
+        info
+    }
+
+    #[test]
+    fn sync_indents_nested_subagents_under_their_parent() {
+        let mut pane = TasksPane::new();
+        let mut subagents = HashMap::new();
+        // "Alpha" sorts ahead of "Reviewer" and "Subagent" while the list is flat.
+        subagents.insert(
+            "nested".into(),
+            agent_with_parent("nested", Some("worker"), Some("alpha")),
+        );
+        subagents.insert("leaf".into(), agent_with_parent("leaf", Some("nested"), None));
+        subagents.insert(
+            "reviewer".into(),
+            agent_with_parent("reviewer", Some("sess-root"), Some("reviewer")),
+        );
+        subagents.insert(
+            "worker".into(),
+            agent_with_parent("worker", Some("sess-root"), None),
+        );
+        pane.sync(&BTreeMap::new(), &subagents, &HashMap::new(), &[]);
+        assert_eq!(
+            pane.agent_indent_rows(),
+            vec![
+                ("reviewer".into(), "  ".into()),
+                ("worker".into(), "  ".into()),
+                ("nested".into(), "    ".into()),
+                ("leaf".into(), "      ".into()),
+            ]
+        );
+        let lines = render_pane_to_strings(&mut pane, &BTreeMap::new(), 80, 8);
+        let reviewer = lines
+            .iter()
+            .find(|line| line.contains("Reviewer"))
+            .expect("reviewer row");
+        let alpha = lines
+            .iter()
+            .find(|line| line.contains("Alpha"))
+            .expect("nested row");
+        let subagent_cols: Vec<usize> = lines
+            .iter()
+            .filter_map(|line| line.find("Subagent "))
+            .collect();
+        assert_eq!(
+            subagent_cols.len(),
+            2,
+            "worker and leaf both use the Subagent label: {lines:?}"
+        );
+        let worker_col = subagent_cols[0];
+        let leaf_col = subagent_cols[1];
+        let reviewer_col = reviewer.find("Reviewer").unwrap();
+        let alpha_col = alpha.find("Alpha").unwrap();
+        assert_eq!(worker_col, reviewer_col, "top-level rows share one indent");
+        assert_eq!(alpha_col, worker_col + 2, "a child is two columns deeper");
+        assert_eq!(leaf_col, worker_col + 4, "a grandchild is two more columns deeper");
+    }
+
+    #[test]
+    fn sync_keeps_a_missing_parent_at_the_top_level() {
+        let mut pane = TasksPane::new();
+        let mut subagents = HashMap::new();
+        subagents.insert(
+            "orphan".into(),
+            agent_with_parent("orphan", Some("gone"), Some("reviewer")),
+        );
+        subagents.insert("worker".into(), agent_with_parent("worker", None, None));
+        pane.sync(&BTreeMap::new(), &subagents, &HashMap::new(), &[]);
+        assert_eq!(
+            pane.agent_indent_rows(),
+            vec![
+                ("orphan".into(), "  ".into()),
+                ("worker".into(), "  ".into()),
+            ]
+        );
+    }
+
+    #[test]
+    fn sync_lists_a_parent_cycle_once() {
+        let mut pane = TasksPane::new();
+        let mut subagents = HashMap::new();
+        subagents.insert(
+            "alpha".into(),
+            agent_with_parent("alpha", Some("worker"), Some("alpha")),
+        );
+        subagents.insert(
+            "worker".into(),
+            agent_with_parent("worker", Some("alpha"), None),
+        );
+        pane.sync(&BTreeMap::new(), &subagents, &HashMap::new(), &[]);
+        assert_eq!(
+            pane.agent_indent_rows(),
+            vec![
+                ("alpha".into(), "  ".into()),
+                ("worker".into(), "    ".into()),
+            ]
+        );
     }
 }

@@ -2767,3 +2767,91 @@ fn no_with_text_on_a_subagent_card_shows_the_reply_in_the_main_chat() {
         );
     });
 }
+
+#[test]
+fn nested_subagent_on_the_parent_channel_indents_under_that_parent() {
+    let mut app = make_app_with_agent("sess-1");
+    assert!(handle(
+        make_ext_session_notification("sess-1", test_subagent_spawned("sess-1", "child-1")),
+        &mut app,
+    ));
+    let scrollback_after_parent = app.agents.get(&AgentId(0)).unwrap().scrollback.len();
+    assert!(handle(
+        make_ext_session_notification("child-1", test_subagent_spawned("child-1", "grand-1")),
+        &mut app,
+    ));
+    {
+        let agent = app.agents.get(&AgentId(0)).unwrap();
+        assert_eq!(
+            agent.scrollback.len(),
+            scrollback_after_parent,
+            "a nested spawn stays off the root transcript"
+        );
+        assert_eq!(
+            agent
+                .subagent_sessions
+                .get("child-1")
+                .expect("parent row")
+                .parent_session_id
+                .as_deref(),
+            Some("sess-1")
+        );
+        assert_eq!(
+            agent
+                .subagent_sessions
+                .get("grand-1")
+                .expect("nested row")
+                .parent_session_id
+                .as_deref(),
+            Some("child-1")
+        );
+        assert!(
+            agent.subagent_views.contains_key("grand-1"),
+            "Enter on the nested row needs a child view"
+        );
+        let mut pane = crate::views::tasks_pane::TasksPane::new();
+        pane.sync(
+            &std::collections::BTreeMap::new(),
+            &agent.subagent_sessions,
+            &std::collections::HashMap::new(),
+            &[],
+        );
+        assert_eq!(
+            pane.agent_indent_rows(),
+            vec![
+                ("child-1".into(), "  ".into()),
+                ("grand-1".into(), "    ".into()),
+            ]
+        );
+    }
+    assert!(handle(
+        make_ext_session_notification("child-1", test_subagent_finished("grand-1")),
+        &mut app,
+    ));
+    let agent = app.agents.get(&AgentId(0)).unwrap();
+    assert!(
+        agent
+            .subagent_sessions
+            .get("grand-1")
+            .expect("nested row remains")
+            .is_finished(),
+        "a finish on the parent channel must not leave the nested row running"
+    );
+    assert_eq!(
+        agent.scrollback.len(),
+        scrollback_after_parent,
+        "a nested finish stays off the root transcript"
+    );
+    let mut pane = crate::views::tasks_pane::TasksPane::new();
+    pane.sync(
+        &std::collections::BTreeMap::new(),
+        &agent.subagent_sessions,
+        &std::collections::HashMap::new(),
+        &[],
+    );
+    assert_eq!(
+        pane.agent_indent_rows(),
+        vec![("child-1".into(), "  ".into())],
+        "a finished nested row stays hidden until done rows are shown"
+    );
+}

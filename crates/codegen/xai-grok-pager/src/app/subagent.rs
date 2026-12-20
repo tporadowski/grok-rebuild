@@ -131,6 +131,10 @@ impl SubagentAttemptInfo {
 pub struct SubagentInfo {
     pub subagent_id: Arc<str>,
     pub child_session_id: Arc<str>,
+    /// Session that spawned this subagent.
+    /// The Tasks pane indents the row under the agent whose `child_session_id` matches.
+    /// The root session is not itself a row, so those agents stay at the top of the group.
+    pub parent_session_id: Option<Arc<str>>,
     pub description: Arc<str>,
     pub subagent_type: Arc<str>,
     pub attempt: SubagentAttemptInfo,
@@ -280,6 +284,7 @@ impl SubagentInfo {
             None => Self {
                 subagent_id: Arc::from(child.subagent_id),
                 child_session_id: Arc::from(child.child_session_id),
+                parent_session_id: None,
                 description: Arc::from(child.description),
                 subagent_type: Arc::from(child.subagent_type),
                 attempt,
@@ -503,6 +508,7 @@ pub(crate) mod test_support {
         super::SubagentInfo {
             subagent_id: "sa-1".into(),
             child_session_id: "cs-1".into(),
+            parent_session_id: None,
             description: "test task".into(),
             subagent_type: "explore".into(),
             attempt: super::SubagentAttemptInfo {

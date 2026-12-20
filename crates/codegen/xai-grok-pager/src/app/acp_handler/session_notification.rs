@@ -259,7 +259,13 @@ pub(super) fn handle_session_notification_with_origin(
         .agents
         .get_mut(&parent_id)
         .expect("find_session_match returned an existing AgentId");
-    if matches!(matched, SessionMatch::Child(_)) {
+    // A nested subagent's spawn, progress, and finish are emitted on the parent
+    // subagent's channel. Record them on the owning root so the Tasks pane can
+    // indent the row. Leave the root transcript alone.
+    let nested_subagent = matches!(matched, SessionMatch::Child(_))
+        && is_nested_subagent_lifecycle(&session_notif.update);
+    let paint_root_scrollback = !nested_subagent;
+    if matches!(matched, SessionMatch::Child(_)) && !nested_subagent {
         let child_sid: &str = session_notif.session_id.0.as_ref();
         let changed = handle_child_session_notification(
             session_notif.update,
@@ -643,6 +649,7 @@ pub(super) fn handle_session_notification_with_origin(
                 attempt,
                 is_new_attempt,
             );
+            info.parent_session_id = Some(Arc::from(parent_session_id.as_str()));
             agent.session.tracker.subagent_labels.borrow_mut().record(
                 &info.subagent_id,
                 crate::app::subagent::subagent_display_label(&info),
@@ -754,7 +761,7 @@ pub(super) fn handle_session_notification_with_origin(
                 };
                 agent.insert_subagent_view(child_session_id.clone(), Box::new(child_view), link);
             }
-            if workflow_run_id.is_none() {
+            if workflow_run_id.is_none() && paint_root_scrollback {
                 let block = crate::scrollback::blocks::SubagentBlock::started(
                     &description,
                     &child_session_id,
@@ -846,7 +853,7 @@ pub(super) fn handle_session_notification_with_origin(
                 agent.scrollback.finish_running(eid);
             }
             sync_subagent_activity(agent, &child_session_id, None);
-            if is_background {
+            if is_background && paint_root_scrollback {
                 let terminal_entry_id = if let Some(eid) = existing_terminal
                     && let Some(entry) = agent.scrollback.get_by_id_mut(eid)
                 {
@@ -900,7 +907,8 @@ pub(super) fn handle_session_notification_with_origin(
                 if let Some(info) = agent.subagent_sessions.get_mut(&child_session_id) {
                     info.attempt.terminal_entry_id = terminal_entry_id;
                 }
-            } else if let Some(eid) = entry_id
+            } else if paint_root_scrollback
+                && let Some(eid) = entry_id
                 && let Some(entry) = agent.scrollback.get_by_id_mut(eid)
             {
                 if let RenderBlock::Subagent(ref mut sb) = entry.block {
@@ -1544,6 +1552,14 @@ fn queue_wake_turn_complete_notification(app: &mut AppView, agent_id: AgentId) {
         },
         3,
     ));
+}
+fn is_nested_subagent_lifecycle(update: &XaiSessionUpdate) -> bool {
+    matches!(
+        update,
+        XaiSessionUpdate::SubagentSpawned { .. }
+            | XaiSessionUpdate::SubagentProgress { .. }
+            | XaiSessionUpdate::SubagentFinished { .. }
+    )
 }
 /// Handle an xAI session notification that targets a child (subagent) session.
 /// Events like compaction, retry, and memory flush are emitted by the child's `acp_session` with the *child's* `session_id`.

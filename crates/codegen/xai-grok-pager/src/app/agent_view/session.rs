@@ -2121,6 +2121,7 @@ mod resolve_turn_activity_tests {
             SubagentInfo {
                 subagent_id: Arc::from("sub-id-42"),
                 child_session_id: Arc::from("child-session-xyz"),
+                parent_session_id: None,
                 description: Arc::from("explore the auth module"),
                 subagent_type: Arc::from("explore"),
                 attempt: crate::app::subagent::SubagentAttemptInfo {

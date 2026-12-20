@@ -1640,7 +1640,7 @@ Refresh these numbers at the end of a session.
 
 Catalog rows: 1287. Pending: 287. Skipped: 10. Done: 769. Already: 122. Deferred: 99.
 
-**Next:** `v97-f10`.
+**Next:** `v97-f01`.
 
 ## Waves
 
@@ -2556,7 +2556,7 @@ id | status | wave | kind | flag | covered | note
 - v89-f05 | done | W5 | Features |  |  | **Enter** on a workflow in the /workflows list now opens its file for viewing and searching.
 - v89-x12 | done | W5 | Bug Fixes |  |  | **Phase timers** after `/goal pause` now start from zero instead of showing stale time.
 - v90-x07 | done | W5 | Bug Fixes |  |  | **Goal paused after 3 rounds without progress** explains why it stopped itself.
-- v97-f10 | pending | W5 | Features |  |  | **The Tasks pane** now shows nested subagents indented under their parent.
+- v97-f10 | done | W5 | Features |  |  | **The Tasks pane** now shows nested subagents indented under their parent.
 - v99-f01 | pending | W5 | Features |  |  | **Workflow** can now be named in `--tools` and `--disallowed-tools` in Grok Build 2.0.
 - v107-x08 | pending | W5 | Bug Fixes |  |  | **In Grok Build 2.0**, Send Now while a `/goal` is still starting adds your text to that goal instead of cancelling it.
 - v108-x14 | pending | W5 | Bug Fixes |  |  | **In Grok Build 2.0**, bare `/feedback` and `/goal status` appear when you resume a session.

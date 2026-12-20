@@ -329,7 +329,7 @@ Grok Build shows running and finished work in side panes on the agent screen:
 
 To view the available agent types and personas, open the command palette with `Ctrl+P` and choose **Manage agents** (`/config-agents`).
 
-Subagents appear at the top of the tasks pane in their own collapsible "Subagents" group.
+Subagents appear at the top of the tasks pane in their own collapsible "Subagents" group. A subagent spawned by another subagent is indented under that parent.
 
 ---
 
