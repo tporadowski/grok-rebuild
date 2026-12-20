@@ -56,6 +56,12 @@ Never decompile the official `grok` binary and never paste recovered pseudocode 
 
 Append new entries as `D-019`, `D-020`, and so on. Do not renumber.
 
+### D-412 — Send Now says the queued row is still waiting
+
+`v100-x07`. Send Now on a queued row toasts `Queued prompt is still waiting` when `can_send_now()` is false, and the row stays queued. The queue shortcut is the gesture. Idle, a turn that is cancelling, and a wake whose cancel is already in flight all take this path. The row is still in `pending_prompts` or the server mirror.
+
+`Queued prompt is no longer in the queue` stays when delete or edit finds the mirror no longer lists the row. A pane id the mirror already dropped stays silent on this shortcut. A protected row still returns without a toast. Empty Enter on the composer does not toast, because that key is Send Now only while `can_send_now()` is true.
+
 ### D-411 — Rewind from a selected steer opens on that steer
 
 `v100-x04`. A drained steer takes the next `prompt_index` slot. The chat-state counter increments, `prompt_texts` stores the typed buffer text, the conversation item records that index, and the persisted chunk stores `_meta.promptIndex` plus `displayText` of that typed text. The pager stamps the index onto the existing interjection block through `x.ai/session/interjection` with `promptIndex`. `shell_prompt_index_at` returns that index when the selected block is the indexed steer. A later entry in the same turn still maps to the turn's starting prompt. An interjection with no `promptIndex` stays out of the positional count. Cancelling the running turn uses `active_message_parent_prompt_index` while that index is below the prompt counter, so the turn remains the cancel cut after a mid-turn steer. File snapshots stay on the turn index. Picker preselect when a steer row disappears is `v101-x07`, `v102-x07`, and `v102-x14`.
@@ -1860,7 +1866,7 @@ Refresh these numbers at the end of a session.
 
 Catalog rows: 1287. Pending: 237. Skipped: 10. Done: 809. Already: 128. Deferred: 103.
 
-**Next:** `v100-x07`.
+**Next:** `v101-x01`.
 
 ## Waves
 
@@ -3036,7 +3042,7 @@ id | status | wave | kind | flag | covered | note
 - v99-x13 | done | W14 | Bug Fixes |  |  | **Fixed duplicate display** of linked files when echoing a prompt that names a file.
 - v99-x15 | deferred | W14 | Bug Fixes |  |  | **Send Now** now tells the user when a copy of the row was also queued and could not be cancelled.
 - v100-x04 | done | W14 | Bug Fixes |  |  | **Rewind from a selected steer** opens on that steer, rather than the whole turn.
-- v100-x07 | pending | W14 | Bug Fixes |  |  | **Send Now** on a queued row says the row is still waiting when Send Now is unavailable, rather than saying the row already left the queue.
+- v100-x07 | done | W14 | Bug Fixes |  |  | **Send Now** on a queued row says the row is still waiting when Send Now is unavailable, rather than saying the row already left the queue.
 - v101-f01 | pending | W14 | Features |  |  | **`.cursor/rules/*.mdc` files** load by their frontmatter (`alwaysApply`, `globs`, and `description`).
 - v101-x03 | pending | W14 | Bug Fixes |  |  | **A failed start with exit status 127** explains that the shell could not find or start the command.
 - v101-x07 | pending | W14 | Bug Fixes |  |  | **`/rewind`** no longer selects the wrong point when a steer row disappears during turn cancellation.

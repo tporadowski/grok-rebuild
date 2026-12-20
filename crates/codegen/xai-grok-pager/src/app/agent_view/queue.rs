@@ -15,6 +15,9 @@ fn push_unique(ids: &mut Vec<String>, id: &str) {
     }
 }
 
+/// Send Now was asked for a row that is still queued, and Send Now cannot run.
+const QUEUED_ROW_STILL_WAITING: &str = "Queued prompt is still waiting";
+
 impl AgentView {
     /// Remove a local queue row: fix selection, drop the entry, hide the pane if the merged view emptied.
     /// Returns the removed prompt, if any.
@@ -467,9 +470,33 @@ impl AgentView {
         Some(kind_from_wire(&wire.kind) == QueueEntryKind::Prompt)
     }
 
+    /// The row is still queued, so Send Now can say it is waiting.
+    /// A pane id the mirror has already dropped is not waiting.
+    fn queued_row_still_present(&self, id: u64) -> bool {
+        if self
+            .session
+            .pending_prompts
+            .iter()
+            .any(|prompt| prompt.id == id)
+        {
+            return true;
+        }
+        let Some(row) = self.queue.row_ref(id) else {
+            return false;
+        };
+        let Some(server_id) = row.server_id.as_deref() else {
+            return false;
+        };
+        self.mirrored_server_row_version(server_id).is_some()
+    }
+
     /// Send one merged-queue row now (cancel-and-send), by selection id. The shell cancels the running turn and runs this row as the next turn.
     pub(in crate::app) fn force_interject_queue_row(&mut self, id: u64) -> InputOutcome {
         if !self.can_send_now() {
+            // The row is still queued. Do not claim it already left.
+            if self.queued_row_still_present(id) {
+                self.show_toast(QUEUED_ROW_STILL_WAITING);
+            }
             return InputOutcome::Changed;
         }
         let (is_server, row) = self.resolve_queue_row(id);
@@ -1843,6 +1870,126 @@ mod queue_edit_routing_tests {
             assert_eq!(agent.shared_queue.len(), 1);
             assert_eq!(agent.session.pending_prompts.len(), 1);
         }
+    }
+
+    /// Send Now on a row that is still queued says so when Send Now cannot run.
+    #[test]
+    fn send_now_on_a_queued_row_says_it_is_still_waiting() {
+        let registry = non_vscode_registry();
+        let gone = "Queued prompt is no longer in the queue";
+
+        let mut idle = make_running_agent();
+        idle.session.state = AgentState::Idle;
+        let server = idle
+            .queue
+            .entry_ids()
+            .first()
+            .copied()
+            .unwrap_or_else(|| panic!("missing index"));
+        idle.queue.list_state.select_by_id(server);
+        let outcome = idle.handle_queue_key(&force_interject_key(), &registry);
+        assert!(
+            matches!(outcome, InputOutcome::Changed),
+            "idle send-now must not dispatch, got {outcome:?}"
+        );
+        assert_eq!(idle.shared_queue.len(), 1);
+        assert_eq!(idle.session.pending_prompts.len(), 1);
+        assert_eq!(
+            idle.toast.as_ref().map(|(message, _)| message.as_str()),
+            Some(QUEUED_ROW_STILL_WAITING)
+        );
+        assert_ne!(
+            idle.toast.as_ref().map(|(message, _)| message.as_str()),
+            Some(gone)
+        );
+
+        let mut cancelling = running_agent_local_only();
+        cancelling.session.state = AgentState::TurnCancelling;
+        let local = cancelling
+            .queue
+            .entry_ids()
+            .first()
+            .copied()
+            .unwrap_or_else(|| panic!("missing index"));
+        cancelling.queue.list_state.select_by_id(local);
+        let outcome = cancelling.handle_queue_key(&force_interject_key(), &registry);
+        assert!(matches!(outcome, InputOutcome::Changed), "{outcome:?}");
+        assert_eq!(cancelling.session.pending_prompts.len(), 1);
+        assert_eq!(
+            cancelling
+                .toast
+                .as_ref()
+                .map(|(message, _)| message.as_str()),
+            Some(QUEUED_ROW_STILL_WAITING)
+        );
+
+        let mut wake = running_agent_local_only();
+        wake.session.state = AgentState::Idle;
+        wake.running_wake_turn = Some(crate::app::agent_view::RunningWakeTurn {
+            prompt_id: "task-completed-bg1".into(),
+            cancel_sent: true,
+        });
+        let local = wake
+            .queue
+            .entry_ids()
+            .first()
+            .copied()
+            .unwrap_or_else(|| panic!("missing index"));
+        wake.queue.list_state.select_by_id(local);
+        let outcome = wake.handle_queue_key(&force_interject_key(), &registry);
+        assert!(matches!(outcome, InputOutcome::Changed), "{outcome:?}");
+        assert_eq!(wake.session.pending_prompts.len(), 1);
+        assert_eq!(
+            wake.toast.as_ref().map(|(message, _)| message.as_str()),
+            Some(QUEUED_ROW_STILL_WAITING)
+        );
+
+        let mut running = make_running_agent();
+        let server = running
+            .queue
+            .entry_ids()
+            .first()
+            .copied()
+            .unwrap_or_else(|| panic!("missing index"));
+        running.queue.list_state.select_by_id(server);
+        let outcome = running.handle_queue_key(&force_interject_key(), &registry);
+        assert!(
+            matches!(
+                outcome,
+                InputOutcome::Action(Action::QueueInterjectShared { .. })
+            ),
+            "a running turn still sends now, got {outcome:?}"
+        );
+        assert_ne!(
+            running.toast.as_ref().map(|(message, _)| message.as_str()),
+            Some(QUEUED_ROW_STILL_WAITING)
+        );
+    }
+
+    /// A pane row the mirror already dropped is not "still waiting".
+    #[test]
+    fn send_now_on_a_missing_mirror_row_does_not_say_it_is_still_waiting() {
+        let mut agent = make_running_agent();
+        agent.session.state = AgentState::Idle;
+        let registry = non_vscode_registry();
+        let server = agent
+            .queue
+            .entry_ids()
+            .first()
+            .copied()
+            .unwrap_or_else(|| panic!("missing index"));
+        agent.queue.list_state.select_by_id(server);
+        agent.shared_queue.clear();
+
+        let outcome = agent.handle_queue_key(&force_interject_key(), &registry);
+        assert!(
+            matches!(outcome, InputOutcome::Unchanged),
+            "a missing mirror row is not a waiting send-now, got {outcome:?}"
+        );
+        assert_ne!(
+            agent.toast.as_ref().map(|(message, _)| message.as_str()),
+            Some(QUEUED_ROW_STILL_WAITING)
+        );
     }
 
     /// Reordering a Server row emits `Action::QueueReorderShared` with the swapped server id order.
