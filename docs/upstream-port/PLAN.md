@@ -56,6 +56,10 @@ Never decompile the official `grok` binary and never paste recovered pseudocode 
 
 Append new entries as `D-019`, `D-020`, and so on. Do not renumber.
 
+### D-372 — open badges follow Enter
+
+`v97-x07`. `v97-f01` already paints the word `open` only when Enter would switch to that session's tab. `OpenSessionRows::row_badge` in `crates/codegen/xai-grok-pager/src/views/session_picker.rs` uses the same `agent_tab_enter_would_focus` scan as `focus_if_session_already_open`. A loaded id in the other lane, a non-replaying placeholder, and a foreign row stay unmarked.
+
 ### D-371 — `--sandbox enabled` is the workspace profile
 
 `v97-f02`. An explicit `--sandbox enabled` (any ASCII case) starts the workspace sandbox. The flag is rewritten to `workspace` before resume comparison, so a session saved as `workspace` matches. Clap stores `GROK_SANDBOX` in the same field; the alias runs only when that field's value source is the command line, so the environment variable and `[sandbox] profile` keep the custom name `enabled`. A profile key in `~/.grok/sandbox.toml` equal to the flag's exact spelling keeps that custom name (`ENABLED` does not match a key spelled `enabled`). A missing or empty global file still aliases. A global file that cannot be read or parsed refuses startup with `error: sandbox profile settings in <path> could not be read: …` and exits 1. A project's `.grok/sandbox.toml` is not consulted. `startup_profile_name` is unchanged, including the `disabled` alias.
@@ -1640,7 +1644,7 @@ Refresh these numbers at the end of a session.
 
 Catalog rows: 1287. Pending: 287. Skipped: 10. Done: 769. Already: 122. Deferred: 99.
 
-**Next:** `v97-x07`.
+**Next:** `v97-f04`.
 
 ## Waves
 
@@ -2933,7 +2937,7 @@ id | status | wave | kind | flag | covered | note
 - v97-f09 | done | W8 | Features |  |  | **`--resume=-1`** now resumes the most recent session.
 - v97-x01 | done | W8 | Bug Fixes |  |  | **The dashboard** lists the session a `/fork` came from after you quit and reopen.
 - v97-x05 | done | W8 | Bug Fixes |  |  | **The dashboard** scrolls by the lines the wheel or trackpad sends.
-- v97-x07 | pending | W8 | Bug Fixes |  |  | **Session picker** open badges appear only when Enter switches to that session's tab.
+- v97-x07 | already | W8 | Bug Fixes |  |  | **Session picker** open badges appear only when Enter switches to that session's tab.
 - v99-f06 | pending | W8 | Features |  |  | **`--resume=-N`** now resumes the Nth most recent session in the current directory.
 - v101-x10 | pending | W8 | Bug Fixes |  |  | **On the dashboard, `+ N more`** shows the next 8 rows. When every row is visible, the line reads `show fewer`.
 - v102-x09 | pending | W8 | Bug Fixes |  |  | **Closing the session picker in Grok Build 2.0** stops its search, so the next search is not held up by the closed one.
