@@ -1652,7 +1652,7 @@ Refresh these numbers at the end of a session.
 
 Catalog rows: 1287. Pending: 287. Skipped: 10. Done: 769. Already: 122. Deferred: 99.
 
-**Next:** `v97-x10`.
+**Next:** `v97-f03`.
 
 ## Waves
 
@@ -2719,7 +2719,7 @@ id | status | wave | kind | flag | covered | note
 - v97-x03 | done | W13 | Bug Fixes |  |  | **Long option labels** on the sign-in screen now wrap onto a second line.
 - v97-x08 | done | W13 | Bug Fixes |  |  | **grok update** now explains how to fix the error when npm is missing from PATH.
 - v97-x09 | done | W13 | Bug Fixes |  |  | **grok update** now refuses a download if the binary reports the wrong version.
-- v97-x10 | pending | W13 | Bug Fixes |  |  | **Automatic updates** no longer get permanently stuck after downloading a build that reports the wrong version.
+- v97-x10 | done | W13 | Bug Fixes |  |  | **Automatic updates** no longer get permanently stuck after downloading a build that reports the wrong version.
 - v98-x03 | pending | W13 | Bug Fixes |  |  | **grok update** now shows a clearer message when it cannot write its files.
 - v98-x04 | pending | W13 | Bug Fixes |  |  | **grok update** now shows a clearer message when the update server cannot be reached.
 - v102-x01 | pending | W13 | Bug Fixes |  |  | **Sign-in in Grok Build 2.0** shows why the account was refused, and tells you to run `/login` with another account.

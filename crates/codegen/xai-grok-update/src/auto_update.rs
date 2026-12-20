@@ -1650,7 +1650,7 @@ pub async fn install_internal_from_bases(
                     return Ok(download.version);
                 }
                 Err(error) if error.is::<SmokeTestFailure>() => {
-                    crate::failed_start::record(&download.version);
+                    record_startup_smoke_failure(&error, &download.version);
                     return Err(error);
                 }
                 Err(error) => return Err(InstallPhaseError::Activate(error).into()),
@@ -1658,8 +1658,10 @@ pub async fn install_internal_from_bases(
             Err(e) if e.is::<SmokeTestFailure>() => {
                 // Same published artifact on every base; retrying will not change a --version timeout or crash.
                 // Left unwrapped so telemetry classification sees the typed failure.
+                // A wrong reported version is not remembered: the object can be replaced, and
+                // remembering it would make automatic updates skip that release forever.
                 if let Some(version) = target {
-                    crate::failed_start::record(version);
+                    record_startup_smoke_failure(&e, version);
                 }
                 return Err(e);
             }
@@ -1721,6 +1723,16 @@ enum SmokeTestFailure {
          Your current version is unchanged."
     )]
     WrongVersion { reported: String, expected: String },
+}
+
+/// A timeout, spawn error, or nonzero `--version` is a binary that failed to start.
+/// Automatic updates then skip that release. A binary that starts and reports a different
+/// version is not recorded: the published object can be replaced under the same version.
+fn record_startup_smoke_failure(err: &anyhow::Error, version: &str) {
+    match err.downcast_ref::<SmokeTestFailure>() {
+        Some(SmokeTestFailure::WrongVersion { .. }) | None => {}
+        Some(_) => crate::failed_start::record(version),
+    }
 }
 
 /// `--version` exited nonzero; include stderr only when there is any.

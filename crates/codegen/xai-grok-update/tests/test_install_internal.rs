@@ -680,6 +680,81 @@ async fn install_internal_refuses_a_binary_that_reports_the_wrong_version() {
 
 #[tokio::test]
 #[serial]
+async fn wrong_version_download_does_not_stick_the_next_automatic_update() {
+    let _ = test_home();
+    reset_home();
+    let home = test_home();
+    let _ = std::fs::remove_file(home.join("failed_start_version"));
+    let platform = host_platform();
+    let cfg = make_config("stable");
+
+    let wrong = "#!/bin/sh\nprintf '%s\\n' 'grok 9.9.9 (deadbeefdead) [stable]'\nexit 0\n";
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path(format!("/grok-0.1.182-{platform}")))
+        .respond_with(ResponseTemplate::new(200).set_body_string(wrong))
+        .mount(&server)
+        .await;
+    let base = server.uri();
+    let err = install_internal_from_bases(Some("0.1.182"), &cfg, &[base.as_str()])
+        .await
+        .unwrap_err();
+    assert_eq!(
+        format!("{err:#}"),
+        "downloaded binary reports version 9.9.9, not 0.1.182.\nYour current version is unchanged."
+    );
+    assert!(
+        !home.join("failed_start_version").exists(),
+        "a wrong reported version must not make automatic updates skip that release"
+    );
+
+    let good = "#!/bin/sh\nprintf '%s\\n' 'grok 0.1.182 (abc123def456) [stable]'\nexit 0\n";
+    let fixed = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path(format!("/grok-0.1.182-{platform}")))
+        .respond_with(ResponseTemplate::new(200).set_body_string(good))
+        .mount(&fixed)
+        .await;
+    let fixed_base = fixed.uri();
+    install_internal_from_bases(Some("0.1.182"), &cfg, &[fixed_base.as_str()])
+        .await
+        .expect("the same version installs once its binary reports that version");
+    assert_eq!(
+        std::fs::read_link(home.join("bin").join("grok"))
+            .unwrap()
+            .file_name()
+            .unwrap(),
+        format!("grok-0.1.182-{platform}").as_str()
+    );
+    assert!(!home.join("failed_start_version").exists());
+
+    reset_home();
+    let _ = std::fs::remove_file(home.join("failed_start_version"));
+    let crash = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path(format!("/grok-0.1.183-{platform}")))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(b"#!/bin/sh\nexit 1\n".to_vec()))
+        .mount(&crash)
+        .await;
+    let crash_base = crash.uri();
+    let crash_err = install_internal_from_bases(Some("0.1.183"), &cfg, &[crash_base.as_str()])
+        .await
+        .unwrap_err();
+    let crash_msg = format!("{crash_err:#}");
+    assert!(
+        crash_msg.contains("exited") || crash_msg.contains("failed to run"),
+        "{crash_msg}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(home.join("failed_start_version"))
+            .unwrap()
+            .trim(),
+        "0.1.183"
+    );
+}
+
+#[tokio::test]
+#[serial]
 async fn install_internal_from_bases_uses_primary_when_it_works() {
     // Both bases work; the install must use the primary (first one) and never touch the fallback
     // Verified by tearing down the fallback server immediately after configuration; if the install reached for it, the request would fail
