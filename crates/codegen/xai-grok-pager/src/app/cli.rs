@@ -614,17 +614,27 @@ pub struct PagerArgs {
     /// Only affects `--compaction-mode segments`. Sets `GROK_COMPACTION_DETAIL`.
     #[clap(long = "compaction-detail", value_name = "DETAIL", hide = true)]
     pub compaction_detail: Option<String>,
-    /// Override the agent's system prompt (compat alias: --system-prompt).
+    /// Override the agent's system prompt with a file's text, or with the value itself.
+    #[clap(
+        long = "system-prompt",
+        value_name = "PROMPT_OR_PATH",
+        conflicts_with_all = ["system_prompt_override", "system_prompt_file"]
+    )]
+    pub system_prompt: Option<String>,
+    /// Override the agent's system prompt with the text of a file.
+    #[clap(
+        long = "system-prompt-file",
+        value_name = "PATH",
+        conflicts_with_all = ["system_prompt", "system_prompt_override"]
+    )]
+    pub system_prompt_file: Option<PathBuf>,
+    /// Override the agent's system prompt.
     #[clap(
         long = "system-prompt-override",
-        alias = "system-prompt",
         value_name = "PROMPT",
-        conflicts_with = "system_prompt_file"
+        conflicts_with_all = ["system_prompt", "system_prompt_file"]
     )]
     pub system_prompt_override: Option<String>,
-    /// Load the system prompt override from a file. Same override as `--system-prompt`.
-    #[clap(long = "system-prompt-file", value_name = "PATH")]
-    pub system_prompt_file: Option<PathBuf>,
     /// Resume a session by ID or title, or the most recent if omitted.
     /// Non-ID values match session titles for the current directory, ignoring letter case; UUID-shaped values always mean IDs.
     /// Among duplicate titles a sole renamed match wins; otherwise the resume fails as ambiguous.
@@ -1061,6 +1071,31 @@ fn shorten_top_level_summaries(cmd: clap::Command) -> clap::Command {
         }
     })
 }
+/// `--system-prompt`: read a regular file, otherwise keep the value.
+/// Returns the override text and a stderr warning, when one should be printed.
+pub(crate) fn system_prompt_value_or_file(value: &str) -> (String, Option<String>) {
+    let path = std::path::Path::new(value);
+    let warn = |detail: &str| {
+        format!(
+            "warning: --system-prompt '{value}': {detail}; using the value as the prompt text"
+        )
+    };
+    match std::fs::metadata(path) {
+        Ok(meta) if meta.is_file() => match std::fs::read_to_string(path) {
+            Ok(text) => (text, None),
+            Err(err) => (value.to_string(), Some(warn(&err.to_string()))),
+        },
+        Ok(_) => (value.to_string(), Some(warn("not a regular file"))),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            if value.chars().any(std::path::is_separator) {
+                (value.to_string(), Some(warn("no such file")))
+            } else {
+                (value.to_string(), None)
+            }
+        }
+        Err(err) => (value.to_string(), Some(warn(&err.to_string()))),
+    }
+}
 fn strip_cur_dir(path: PathBuf) -> PathBuf {
     path.components()
         .filter(|component| !matches!(component, std::path::Component::CurDir))
@@ -1076,8 +1111,16 @@ impl PagerArgs {
             None
         }
     }
-    /// Inline `--system-prompt`, or the contents of `--system-prompt-file`.
+    /// `--system-prompt` (a regular file's contents, otherwise the value itself),
+    /// literal `--system-prompt-override`, or the contents of `--system-prompt-file`.
     pub fn resolve_system_prompt_override(&self) -> anyhow::Result<Option<String>> {
+        if let Some(value) = &self.system_prompt {
+            let (text, warning) = system_prompt_value_or_file(value);
+            if let Some(warning) = warning {
+                eprintln!("{warning}");
+            }
+            return Ok(Some(text));
+        }
         if let Some(text) = &self.system_prompt_override {
             return Ok(Some(text.clone()));
         }
@@ -2157,6 +2200,9 @@ mod tests {
                 .as_deref(),
             Some("inline text")
         );
+        let (text, warning) = system_prompt_value_or_file("inline text");
+        assert_eq!(text, "inline text");
+        assert!(warning.is_none());
         assert!(
             PagerArgs::try_parse_from([
                 "grok",
@@ -2167,5 +2213,147 @@ mod tests {
             ])
             .is_err()
         );
+        assert!(
+            PagerArgs::try_parse_from([
+                "grok",
+                "--system-prompt",
+                "inline",
+                "--system-prompt-override",
+                "other",
+            ])
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn system_prompt_flag_reads_an_existing_file() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = dir.path().join("prompt.txt");
+        std::fs::write(&path, "FILE BODY\n").expect("write prompt");
+        let value = path.to_str().expect("utf-8 path");
+        let args = PagerArgs::try_parse_from(["grok", "--system-prompt", value])
+            .expect("flag parses");
+        assert_eq!(
+            args.resolve_system_prompt_override()
+                .expect("file reads")
+                .as_deref(),
+            Some("FILE BODY\n")
+        );
+        let (text, warning) = system_prompt_value_or_file(value);
+        assert_eq!(text, "FILE BODY\n");
+        assert!(warning.is_none(), "{warning:?}");
+    }
+
+    #[test]
+    fn system_prompt_missing_path_keeps_the_value() {
+        let value = "/no/such/grok-system-prompt.txt";
+        let args = PagerArgs::try_parse_from(["grok", "--system-prompt", value])
+            .expect("flag parses");
+        assert_eq!(
+            args.resolve_system_prompt_override()
+                .expect("literal")
+                .as_deref(),
+            Some(value)
+        );
+        let (text, warning) = system_prompt_value_or_file(value);
+        assert_eq!(text, value);
+        assert_eq!(
+            warning.as_deref(),
+            Some(
+                "warning: --system-prompt '/no/such/grok-system-prompt.txt': no such file; using the value as the prompt text"
+            )
+        );
+        let (bare, bare_warning) = system_prompt_value_or_file("missing-prompt-name.txt");
+        assert_eq!(bare, "missing-prompt-name.txt");
+        assert!(bare_warning.is_none());
+        let (tilde, tilde_warning) = system_prompt_value_or_file("~prompt");
+        assert_eq!(tilde, "~prompt");
+        assert!(tilde_warning.is_none());
+    }
+
+    #[test]
+    fn system_prompt_directory_keeps_the_value() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let value = dir.path().to_str().expect("utf-8 path");
+        let args = PagerArgs::try_parse_from(["grok", "--system-prompt", value])
+            .expect("flag parses");
+        assert_eq!(
+            args.resolve_system_prompt_override()
+                .expect("literal")
+                .as_deref(),
+            Some(value)
+        );
+        let (_, warning) = system_prompt_value_or_file(value);
+        let warning = warning.expect("directory warns");
+        assert!(
+            warning.contains("not a regular file"),
+            "{warning}"
+        );
+        assert!(warning.contains(value), "{warning}");
+    }
+
+    #[test]
+    fn system_prompt_override_does_not_read_a_file() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = dir.path().join("prompt.txt");
+        std::fs::write(&path, "FILE BODY\n").expect("write prompt");
+        let value = path.to_str().expect("utf-8 path");
+        let args = PagerArgs::try_parse_from(["grok", "--system-prompt-override", value])
+            .expect("override parses");
+        assert_eq!(
+            args.resolve_system_prompt_override()
+                .expect("literal override")
+                .as_deref(),
+            Some(value)
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn system_prompt_symlink_reads_the_target() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = dir.path().join("prompt.txt");
+        std::fs::write(&path, "LINK BODY\n").expect("write prompt");
+        let link = dir.path().join("link.txt");
+        std::os::unix::fs::symlink(&path, &link).expect("symlink");
+        let value = link.to_str().expect("utf-8 path");
+        let args = PagerArgs::try_parse_from(["grok", "--system-prompt", value])
+            .expect("flag parses");
+        assert_eq!(
+            args.resolve_system_prompt_override()
+                .expect("symlink reads")
+                .as_deref(),
+            Some("LINK BODY\n")
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn system_prompt_unreadable_file_keeps_the_value() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = dir.path().join("noperm.txt");
+        std::fs::write(&path, "SECRET\n").expect("write prompt");
+        let mut perms = std::fs::metadata(&path).expect("meta").permissions();
+        perms.set_mode(0);
+        std::fs::set_permissions(&path, perms).expect("chmod");
+        let value = path.to_str().expect("utf-8 path");
+        let (text, warning) = system_prompt_value_or_file(value);
+        let readable = std::fs::read_to_string(&path).is_ok();
+        if readable {
+            assert_eq!(text, "SECRET\n");
+            assert!(warning.is_none());
+        } else {
+            assert_eq!(text, value);
+            let warning = warning.expect("read error warns");
+            assert!(
+                warning.contains("Permission denied"),
+                "{warning}"
+            );
+            assert!(
+                warning.contains("using the value as the prompt text"),
+                "{warning}"
+            );
+        }
     }
 }

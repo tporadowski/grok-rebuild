@@ -56,6 +56,10 @@ Never decompile the official `grok` binary and never paste recovered pseudocode 
 
 Append new entries as `D-019`, `D-020`, and so on. Do not renumber.
 
+### D-366 — `--system-prompt` reads a file when the value is one
+
+`v97-b01`. `--system-prompt` is no longer an alias of `--system-prompt-override`. A value that is a regular file, including a symlink to a file, is the override text. A directory or other non-file, a read error, or a missing path that contains a path separator stays the value itself and prints a warning. A missing name with no separator, including `~prompt` and a backslash on Linux, is the value with no warning. `--system-prompt-override` stays literal text. `--system-prompt-file` still errors when the file cannot be read. The three flags conflict.
+
 ### D-365 — Package version 1.0.96
 
 The package version and the embedded changelog now include 1.0.96. `/release-notes` still prepends CDN `# ` sections whose headings are absent from that file. Every 1.0.96 row is terminal. The next pending row is `v97-b01`.
@@ -1616,7 +1620,7 @@ Refresh these numbers at the end of a session.
 
 Catalog rows: 1287. Pending: 287. Skipped: 10. Done: 769. Already: 122. Deferred: 99.
 
-**Next:** `v97-b01`.
+**Next:** `v97-f06`.
 
 ## Waves
 
@@ -1694,7 +1698,7 @@ id | status | wave | kind | flag | covered | note
 - v51-b03 | done | W1 | Breaking Changes |  |  | **Removed the `/share` command** and related session sharing features from the CLI and SDK.
 - v63-b01 | done | W1 | Breaking Changes |  |  | **Memory** always uses the concise `MEMORY.md` index of topic titles and paths, and `/memory` lists topics by how often Grok reads them. The `[memory_v2] compact_index_enabled` setting no longer has an effect.
 - v64-b01 | done | W1 | Breaking Changes |  |  | **Untrusted folders** run only your organization's managed hooks. User, project, plugin, and agent hooks wait until you trust the folder. Headless sessions treat user hooks as trusted.
-- v97-b01 | pending | W1 | Breaking Changes |  |  | **`--system-prompt`** now accepts a file path and uses its contents as the prompt.
+- v97-b01 | done | W1 | Breaking Changes |  |  | **`--system-prompt`** now accepts a file path and uses its contents as the prompt.
 - v108-b01 | deferred | W1 | Breaking Changes |  |  | **Remote Control** no longer lets this computer control other computers. You can still steer a session on this computer from another device.
 - v50-x09 | done | W2 | Bug Fixes |  |  | **/rewind** now places the cursor at the end of the restored prompt.
 - v50-x12 | done | W2 | Bug Fixes |  |  | **Fixed --disallowed-tools** when only one scheduler tool is named; the other two no longer cause startup failure.

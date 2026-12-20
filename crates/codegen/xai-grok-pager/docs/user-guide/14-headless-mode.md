@@ -669,7 +669,8 @@ These flags supplement the [Command-Line Options](#command-line-options) table a
 | ----------------------------- | ------------------------------------------------- |
 | `--agent <NAME>`              | Agent name or definition file path                |
 | `--agents <JSON>`             | Inline subagent definitions as JSON               |
-| `--system-prompt-override`    | Override the agent's system prompt                |
+| `--system-prompt`             | Override the system prompt with a file's text, or with the value itself |
+| `--system-prompt-override`    | Override the agent's system prompt with literal text |
 | `--no-plan`                   | Disable plan mode                                 |
 | `--no-subagents`              | Disable subagent spawning                         |
 | `GROK_MEMORY=0`                | Disable cross-session memory for the process      |
