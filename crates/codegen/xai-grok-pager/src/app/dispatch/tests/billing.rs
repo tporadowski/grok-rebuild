@@ -266,6 +266,172 @@ fn retry_credit_limit_prompt_resubmits_stash() {
     assert!(has_retry_line, "expected retry system line");
 }
 
+fn scrollback_has_upgrade_retry(agent: &crate::app::agent_view::AgentView) -> bool {
+    (0..agent.scrollback.len()).any(|i| {
+        matches!(
+            agent.scrollback.entry(i).map(|entry| &entry.block),
+            Some(crate::scrollback::block::RenderBlock::System(sys))
+                if sys.text.starts_with("Subscription upgraded to ")
+                    && sys.text.ends_with(". Retrying\u{2026}")
+        )
+    })
+}
+
+fn dispatch_tier_upgrade_recheck(app: &mut AppView) -> Vec<Effect> {
+    dispatch(
+        Action::TaskComplete(TaskResult::CreditLimitRecheckComplete {
+            agent_id: AgentId(0),
+            meta: Some(serde_json::json!({"subscription_tier": "SuperGrok"})),
+        }),
+        app,
+    )
+}
+
+/// A recheck that lands while the reload window is open paints the retry line, then the drain refuses to send.
+/// Closing the window removes the line and leaves the prompt queued.
+#[test]
+fn reconnect_drops_upgrade_retry_line_when_the_recheck_cannot_send() {
+    let mut app = test_app_with_agent();
+    {
+        let agent = app.agents.get_mut(&AgentId(0)).unwrap();
+        agent.credit_limit_stashed_prompt = Some(test_stashed_prompt("retry me"));
+        agent.begin_session_reload(1);
+    }
+
+    let effects = dispatch_tier_upgrade_recheck(&mut app);
+    assert!(
+        !effects.iter().any(|effect| matches!(
+            effect,
+            Effect::SendPrompt { .. } | Effect::SendPromptBlocks { .. }
+        )),
+        "the reload window must not send the retry, got {effects:?}"
+    );
+    {
+        let agent = app.agents.get(&AgentId(0)).unwrap();
+        assert!(
+            scrollback_has_upgrade_retry(agent),
+            "the recheck paints the line before the window closes"
+        );
+    }
+
+    let agent = app.agents.get_mut(&AgentId(0)).unwrap();
+    assert!(agent.finish_session_reload(1, true));
+    assert!(
+        !scrollback_has_upgrade_retry(agent),
+        "an unsent upgrade retry must not stay after reconnect"
+    );
+    assert!(
+        agent
+            .session
+            .pending_prompts
+            .iter()
+            .any(|prompt| prompt.text == "retry me"),
+        "the unsent prompt stays queued"
+    );
+}
+
+/// The drain painted the user prompt, but the shell has not acknowledged it. Reconnect drops the line.
+#[test]
+fn reconnect_drops_upgrade_retry_line_when_the_send_is_unacked() {
+    let mut app = test_app_with_agent();
+    app.agents
+        .get_mut(&AgentId(0))
+        .unwrap()
+        .credit_limit_stashed_prompt = Some(test_stashed_prompt("retry me"));
+
+    let effects = dispatch_tier_upgrade_recheck(&mut app);
+    assert!(
+        effects.iter().any(|effect| matches!(
+            effect,
+            Effect::SendPrompt { text, .. } if text == "retry me"
+        )),
+        "expected the idle recheck to send, got {effects:?}"
+    );
+    let agent = app.agents.get_mut(&AgentId(0)).unwrap();
+    assert!(scrollback_has_upgrade_retry(agent));
+    assert!(agent.prompt_ack.is_some(), "the send is still unacked");
+    agent.begin_session_reload(1);
+    assert!(agent.finish_session_reload(1, true));
+    assert!(
+        !scrollback_has_upgrade_retry(agent),
+        "an unacknowledged upgrade retry must not stay after reconnect"
+    );
+    assert!(
+        (0..agent.scrollback.len()).any(|i| {
+            matches!(
+                agent.scrollback.entry(i).map(|entry| &entry.block),
+                Some(crate::scrollback::block::RenderBlock::UserPrompt(block))
+                    if block.text == "retry me"
+            )
+        }),
+        "the optimistic user row stays"
+    );
+}
+
+/// Once the shell has acknowledged the send, reconnect keeps the line.
+#[test]
+fn reconnect_keeps_upgrade_retry_line_when_the_send_was_acked() {
+    let mut app = test_app_with_agent();
+    app.agents
+        .get_mut(&AgentId(0))
+        .unwrap()
+        .credit_limit_stashed_prompt = Some(test_stashed_prompt("retry me"));
+    app.agents
+        .get_mut(&AgentId(0))
+        .unwrap()
+        .scrollback
+        .push_block(crate::scrollback::block::RenderBlock::system(
+            "other notice",
+        ));
+
+    let _ = dispatch_tier_upgrade_recheck(&mut app);
+    let agent = app.agents.get_mut(&AgentId(0)).unwrap();
+    let prompt_id = agent
+        .session
+        .current_prompt_id
+        .clone()
+        .expect("drain stamps a prompt id");
+    agent.ack_prompt_if_named(
+        Some(&prompt_id),
+        crate::app::prompt_ack::AckSignal::SessionUpdate,
+        std::time::Instant::now(),
+    );
+    assert!(agent.prompt_ack.is_none());
+    agent.begin_session_reload(1);
+    assert!(agent.finish_session_reload(1, true));
+    assert!(
+        scrollback_has_upgrade_retry(agent),
+        "an acknowledged upgrade retry stays in the restored transcript"
+    );
+    assert!(
+        (0..agent.scrollback.len()).any(|i| {
+            matches!(
+                agent.scrollback.entry(i).map(|entry| &entry.block),
+                Some(crate::scrollback::block::RenderBlock::System(sys))
+                    if sys.text == "other notice"
+            )
+        }),
+        "a different system line stays"
+    );
+}
+
+/// A full replay keeps the rebuilt transcript. A line painted into that staging view was not sent.
+#[test]
+fn reconnect_replay_drops_upgrade_retry_line_painted_during_reload() {
+    let mut app = test_app_with_agent();
+    {
+        let agent = app.agents.get_mut(&AgentId(0)).unwrap();
+        agent.credit_limit_stashed_prompt = Some(test_stashed_prompt("retry me"));
+        agent.begin_session_reload(1);
+    }
+    let _ = dispatch_tier_upgrade_recheck(&mut app);
+    let agent = app.agents.get_mut(&AgentId(0)).unwrap();
+    assert!(scrollback_has_upgrade_retry(agent));
+    agent.mark_reload_replay_seen();
+    assert!(agent.finish_session_reload(1, true));
+    assert!(!scrollback_has_upgrade_retry(agent));
+}
+
 #[test]
 fn retry_credit_limit_prompt_toasts_when_stash_empty() {
     let mut app = test_app_with_agent();

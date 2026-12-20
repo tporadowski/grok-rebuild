@@ -26,6 +26,62 @@ use xai_grok_telemetry::events::{CancellationCompleted, CancellationScope};
 fn post_turn_plan_review_default() -> bool {
     false
 }
+
+/// `handle_credit_limit_recheck_complete` paints this sentence before the drain sends.
+fn is_subscription_upgrade_retry_line(text: &str) -> bool {
+    text.starts_with("Subscription upgraded to ") && text.ends_with(". Retrying\u{2026}")
+}
+
+/// Remove upgrade-retry lines the reload must not keep.
+/// `drop_all` covers the staging transcript: `loading_replay` blocks the drain, so every such line there is unsent.
+/// Otherwise a line stays when a later user prompt is the drained retry and that send is not still awaiting its ack.
+fn drop_upgrade_retry_lines(
+    scrollback: &mut ScrollbackState,
+    unacked_user_entry: Option<crate::scrollback::EntryId>,
+    drop_all: bool,
+) {
+    use crate::scrollback::block::RenderBlock;
+
+    let len = scrollback.len();
+    let mut drop_ids = Vec::new();
+    for i in 0..len {
+        let (line_id, retry_line) = {
+            let Some(entry) = scrollback.entry(i) else {
+                continue;
+            };
+            let retry_line = match &entry.block {
+                RenderBlock::System(sys) => is_subscription_upgrade_retry_line(&sys.text),
+                _ => false,
+            };
+            (entry.id, retry_line)
+        };
+        if !retry_line {
+            continue;
+        }
+        if drop_all {
+            drop_ids.push(line_id);
+            continue;
+        }
+        let next_user = (i + 1..len).find_map(|j| {
+            let next = scrollback.entry(j)?;
+            match &next.block {
+                RenderBlock::UserPrompt(user) if !user.is_interjection => Some(next.id),
+                _ => None,
+            }
+        });
+        let sent = match next_user {
+            Some(user_id) => unacked_user_entry != Some(user_id),
+            None => false,
+        };
+        if !sent {
+            drop_ids.push(line_id);
+        }
+    }
+    for id in drop_ids {
+        scrollback.remove_entry(id);
+    }
+}
+
 impl AgentView {
     /// Always bumps [`Self::last_turn_summary_gen`] so a concurrent disk hydrate that captured an older generation cannot overwrite this write.
     pub(crate) fn set_last_turn_summary(&mut self, summary: Option<String>) {
@@ -1105,9 +1161,20 @@ impl AgentView {
         if let Some(pid) = self.loading_placeholder_id.take() {
             self.scrollback.remove_entry(pid);
         }
+        // Read before `finish_turn` clears the in-flight row. The ack watch is what
+        // proves the shell accepted the upgrade retry this client had just drained.
+        let unacked_user_entry = self.prompt_ack.as_ref().and_then(|_| {
+            self.session
+                .in_flight_prompt
+                .as_ref()
+                .map(|prompt| prompt.scrollback_entry)
+        });
         let dropped_heavy;
         if success && reload.saw_replay {
             self.scrollback.end_batch();
+            // Staging transcript: the drain cannot send while the reload window is open,
+            // so an upgrade-retry line painted here was never sent.
+            drop_upgrade_retry_lines(&mut self.scrollback, None, true);
             dropped_heavy = true;
         } else if success {
             let stash = reload.stash;
@@ -1145,6 +1212,8 @@ impl AgentView {
                     tail.remove_entry(*entry_id);
                 }
             }
+            drop_upgrade_retry_lines(&mut self.scrollback, unacked_user_entry, false);
+            drop_upgrade_retry_lines(&mut tail, None, true);
             self.scrollback.append_entries_from(tail);
             self.workflow_blocks.extend(stash.workflow_blocks);
             {
@@ -1180,6 +1249,7 @@ impl AgentView {
             dropped_heavy = false;
         } else {
             self.restore_replay_rebuilt_state(reload.stash);
+            drop_upgrade_retry_lines(&mut self.scrollback, unacked_user_entry, false);
             self.last_seen_event_id = reload.last_seen_event_id;
             self.last_seen_event_seq = reload.last_seen_event_seq;
             self.last_applied_event_seq = reload.last_applied_event_seq;

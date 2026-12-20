@@ -56,6 +56,10 @@ Never decompile the official `grok` binary and never paste recovered pseudocode 
 
 Append new entries as `D-019`, `D-020`, and so on. Do not renumber.
 
+### D-397 — An unsent upgrade retry does not survive reconnect
+
+`v99-x07`. The credit-limit recheck paints `Subscription upgraded to {tier}. Retrying…` and queues the stashed prompt. The drain sends that prompt only when the session can start a turn. A reconnect keeps the line when that drain already painted the user prompt and the send was acknowledged (`prompt_ack` clear). A line with no following user prompt was never sent. A line whose user prompt is still the unacked in-flight row was not accepted. A line painted on the reload staging transcript was not sent either: `loading_replay` blocks the drain. Those lines are removed when the reload window closes. The queued prompt stays. An acknowledged send keeps the line.
+
 ### D-396 — Attachment blocks replay in the order they were stored
 
 `v99-x05`. A prompt's blocks are stored in send order, and a session reload forwards that order.
@@ -1752,7 +1756,7 @@ Refresh these numbers at the end of a session.
 
 Catalog rows: 1287. Pending: 255. Skipped: 10. Done: 799. Already: 124. Deferred: 99.
 
-**Next:** `v99-x07`.
+**Next:** `v99-x09`.
 
 ## Waves
 
@@ -2922,7 +2926,7 @@ id | status | wave | kind | flag | covered | note
 - v99-x03 | deferred | W14 | Bug Fixes |  |  | **Tool lists from flags and headers** now combine the same way with `-p` as without it.
 - v99-x05 | already | W14 | Bug Fixes |  |  | **Prompts with attachments** now replay their blocks in the original order after a session reload.
 - v99-x06 | deferred | W14 | Bug Fixes |  |  | **Startup errors** from the background service now give clearer messages when the log tail has no readable lines.
-- v99-x07 | pending | W14 | Bug Fixes |  |  | **A reconnect** no longer leaves a "Subscription upgraded... Retrying" line when the message was not sent.
+- v99-x07 | done | W14 | Bug Fixes |  |  | **A reconnect** no longer leaves a "Subscription upgraded... Retrying" line when the message was not sent.
 - v99-x09 | pending | W14 | Bug Fixes |  |  | **Opening a session while following the latest output** now selects the last reply.
 - v99-x11 | deferred | W14 | Bug Fixes |  |  | **Messages you type while a `&` send is starting** now go to the cloud session.
 - v99-x13 | pending | W14 | Bug Fixes |  |  | **Fixed duplicate display** of linked files when echoing a prompt that names a file.
