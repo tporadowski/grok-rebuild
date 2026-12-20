@@ -56,6 +56,12 @@ Never decompile the official `grok` binary and never paste recovered pseudocode 
 
 Append new entries as `D-019`, `D-020`, and so on. Do not renumber.
 
+### D-415 — A queued prompt opens on its own page
+
+`v101-x02`. When a queued prompt's turn starts and page-flip is on, the viewport top is that prompt. System notes directly above it, including a worktree-ready line and a model-switch result, stay in the transcript above the new page. The first prompt still keeps earlier rows when they fit on the opening page.
+
+This replaces the viewport anchor from `v73-x08` (D-093) and `v75-x01` (D-095). Those rows stay done.
+
 ### D-414 — /context lists the loaded instruction files
 
 `v101-x01`. The AGENTS.md row in `/context` keeps its token estimate and its file count. Under that row, each path in `prompt_context().agents_md_files` is listed on its own line, in load order. That vector is the AGENTS.md files and the project rules files the session already loaded. A session that loaded none of them still omits the row.
@@ -1880,7 +1886,7 @@ Refresh these numbers at the end of a session.
 
 Catalog rows: 1287. Pending: 227. Skipped: 10. Done: 815. Already: 131. Deferred: 104.
 
-**Next:** `v101-x02`.
+**Next:** `v101-x04`.
 
 ## Waves
 
@@ -2826,7 +2832,7 @@ id | status | wave | kind | flag | covered | note
 - v100-x05 | already | W2 | Bug Fixes |  |  | **A prompt that links more files than the mention cap** names the links that were not checked, in Grok Build 2.0.
 - v100-x06 | already | W2 | Bug Fixes |  |  | **Session content search** finds an unused fork after Grok restarts.
 - v101-x01 | done | W2 | Bug Fixes |  |  | **`/context` in Grok Build 2.0** lists the AGENTS.md and project rules files the session loaded.
-- v101-x02 | pending | W2 | Bug Fixes |  |  | **A queued prompt in Grok Build 2.0** opens on its own page when its turn starts, with that prompt at the top.
+- v101-x02 | done | W2 | Bug Fixes |  |  | **A queued prompt in Grok Build 2.0** opens on its own page when its turn starts, with that prompt at the top.
 - v101-x04 | pending | W2 | Bug Fixes |  |  | **After a reconnect in Grok Build 2.0, a held rewind** no longer leaves the wrong row selected or off the page.
 - v101-x08 | pending | W2 | Bug Fixes |  |  | **Forking a session with very large attachments in Grok Build 2.0** no longer fails in the UI while the fork is still created.
 - v102-x02 | pending | W2 | Bug Fixes |  |  | **Send Now during a running goal in Grok Build 2.0** drops a recap that would leave that message out.

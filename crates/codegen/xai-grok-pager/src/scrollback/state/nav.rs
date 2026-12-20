@@ -580,30 +580,10 @@ impl ScrollbackState {
         top.saturating_add(info.height as usize) <= self.viewport_height as usize
     }
 
-    /// First system note in the run directly above `prompt_idx`.
-    /// Page-flip keeps that run on screen: a model-switch result, a `Worktree ready` line, and the lines between it and the prompt.
-    /// A system note with a non-system entry between it and the prompt does not move the anchor.
-    fn queued_prompt_note_anchor(&self, prompt_idx: usize) -> usize {
-        let mut anchor = prompt_idx;
-        let mut idx = prompt_idx;
-        while idx > 0 {
-            let prev = idx - 1;
-            let is_note = self
-                .entries
-                .get_index(prev)
-                .is_some_and(|(_, entry)| matches!(entry.block, RenderBlock::System(_)));
-            if !is_note {
-                break;
-            }
-            anchor = prev;
-            idx = prev;
-        }
-        anchor
-    }
-
     /// `page_flip` without a prompt (bash/synthetic): enable follow-with-preserve only. No `page_flip`, with a prompt:
     /// leave scroll and follow unchanged. No `page_flip`, no prompt: still enable follow-with-preserve (there is no
     /// prompt to snap. pre-setting bash/adoption always engaged follow). Always selects `prompt_idx` when present.
+    /// A page-flip pins that prompt at the top of the viewport. Notes directly above it stay on the previous page.
     pub fn follow_new_turn(&mut self, prompt_idx: Option<usize>, page_flip: bool) {
         if let Some(idx) = prompt_idx {
             self.set_selected(Some(idx));
@@ -617,8 +597,7 @@ impl ScrollbackState {
                     self.scroll_offset = 0;
                     self.enable_follow_with_preserve();
                 } else {
-                    let anchor = self.queued_prompt_note_anchor(idx);
-                    self.page_flip_showing(anchor, idx);
+                    self.page_flip_to_entry(idx);
                 }
             } else {
                 self.release_pin_reserve();
@@ -1452,7 +1431,7 @@ mod tests {
     }
 
     #[test]
-    fn queued_prompt_page_flip_keeps_the_worktree_creation_note_on_screen() {
+    fn queued_prompt_page_flip_opens_with_the_prompt_at_the_top() {
         let mut state = ScrollbackState::new();
         for i in 0..30 {
             state.push_block(agent_block(&format!("filler line {i}")));
@@ -1470,14 +1449,21 @@ mod tests {
         state.follow_new_turn(Some(prompt_idx), true);
         let pinned = state.scroll_offset();
         assert_eq!(state.selected(), Some(prompt_idx));
-        state.scroll_to_entry_top(note_idx);
-        assert_eq!(state.scroll_offset(), pinned);
         state.scroll_to_entry_top(prompt_idx);
-        assert!(state.scroll_offset() > pinned);
+        assert_eq!(
+            state.scroll_offset(),
+            pinned,
+            "the queued prompt is the top of its page"
+        );
+        state.scroll_to_entry_top(note_idx);
+        assert!(
+            state.scroll_offset() < pinned,
+            "notes above the prompt stay on the previous page"
+        );
     }
 
     #[test]
-    fn queued_prompt_page_flip_keeps_the_model_switch_note_on_screen() {
+    fn queued_prompt_page_flip_puts_a_model_switch_note_on_the_previous_page() {
         let mut state = ScrollbackState::new();
         for i in 0..30 {
             state.push_block(agent_block(&format!("filler line {i}")));
@@ -1491,10 +1477,17 @@ mod tests {
         state.follow_new_turn(Some(prompt_idx), true);
         let pinned = state.scroll_offset();
         assert_eq!(state.selected(), Some(prompt_idx));
-        state.scroll_to_entry_top(note_idx);
-        assert_eq!(state.scroll_offset(), pinned);
         state.scroll_to_entry_top(prompt_idx);
-        assert!(state.scroll_offset() > pinned);
+        assert_eq!(
+            state.scroll_offset(),
+            pinned,
+            "the queued prompt is the top of its page"
+        );
+        state.scroll_to_entry_top(note_idx);
+        assert!(
+            state.scroll_offset() < pinned,
+            "the model-switch note stays above the new page"
+        );
 
         let mut state = ScrollbackState::new();
         for i in 0..30 {

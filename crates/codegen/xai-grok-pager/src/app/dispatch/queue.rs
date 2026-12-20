@@ -2668,6 +2668,47 @@ mod tests {
     }
 
     #[test]
+    fn queued_prompt_drain_opens_with_the_prompt_at_the_top() {
+        let prev = crate::appearance::cache::load_page_flip_on_send();
+        crate::appearance::cache::set_page_flip_on_send(true);
+        let mut app = test_app_with_agent();
+        let agent = app.agents.get_mut(&AgentId(0)).unwrap();
+        for i in 0..30 {
+            agent
+                .scrollback
+                .push_block(RenderBlock::agent_message(format!("filler {i}")));
+        }
+        agent
+            .scrollback
+            .push_block(RenderBlock::system("Switched to grok-4"));
+        agent.scrollback.prepare_layout(80, 8);
+        agent.scrollback.goto_bottom();
+        agent.session.enqueue_prompt("queued follow-up".into());
+
+        let started = maybe_drain_queue(agent, &mut app.pending_image_notices);
+        let entry_id = started.page_flip_entry.expect("queued prompt starts a page");
+        let prompt_idx = agent
+            .scrollback
+            .index_of_id(entry_id)
+            .expect("painted prompt");
+        let pinned = agent.scrollback.scroll_offset();
+        assert!(pinned > 0, "the new page is below the earlier transcript");
+        agent.scrollback.scroll_to_entry_top(prompt_idx);
+        assert_eq!(
+            agent.scrollback.scroll_offset(),
+            pinned,
+            "the queued prompt is the top of its page"
+        );
+        let note_idx = prompt_idx.saturating_sub(1);
+        agent.scrollback.scroll_to_entry_top(note_idx);
+        assert!(
+            agent.scrollback.scroll_offset() < pinned,
+            "the note above the prompt stays on the previous page"
+        );
+        crate::appearance::cache::set_page_flip_on_send(prev);
+    }
+
+    #[test]
     fn drain_blocked_while_hook_hold_armed() {
         let mut app = test_app_with_agent();
         let agent = app.agents.get_mut(&AgentId(0)).unwrap();
