@@ -1215,6 +1215,7 @@ impl AgentView {
             self.todo.desired_height(area.height)
         };
         self.sync_queue_pane();
+        self.sync_queue_expansion();
         if queue_in_dock {
             self.queue.overlay.visible =
                 self.dock_queued_expanded && self.visible_held_queue_len() > 0;

@@ -368,6 +368,12 @@ impl AgentView {
         );
     }
 
+    /// While this turn waits on a subagent, held queue rows show their stored text in full.
+    pub(crate) fn sync_queue_expansion(&mut self) {
+        self.queue
+            .set_expand_long_messages(self.is_waiting_on_subagent());
+    }
+
     /// Whether the stopped-session look is active: the turn is parked in a sendable wait that is not a foreground subagent await.
     /// Purely view-derived; no transcript row is written for a park.
     /// Drives the idle keybar and the parked turn-status cue; flips off (the running chrome returns) the moment the wait ends and the turn resumes.
@@ -2506,5 +2512,70 @@ mod watcher_tests {
                 workflows: 1,
             }
         );
+    }
+}
+
+#[cfg(test)]
+mod expanded_queue_tests {
+    use super::AgentView;
+    use super::test_fixtures::{make_running_agent, running_subagent_info};
+    use crate::appearance::LayoutConfig;
+    use crate::views::list_pane::WrapMode;
+    use ratatui::buffer::Buffer;
+    use ratatui::layout::Rect;
+
+    fn paint_queue(agent: &mut AgentView) -> String {
+        let area = Rect::new(0, 0, 80, 8);
+        let mut buf = Buffer::empty(area);
+        agent
+            .queue
+            .render(area, &mut buf, false, &LayoutConfig::default(), None, false);
+        (area.y..area.y + area.height)
+            .map(|y| {
+                (area.x..area.x + area.width)
+                    .filter_map(|x| buf.cell((x, y)).map(|cell| cell.symbol().to_owned()))
+                    .collect::<String>()
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    fn hold_multiline(agent: &mut AgentView) {
+        agent.session.pending_prompts.clear();
+        agent.shared_queue.clear();
+        agent
+            .session
+            .enqueue_prompt("hello\nUNIQUE_TAIL_ZX9".to_string());
+        agent.sync_queue_pane();
+        agent.sync_queue_expansion();
+    }
+
+    #[test]
+    fn expanded_queue_subagent_wait_shows_the_held_message() {
+        let _guard = crate::theme::cache::pin_theme();
+        let mut agent = make_running_agent();
+        agent
+            .subagent_sessions
+            .insert("child-1".into(), running_subagent_info("child-1"));
+        hold_multiline(&mut agent);
+        assert!(agent.is_waiting_on_subagent());
+        assert_eq!(agent.queue.list_state.wrap_mode(), WrapMode::Wrap);
+        assert!(agent.queue.desired_height() >= 2);
+        let painted = paint_queue(&mut agent);
+        assert!(painted.contains("UNIQUE_TAIL_ZX9"), "{painted}");
+        assert!(!painted.contains("(+1 line)"), "{painted}");
+    }
+
+    #[test]
+    fn expanded_queue_model_wait_keeps_one_line() {
+        let _guard = crate::theme::cache::pin_theme();
+        let mut agent = make_running_agent();
+        hold_multiline(&mut agent);
+        assert!(!agent.is_waiting_on_subagent());
+        assert_eq!(agent.queue.list_state.wrap_mode(), WrapMode::NoWrap);
+        assert_eq!(agent.queue.desired_height(), 1);
+        let painted = paint_queue(&mut agent);
+        assert!(painted.contains("(+1 line)"), "{painted}");
+        assert!(!painted.contains("UNIQUE_TAIL_ZX9"), "{painted}");
     }
 }

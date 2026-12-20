@@ -108,6 +108,14 @@ impl ListPaneState {
         self.wrap_mode
     }
 
+    /// Forget cached row heights. The next [`Self::prepare_layout`] measures the current items.
+    pub(crate) fn invalidate_layout_cache(&mut self) {
+        self.last_stamp = None;
+        self.height_cache.clear();
+        self.height_cache_width = 0;
+        self.layout = ListLayoutCache::fixed(0);
+    }
+
     /// The active matcher, if any.
     pub fn matcher(&self) -> Option<&ListMatcher> {
         self.matcher.as_ref()

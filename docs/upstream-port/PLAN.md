@@ -56,6 +56,10 @@ Never decompile the official `grok` binary and never paste recovered pseudocode 
 
 Append new entries as `D-019`, `D-020`, and so on. Do not renumber.
 
+### D-392 — Held queue rows show their full text while waiting on a subagent
+
+`v99-f02`. While the turn is waiting on a subagent, each held queue row paints its stored text in full: every line, wrapped to the queue width, without a first-line cut and without a `(+N lines)` suffix. ` · protected` and the editing marker stay. The queue's requested height is the wrapped row count. The scrollback floor (`SCROLLBACK_MIN_ROWS`) still bounds the layout, and a taller message scrolls inside the queue. Those rows skip the shared preview overlay. Other waits keep the one-line row. `/queue` still prints the first line plus the line-count suffix.
+
 ### D-391 — `--resume=-N` is an index into the current directory
 
 `v99-f06`. Official 1.0.99 `--resume=-N` (the `=` form) is a 1-based index into the same current-directory list `--resume=-1` already uses. Newest is first. Headless rows count only for a headless launch. Equal timestamps keep the smaller session id first. `-0` and `-01` are the newest. A number past the end, and a digit string that does not fit in `u64`, resumes the oldest admissible session. An empty directory prints the existing no-session message. A numeric index is not a title match, including a title that is literally `-2`. Official clap rejects the spaced form (`--resume -2`). This tree still accepts it, from `v97-f09`, and applies the same index once the value is parsed. Pin rewrites `N > 1` to that session id and its sandbox profile before the sandbox and before title resolution. `-1` stays on the existing most-recent path.
@@ -1724,7 +1728,7 @@ Refresh these numbers at the end of a session.
 
 Catalog rows: 1287. Pending: 255. Skipped: 10. Done: 799. Already: 124. Deferred: 99.
 
-**Next:** `v99-f02`.
+**Next:** `v99-x04`.
 
 ## Waves
 
@@ -2761,7 +2765,7 @@ id | status | wave | kind | flag | covered | note
 - v93-x06 | done | W9 | Bug Fixes |  |  | **Queued follow-up messages** now send after one second even when Enter is pressed repeatedly.
 - v94-x03 | done | W9 | Bug Fixes |  |  | **Queued follow-up messages** now send as soon as you press Enter, without the one-second wait.
 - v95-x08 | done | W9 | Bug Fixes |  |  | **Ctrl+U** on the welcome screen now acts only when the line that offers it is visible.
-- v99-f02 | pending | W9 | Features |  |  | **Long messages waiting for a subagent** now appear in full in the queue.
+- v99-f02 | done | W9 | Features |  |  | **Long messages waiting for a subagent** now appear in full in the queue.
 - v99-x12 | deferred | W9 | Bug Fixes |  |  | **Cancelled `&` sends** with queued messages no longer restore the send text to the prompt.
 - v100-x01 | pending | W9 | Bug Fixes |  |  | **A prompt returned to the composer unsent** keeps its literal and run-alone options on the next send.
 - v101-x09 | pending | W9 | Bug Fixes |  |  | **`/compact` in Grok Build 2.0** is refused while a compaction is already queued, and the command returns to the composer.

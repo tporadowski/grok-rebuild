@@ -3,6 +3,7 @@
 //! Similar to [`super::todo_pane::TodoPane`] but for queued prompts.
 //! Shows `#1`, `#2`, … prefixes (positional, 1-based) with the first line of each prompt's text.
 //! Multiline prompts show a `(+N lines)` indicator.
+//! While the turn waits on a subagent, each row shows the stored text in full and the pane grows to the wrapped height.
 
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
@@ -259,6 +260,20 @@ impl QueuedPromptEntry {
             self.line_count,
             self.kind,
             Some(available_width as usize),
+            self.capabilities,
+            self.editing,
+        );
+    }
+
+    /// Paint the stored text, including later lines, with no width cut and no `(+N lines)` suffix.
+    ///
+    /// Protected and editing markers still append. The list wraps this line while expansion is on.
+    fn rebuild_expanded(&mut self) {
+        self.styled = Self::build_styled(
+            &self.text,
+            1,
+            self.kind,
+            None,
             self.capabilities,
             self.editing,
         );
@@ -555,6 +570,11 @@ pub struct QueuePane {
     last_inner: Option<Rect>,
     /// Selection id of the row loaded in the composer, painted dim with an "editing" label.
     editing_row: Option<u64>,
+    /// When set, rows paint `text` in full and the list wraps. The agent view sets this while waiting on a subagent.
+    expand_messages: bool,
+    /// Width last passed to the list layout. Expanded [`Self::desired_height`] wraps at this width.
+    /// Zero until the first render; that frame uses 80 columns.
+    last_list_width: u16,
 }
 
 impl Default for QueuePane {
@@ -592,12 +612,43 @@ impl QueuePane {
             hovered_row_id: None,
             last_inner: None,
             editing_row: None,
+            expand_messages: false,
+            last_list_width: 0,
         }
     }
 
     /// The row open in the composer. `None` clears the label. Read on the next `render`.
     pub(crate) fn set_editing_row(&mut self, id: Option<u64>) {
         self.editing_row = id;
+    }
+
+    /// Show each row's stored text in full, wrapped, instead of the first line and `(+N lines)`.
+    ///
+    /// The agent view turns this on only while the turn is waiting on a subagent. Turning it off
+    /// restores the one-line row at the next render; [`Self::desired_height`] drops back to the
+    /// three-row cap immediately.
+    pub(crate) fn set_expand_long_messages(&mut self, expand: bool) {
+        let changed = self.expand_messages != expand;
+        self.expand_messages = expand;
+        if changed {
+            let mode = if expand {
+                WrapMode::Wrap
+            } else {
+                WrapMode::NoWrap
+            };
+            self.list_state.set_wrap_mode(mode);
+        }
+        if expand {
+            self.apply_expanded_rows();
+        }
+    }
+
+    fn apply_expanded_rows(&mut self) {
+        let editing_id = self.editing_row;
+        for entry in &mut self.entries {
+            entry.editing = editing_id == Some(entry.id);
+            entry.rebuild_expanded();
+        }
     }
 
     /// Takes effect at the next `sync_from_merged`, which every queue change triggers.
@@ -667,6 +718,11 @@ impl QueuePane {
         } else {
             self.prev_len = new_len;
         }
+
+        // `new` / `from_server` style the first line. Expansion has to be reapplied after that rebuild.
+        if self.expand_messages {
+            self.apply_expanded_rows();
+        }
     }
 
     /// Selection ids of the current rows, in display order.
@@ -711,13 +767,29 @@ impl QueuePane {
         self.prev_len = 0;
     }
 
-    /// Desired height in lines for layout computation. Returns 0 when hidden or empty. Otherwise:
-    /// `min(queue.len(), MAX_QUEUE_HEIGHT)`.
+    /// Desired height in lines for layout computation. Returns 0 when hidden or empty.
+    ///
+    /// The normal queue is `min(queue.len(), MAX_QUEUE_HEIGHT)`. While long messages are expanded,
+    /// the height is the wrapped row count at the last list width (80 columns before the first
+    /// render). The scrollback floor still bounds the layout.
     pub fn desired_height(&self) -> u16 {
         if !self.is_visible() {
             return 0;
         }
-        (self.entries.len() as u16).clamp(1, MAX_QUEUE_HEIGHT)
+        if !self.expand_messages {
+            return (self.entries.len() as u16).clamp(1, MAX_QUEUE_HEIGHT);
+        }
+        let width = if self.last_list_width == 0 {
+            80
+        } else {
+            self.last_list_width
+        };
+        self.entries
+            .iter()
+            .fold(0u16, |acc, entry| {
+                acc.saturating_add(entry.desired_height(width))
+            })
+            .max(1)
     }
 
     /// Handle a key event when the queue pane is focused. Returns `Some(QueueEvent)` for queue-specific
@@ -981,20 +1053,41 @@ impl QueuePane {
 
         // Rebuild styled content with proper width for truncation.
         // Account for prefix width: "#N " where N is the position (1-based).
-        // Max position determines prefix width: #1-#9 take 3 chars, #10-#99 take 4, etc
-        let max_pos = self.entries.len();
-        let prefix_width = 2 + digit_count(max_pos); // "#" + digits + " "
-        let content_width = (inner.width as usize).saturating_sub(prefix_width);
+        // Max position determines prefix width: #1-#9 take 3 chars, #10-#99 take 4, etc.
+        // Expansion paints the stored text instead, and the list wraps it.
         let editing_id = self.editing_row;
-        for entry in &mut self.entries {
-            entry.editing = editing_id == Some(entry.id);
-            entry.rebuild_styled_for_width(content_width as u16);
+        if self.expand_messages {
+            self.list_state.set_wrap_mode(WrapMode::Wrap);
+            for entry in &mut self.entries {
+                entry.editing = editing_id == Some(entry.id);
+                entry.rebuild_expanded();
+            }
+            // Styled text can change without the row count changing. Drop the height cache so this
+            // frame's wrap heights match the lines just built.
+            self.list_state.invalidate_layout_cache();
+        } else {
+            let max_pos = self.entries.len();
+            let prefix_width = 2 + digit_count(max_pos); // "#" + digits + " "
+            let content_width = (inner.width as usize).saturating_sub(prefix_width);
+            self.list_state.set_wrap_mode(WrapMode::NoWrap);
+            for entry in &mut self.entries {
+                entry.editing = editing_id == Some(entry.id);
+                entry.rebuild_styled_for_width(content_width as u16);
+            }
         }
 
         // When the queue overflows, the ListPane reserves its scrollbar in the last column of its render area
         // That column is where the right-aligned action buttons ([cancel]) sit
         // Render the list one column wider (borrowing right outer padding) to push the scrollbar just past the buttons instead of underneath them
-        let list_area = if self.entries.len() as u16 > inner.height {
+        let overflows = if self.expand_messages {
+            let wrapped = self.entries.iter().fold(0usize, |acc, entry| {
+                acc.saturating_add(entry.desired_height(inner.width) as usize)
+            });
+            wrapped > inner.height as usize
+        } else {
+            self.entries.len() as u16 > inner.height
+        };
+        let list_area = if overflows {
             Rect {
                 width: inner.width + 1,
                 ..inner
@@ -1002,6 +1095,7 @@ impl QueuePane {
         } else {
             inner
         };
+        self.last_list_width = list_area.width;
         self.list_state
             .prepare_layout(&self.entries, list_area.width, list_area.height);
         ListPane::new(&self.entries)
@@ -1126,7 +1220,9 @@ impl QueuePane {
         }
 
         // Multiline preview overlay: show when focused and selected entry has 2+ lines.
-        if focused
+        // Expanded rows already paint the stored text, so the eliding overlay would cover it.
+        if !self.expand_messages
+            && focused
             && let Some(overlay) = overlay_area
             && let Some(text) = self.selected_text()
             && text.lines().count() > 1
@@ -2598,5 +2694,126 @@ mod tests {
             Some(*at(&ids, 1)),
             "scroll must refresh the hovered row to the entry now under the cursor"
         );
+    }
+
+    fn paint(pane: &mut QueuePane, area: Rect, focused: bool) -> String {
+        let mut buf = Buffer::empty(area);
+        pane.render(
+            area,
+            &mut buf,
+            focused,
+            &LayoutConfig::default(),
+            focused.then_some(area),
+            false,
+        );
+        buffer_text(&buf, area)
+    }
+
+    /// Held multiline text stays on the first line until expansion, then every line is painted
+    /// and the shared preview overlay does not elide the middle.
+    #[test]
+    fn expanded_queue_shows_the_full_message() {
+        let _guard = crate::theme::cache::pin_theme();
+        let text = (1..=10)
+            .map(|n| format!("line{n:02}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let mut local = std::collections::VecDeque::new();
+        local.push_back(local_prompt(1, &text));
+
+        let mut collapsed = QueuePane::new();
+        collapsed.sync_from_merged(&local, &[], None, None, &Default::default());
+        assert_eq!(collapsed.desired_height(), 1);
+        assert_eq!(collapsed.list_state.wrap_mode(), WrapMode::NoWrap);
+        let collapsed_text = paint(&mut collapsed, Rect::new(0, 0, 80, 12), false);
+        assert!(
+            collapsed_text.contains("(+9 lines)"),
+            "{collapsed_text}"
+        );
+        assert!(
+            !collapsed_text.contains("line05"),
+            "{collapsed_text}"
+        );
+        assert!(
+            !collapsed_text.contains("line10"),
+            "{collapsed_text}"
+        );
+
+        let mut expanded = QueuePane::new();
+        expanded.sync_from_merged(&local, &[], None, None, &Default::default());
+        expanded.set_expand_long_messages(true);
+        assert_eq!(expanded.list_state.wrap_mode(), WrapMode::Wrap);
+        assert!(
+            expanded.desired_height() >= 10,
+            "height {}",
+            expanded.desired_height()
+        );
+        expanded.sync_from_merged(&local, &[], None, None, &Default::default());
+        assert!(
+            expanded.desired_height() >= 10,
+            "resync while expanded dropped the full text, height {}",
+            expanded.desired_height()
+        );
+        expanded.set_editing_row(Some(1));
+        let expanded_text = paint(&mut expanded, Rect::new(0, 0, 80, 14), true);
+        assert!(expanded_text.contains("line01"), "{expanded_text}");
+        assert!(expanded_text.contains("line05"), "{expanded_text}");
+        assert!(expanded_text.contains("line10"), "{expanded_text}");
+        assert!(expanded_text.contains("editing"), "{expanded_text}");
+        assert!(!expanded_text.contains("(+9 lines)"), "{expanded_text}");
+        assert!(!expanded_text.contains("more lines"), "{expanded_text}");
+
+        expanded.set_expand_long_messages(false);
+        assert_eq!(expanded.list_state.wrap_mode(), WrapMode::NoWrap);
+        assert_eq!(expanded.desired_height(), 1);
+    }
+
+    /// A single long line is width-truncated until expansion wraps the tail into view.
+    #[test]
+    fn expanded_queue_wraps_a_long_line() {
+        let _guard = crate::theme::cache::pin_theme();
+        let text = format!("{}UNIQUE_TAIL_ZX9", "word ".repeat(40));
+        let mut local = std::collections::VecDeque::new();
+        local.push_back(local_prompt(1, &text));
+        let area = Rect::new(0, 0, 40, 12);
+
+        let mut collapsed = QueuePane::new();
+        collapsed.sync_from_merged(&local, &[], None, None, &Default::default());
+        let collapsed_text = paint(&mut collapsed, area, false);
+        assert!(
+            !collapsed_text.contains("UNIQUE_TAIL_ZX9"),
+            "{collapsed_text}"
+        );
+
+        let mut expanded = QueuePane::new();
+        expanded.sync_from_merged(&local, &[], None, None, &Default::default());
+        expanded.set_expand_long_messages(true);
+        let before = expanded.desired_height();
+        assert!(before > 1, "height {before}");
+        let expanded_text = paint(&mut expanded, area, false);
+        assert!(
+            expanded_text.contains("UNIQUE_TAIL_ZX9"),
+            "{expanded_text}"
+        );
+        let after = expanded.desired_height();
+        assert!(
+            after > before,
+            "narrow list width should wrap taller than the 80-column fallback ({before} -> {after})"
+        );
+    }
+
+    /// A protected parent-agent row keeps its marker when the full message is shown.
+    #[test]
+    fn expanded_queue_keeps_the_protected_marker() {
+        let _guard = crate::theme::cache::pin_theme();
+        let mut row = wire("parent-1", "status update\nUNIQUE_TAIL_ZX9", 1);
+        row.kind = "parent_agent_message".into();
+        let mut pane = QueuePane::new();
+        pane.sync_from_merged(&Default::default(), &[row], None, None, &Default::default());
+        pane.set_expand_long_messages(true);
+        let painted = paint(&mut pane, Rect::new(0, 0, 80, 6), false);
+        assert!(painted.contains("UNIQUE_TAIL_ZX9"), "{painted}");
+        assert!(painted.contains("protected"), "{painted}");
+        assert!(!painted.contains("(+1 line)"), "{painted}");
     }
 }
