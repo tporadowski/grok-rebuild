@@ -78,6 +78,8 @@ struct LegendRow {
     label: String,
     tokens: u64,
     detail: Option<String>,
+    /// Loaded paths drawn on their own lines under this row.
+    files: Vec<String>,
 }
 
 /// Column widths for the legend and informational rows, measured from the rows that actually render.
@@ -318,6 +320,7 @@ impl ContextInfoBlock {
                 label: "System prompt".to_string(),
                 tokens: system_tokens,
                 detail: None,
+                files: Vec::new(),
             },
             LegendRow {
                 glyph: messages_glyph,
@@ -325,6 +328,7 @@ impl ContextInfoBlock {
                 label: "Messages".to_string(),
                 tokens: message_tokens,
                 detail: None,
+                files: Vec::new(),
             },
         ];
         if overhead_tokens > 0 {
@@ -334,6 +338,7 @@ impl ContextInfoBlock {
                 label: "Reasoning/overhead".to_string(),
                 tokens: overhead_tokens,
                 detail: None,
+                files: Vec::new(),
             });
         }
         legend_rows.push(LegendRow {
@@ -342,6 +347,7 @@ impl ContextInfoBlock {
             label: "Free".to_string(),
             tokens: free_tokens,
             detail: None,
+            files: Vec::new(),
         });
         let info_rows: Vec<LegendRow> = std::iter::once(LegendRow {
             glyph: tools_glyph,
@@ -349,6 +355,7 @@ impl ContextInfoBlock {
             label: "Tool definitions".to_string(),
             tokens: tool_tokens,
             detail: Some(count_detail(tool_count, "tool")),
+            files: Vec::new(),
         })
         .chain(snapshot.usage_categories.iter().map(|c| LegendRow {
             glyph: tools_glyph,
@@ -356,6 +363,7 @@ impl ContextInfoBlock {
             label: c.label.clone(),
             tokens: c.tokens,
             detail: c.detail.clone(),
+            files: c.files.clone(),
         }))
         .collect();
         let layout = RowLayout::measure(legend_rows.iter().chain(info_rows.iter()), total);
@@ -396,6 +404,10 @@ impl ContextInfoBlock {
         lines.push(Line::from(Span::styled("Already counted above", muted)));
         for row in &info_rows {
             lines.extend(layout.render(row, bar, total, label_style, muted));
+            // Loaded AGENTS.md and project-rules paths sit under the category row, one path per line.
+            for path in &row.files {
+                lines.push(Line::from(Span::styled(format!("  {path}"), muted)));
+            }
         }
         lines.push(Line::from(""));
 
@@ -1036,13 +1048,46 @@ mod tests {
         assert_eq!(free, 80);
     }
 
+    /// Each loaded path is its own line under the AGENTS.md row, after that label, and not on a token row.
+    fn assert_loaded_paths(all: &str, loaded: &[String]) {
+        let mut previous = all.find("AGENTS.md").expect("AGENTS.md row");
+        for path in loaded {
+            let at = all
+                .find(path)
+                .unwrap_or_else(|| panic!("missing {path}:\n{all}"));
+            assert!(
+                at > previous,
+                "{path} should follow the previous entry:\n{all}"
+            );
+            previous = at;
+            let line = all
+                .lines()
+                .find(|line| line.contains(path))
+                .unwrap_or_else(|| panic!("missing line for {path}"));
+            assert_eq!(line.trim(), path, "path should be its own line:\n{all}");
+            assert!(
+                !line.contains("tokens"),
+                "path must not share the token row: {line}"
+            );
+            assert_eq!(
+                all.lines().filter(|line| line.contains(path)).count(),
+                1,
+                "{path} listed more than once:\n{all}"
+            );
+        }
+    }
+
     #[test]
     fn build_lines_renders_usage_categories_with_details() {
         let mut snap = snapshot();
+        let loaded = vec![
+            "/repo/AGENTS.md".to_string(),
+            "/repo/.grok/rules/style.md".to_string(),
+        ];
         snap.usage_categories = vec![
             TokenUsageCategory::skills_listing(&"x".repeat(9_600), 21),
             TokenUsageCategory::mcp_servers(&"y".repeat(1_200), 4),
-            TokenUsageCategory::agents_md(&"z".repeat(4_400), 2),
+            TokenUsageCategory::agents_md(&"z".repeat(4_400), &loaded),
         ];
         let block = ContextInfoBlock::new(snap, "grok-4");
         let theme = test_theme();
@@ -1060,6 +1105,7 @@ mod tests {
             all.contains("AGENTS.md") && all.contains("2 files"),
             "agents.md row missing:\n{all}"
         );
+        assert_loaded_paths(&all, &loaded);
         assert!(all.contains("\u{00b7} 12 tools"), "tools count:\n{all}");
         let (_, tools, _, total) = count_bar_glyphs(&lines, BarLayout::WIDE);
         assert_eq!(total, 100);
@@ -1090,6 +1136,13 @@ mod tests {
             all.contains("\u{00b7}  4 servers"),
             "single-digit count must be right-aligned:\n{all}"
         );
+
+        let narrow = all_text(&block.build_lines(&theme, BarLayout::NARROW));
+        assert!(
+            narrow.contains("AGENTS.md") && narrow.contains("2 files"),
+            "narrow agents.md row missing:\n{narrow}"
+        );
+        assert_loaded_paths(&narrow, &loaded);
     }
 
     #[test]

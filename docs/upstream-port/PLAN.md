@@ -56,6 +56,12 @@ Never decompile the official `grok` binary and never paste recovered pseudocode 
 
 Append new entries as `D-019`, `D-020`, and so on. Do not renumber.
 
+### D-414 — /context lists the loaded instruction files
+
+`v101-x01`. The AGENTS.md row in `/context` keeps its token estimate and its file count. Under that row, each path in `prompt_context().agents_md_files` is listed on its own line, in load order. That vector is the AGENTS.md files and the project rules files the session already loaded. A session that loaded none of them still omits the row.
+
+`.cursor/rules/*.mdc` loading stays `v101-f01`. Turn-count updates stay `v102-x03`, `v102-x08`, and `v103-x09`.
+
 ### D-413 — Package version 1.0.100
 
 The package version and the embedded changelog now include 1.0.100. `/release-notes` still prepends CDN `# ` sections whose headings are absent from that file. Every 1.0.100 row is terminal. The next pending row is `v101-x01`.
@@ -1874,7 +1880,7 @@ Refresh these numbers at the end of a session.
 
 Catalog rows: 1287. Pending: 227. Skipped: 10. Done: 815. Already: 131. Deferred: 104.
 
-**Next:** `v101-x01`.
+**Next:** `v101-x02`.
 
 ## Waves
 
@@ -2819,7 +2825,7 @@ id | status | wave | kind | flag | covered | note
 - v100-x03 | already | W2 | Bug Fixes |  |  | **A forked session in Grok Build 2.0** keeps images, attached files, and code citations from the source prompts.
 - v100-x05 | already | W2 | Bug Fixes |  |  | **A prompt that links more files than the mention cap** names the links that were not checked, in Grok Build 2.0.
 - v100-x06 | already | W2 | Bug Fixes |  |  | **Session content search** finds an unused fork after Grok restarts.
-- v101-x01 | pending | W2 | Bug Fixes |  |  | **`/context` in Grok Build 2.0** lists the AGENTS.md and project rules files the session loaded.
+- v101-x01 | done | W2 | Bug Fixes |  |  | **`/context` in Grok Build 2.0** lists the AGENTS.md and project rules files the session loaded.
 - v101-x02 | pending | W2 | Bug Fixes |  |  | **A queued prompt in Grok Build 2.0** opens on its own page when its turn starts, with that prompt at the top.
 - v101-x04 | pending | W2 | Bug Fixes |  |  | **After a reconnect in Grok Build 2.0, a held rewind** no longer leaves the wrong row selected or off the page.
 - v101-x08 | pending | W2 | Bug Fixes |  |  | **Forking a session with very large attachments in Grok Build 2.0** no longer fails in the UI while the fork is still created.

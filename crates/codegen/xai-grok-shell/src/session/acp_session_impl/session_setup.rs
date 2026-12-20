@@ -731,15 +731,15 @@ pub(crate) fn context_window_after_catalog_refresh(
         rows
     }
     /// AGENTS.md row for `/context` and the session-start snapshot.
+    /// The row lists every loaded path: AGENTS.md files and project rules.
     pub(super) fn agents_md_category(&self) -> Option<TokenUsageCategory> {
         let agent = self.agent.borrow();
-        let file_count = agent.prompt_context().agents_md_files.len();
-        if file_count == 0 {
+        let loaded = &agent.prompt_context().agents_md_files;
+        if loaded.is_empty() {
             return None;
         }
-        Some(TokenUsageCategory::agents_md(
-            &agent.agents_md_section()?,
-            file_count,
-        ))
+        let section = agent.agents_md_section()?;
+        let files: Vec<String> = loaded.iter().map(|file| file.file_path.clone()).collect();
+        Some(TokenUsageCategory::agents_md(&section, &files))
     }
 }

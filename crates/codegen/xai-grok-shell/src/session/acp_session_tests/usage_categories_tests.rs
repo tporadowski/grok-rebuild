@@ -80,21 +80,32 @@ async fn usage_categories_include_agents_md_with_count() {
             let actor = create_test_actor(0, 256_000, 85, gateway_tx, persistence_tx).await;
             let def = actor.agent.borrow().definition().clone();
             let bridge = actor.tool_bridge_handle();
+            let agents_md_files = vec![
+                xai_grok_agent::prompt::agents_md::AgentConfigFile {
+                    file_name: "AGENTS.md".into(),
+                    file_path: "/repo/AGENTS.md".into(),
+                    content: "# Root\nUse rustfmt.".into(),
+                    source: Default::default(),
+                },
+                xai_grok_agent::prompt::agents_md::AgentConfigFile {
+                    file_name: "style.md".into(),
+                    file_path: "/repo/.grok/rules/style.md".into(),
+                    content: "# Style\nPrefer small functions.".into(),
+                    source: Default::default(),
+                },
+                xai_grok_agent::prompt::agents_md::AgentConfigFile {
+                    file_name: "AGENTS.md".into(),
+                    file_path: "/repo/crates/AGENTS.md".into(),
+                    content: "# Crate\nPrefer unit tests.".into(),
+                    source: Default::default(),
+                },
+            ];
+            let loaded: Vec<String> = agents_md_files
+                .iter()
+                .map(|file| file.file_path.clone())
+                .collect();
             let ctx = xai_grok_agent::PromptContext {
-                agents_md_files: vec![
-                    xai_grok_agent::prompt::agents_md::AgentConfigFile {
-                        file_name: "AGENTS.md".into(),
-                        file_path: "/repo/AGENTS.md".into(),
-                        content: "# Root\nUse rustfmt.".into(),
-                        source: Default::default(),
-                    },
-                    xai_grok_agent::prompt::agents_md::AgentConfigFile {
-                        file_name: "AGENTS.md".into(),
-                        file_path: "/repo/crates/AGENTS.md".into(),
-                        content: "# Crate\nPrefer unit tests.".into(),
-                        source: Default::default(),
-                    },
-                ],
+                agents_md_files,
                 ..Default::default()
             };
             *actor.agent.borrow_mut() = xai_grok_agent::Agent::new(
@@ -112,8 +123,18 @@ async fn usage_categories_include_agents_md_with_count() {
                 .iter()
                 .find(|row| row.label == "AGENTS.md")
                 .expect("AGENTS.md row");
-            assert_eq!(agents.detail.as_deref(), Some("2 files"));
+            assert_eq!(agents.detail.as_deref(), Some("3 files"));
+            assert_eq!(agents.files, loaded);
             assert!(agents.tokens > 0, "{agents:?}");
+            let info = actor.build_session_info().await;
+            let from_info = info
+                .context
+                .usage_categories
+                .iter()
+                .find(|row| row.label == "AGENTS.md")
+                .expect("session info AGENTS.md row");
+            assert_eq!(from_info.files, loaded);
+            assert_eq!(from_info.detail.as_deref(), Some("3 files"));
         })
         .await;
 }

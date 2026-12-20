@@ -416,6 +416,10 @@ pub struct TokenUsageCategory {
     /// By convention a count followed by a noun, e.g. `"21 skills"`; the pager right-aligns the leading count across rows.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
+    /// Loaded file paths listed under this row. Empty for count-only categories.
+    /// The AGENTS.md row carries the AGENTS.md and project-rules paths the session loaded, in load order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<String>,
 }
 
 impl TokenUsageCategory {
@@ -425,6 +429,7 @@ impl TokenUsageCategory {
             label: "Skills".to_string(),
             tokens: xai_token_estimation::estimate_tokens(text),
             detail: Some(count_detail(skill_count as u64, "skill")),
+            files: Vec::new(),
         }
     }
 
@@ -434,6 +439,7 @@ impl TokenUsageCategory {
             label: "Workflows".to_string(),
             tokens: xai_token_estimation::estimate_tokens(text),
             detail: Some(count_detail(workflow_count as u64, "workflow")),
+            files: Vec::new(),
         }
     }
 
@@ -443,15 +449,19 @@ impl TokenUsageCategory {
             label: "MCP servers".to_string(),
             tokens: xai_token_estimation::estimate_tokens(text),
             detail: Some(count_detail(server_count as u64, "server")),
+            files: Vec::new(),
         }
     }
 
     /// `text` is the rendered section from `Agent::agents_md_section`.
-    pub fn agents_md(text: &str, file_count: usize) -> Self {
+    /// `files` are the AGENTS.md and project-rules paths the session loaded, in load order.
+    /// The detail count is `files.len()`.
+    pub fn agents_md(text: &str, files: &[String]) -> Self {
         Self {
             label: "AGENTS.md".to_string(),
             tokens: xai_token_estimation::estimate_tokens(text),
-            detail: Some(count_detail(file_count as u64, "file")),
+            detail: Some(count_detail(files.len() as u64, "file")),
+            files: files.to_vec(),
         }
     }
 }
@@ -1007,16 +1017,26 @@ mod tests {
             serde_json::from_str(r#"{"kind":"agents_md","label":"AGENTS.md","tokens":42}"#)
                 .unwrap();
         assert_eq!(row.label, "AGENTS.md");
+        assert!(row.files.is_empty());
 
         // Rows round-trip.
         let original = TokenUsageCategory::skills_listing("t", 2);
         let json = serde_json::to_string(&original).unwrap();
         let roundtripped: TokenUsageCategory = serde_json::from_str(&json).unwrap();
         assert_eq!(roundtripped, original);
+        assert!(!json.contains("files"), "{json}");
 
-        let agents = TokenUsageCategory::agents_md("rules", 1);
+        let loaded = vec![
+            "/repo/AGENTS.md".to_string(),
+            "/repo/.grok/rules/style.md".to_string(),
+        ];
+        let agents = TokenUsageCategory::agents_md("rules", &loaded);
         assert_eq!(agents.label, "AGENTS.md");
-        assert_eq!(agents.detail.as_deref(), Some("1 file"));
+        assert_eq!(agents.detail.as_deref(), Some("2 files"));
+        assert_eq!(agents.files, loaded);
         assert!(agents.tokens > 0);
+        let agents_json = serde_json::to_string(&agents).unwrap();
+        let agents_back: TokenUsageCategory = serde_json::from_str(&agents_json).unwrap();
+        assert_eq!(agents_back.files, loaded);
     }
 }
