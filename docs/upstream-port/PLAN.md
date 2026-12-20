@@ -56,6 +56,10 @@ Never decompile the official `grok` binary and never paste recovered pseudocode 
 
 Append new entries as `D-019`, `D-020`, and so on. Do not renumber.
 
+### D-367 — `--git-ref` is stored on `branch`
+
+`v97-f06`. `grok plugin marketplace add --git-ref` writes the existing `branch` key. A branch or tag is resolved with `git ls-remote` to `refs/heads/…` or `refs/tags/…`. A full commit that exists in a local repository is stored as that sha; a missing name is refused. `--force` does not read the repository: a bare name is stored as `refs/heads/<name>`, and a `refs/…` value or a full sha is stored as given. A full commit is cloned without `--branch`, then fetched. `--git-ref` on a local path is an error. A blank ref or a ref that starts with `-` is an error.
+
 ### D-366 — `--system-prompt` reads a file when the value is one
 
 `v97-b01`. `--system-prompt` is no longer an alias of `--system-prompt-override`. A value that is a regular file, including a symlink to a file, is the override text. A directory or other non-file, a read error, or a missing path that contains a path separator stays the value itself and prints a warning. A missing name with no separator, including `~prompt` and a backslash on Linux, is the value with no warning. `--system-prompt-override` stays literal text. `--system-prompt-file` still errors when the file cannot be read. The three flags conflict.
@@ -1620,7 +1624,7 @@ Refresh these numbers at the end of a session.
 
 Catalog rows: 1287. Pending: 287. Skipped: 10. Done: 769. Already: 122. Deferred: 99.
 
-**Next:** `v97-f06`.
+**Next:** `v97-f07`.
 
 ## Waves
 
@@ -2546,7 +2550,7 @@ id | status | wave | kind | flag | covered | note
 - v91-f03 | done | W2 | Features |  |  | **--system-prompt-file <path>** lets you load a system prompt override from a file.
 - v91-f04 | done | W2 | Features |  |  | **-p** now accepts flags after it and joins any extra words into the prompt; bare -p reads from stdin.
 - v92-f01 | done | W2 | Features |  |  | **Positional prompts without -p** now run headless and print their reply when the process has no terminal for the TUI.
-- v97-f06 | pending | W2 | Features |  |  | **`grok plugin marketplace add --git-ref`** pins a source to a branch, tag, or commit.
+- v97-f06 | done | W2 | Features |  |  | **`grok plugin marketplace add --git-ref`** pins a source to a branch, tag, or commit.
 - v97-f07 | pending | W2 | Features |  |  | **`grok plugin marketplace add`** lists the source's plugins and refuses a source that has none.
 - v97-x02 | pending | W2 | Bug Fixes |  |  | **`grok plugin marketplace`** list, remove, and update print one-line results, and a failed update exits 1.
 - v97-x06 | pending | W2 | Bug Fixes |  |  | **`grok plugin marketplace update`** now accepts a git URL or path as well as a name.

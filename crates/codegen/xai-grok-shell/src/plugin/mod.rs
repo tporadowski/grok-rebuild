@@ -1217,6 +1217,7 @@ pub fn add_marketplace_source(
     name: &str,
     source: &MarketplaceAddInput,
     set_official_flag: bool,
+    git_ref: Option<&str>,
 ) -> std::io::Result<()> {
     if let Some(parent) = config_path.parent() {
         let _ = std::fs::create_dir_all(parent);
@@ -1275,6 +1276,9 @@ pub fn add_marketplace_source(
         match source {
             MarketplaceAddInput::GitUrl(git_url) => {
                 entry.insert("git", toml_edit::value(git_url.to_string()));
+                if let Some(git_ref) = git_ref.map(str::trim).filter(|r| !r.is_empty()) {
+                    entry.insert("branch", toml_edit::value(git_ref));
+                }
             }
             MarketplaceAddInput::LocalPath(path) => {
                 entry.insert("path", toml_edit::value(path.display().to_string()));

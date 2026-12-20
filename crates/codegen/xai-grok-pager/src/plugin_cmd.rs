@@ -175,9 +175,12 @@ pub enum MarketplaceCommand {
     Add {
         /// Git URL, GitHub shorthand (e.g. user/repo), or local directory path.
         url: String,
-        /// Skip the reachability probe (e.g. for hosts only reachable on VPN).
+        /// Add the source without reading it (e.g. for hosts only reachable on VPN).
         #[arg(long)]
         force: bool,
+        /// Branch, tag, or commit to index (defaults to the default branch).
+        #[arg(long = "git-ref", value_name = "ref")]
+        git_ref: Option<String>,
     },
     /// Remove a marketplace source and uninstall its plugins
     Remove {
@@ -808,7 +811,9 @@ async fn run_marketplace(cmd: MarketplaceCommand) -> Result<()> {
 
     match cmd {
         MarketplaceCommand::List { json } => marketplace_list(&sources, json),
-        MarketplaceCommand::Add { url, force } => marketplace_add(&url, force),
+        MarketplaceCommand::Add { url, force, git_ref } => {
+            marketplace_add(&url, force, git_ref.as_deref())
+        }
         // Remove is cleanup, not bypass: it must find blocked sources too.
         MarketplaceCommand::Remove { source } => {
             marketplace_remove(&xai_grok_shell::plugin::load_marketplace_sources(), &source)
@@ -855,7 +860,7 @@ fn marketplace_list(
     Ok(())
 }
 
-fn marketplace_add(url: &str, force: bool) -> Result<()> {
+fn marketplace_add(url: &str, force: bool, git_ref: Option<&str>) -> Result<()> {
     use xai_grok_shell::plugin::MarketplaceAddInput;
 
     let url = url.trim();
@@ -865,6 +870,7 @@ fn marketplace_add(url: &str, force: bool) -> Result<()> {
 
     let cwd = std::env::current_dir().unwrap_or_default();
     let input = plugin::classify_marketplace_add_input(url, &cwd);
+    let git_ref = marketplace_git_ref_pin(&input, git_ref, force)?;
 
     // Fail fast on missing local paths: otherwise a path input is stored as a git URL and only errors after network clone attempts
     if let MarketplaceAddInput::LocalPath(path) = &input
@@ -936,10 +942,38 @@ fn marketplace_add(url: &str, force: bool) -> Result<()> {
         &name,
         &input,
         is_official,
+        git_ref.as_deref(),
     )?;
 
-    println!("Added marketplace source: {name} ({identity})");
+    if let Some(git_ref) = git_ref.as_deref() {
+        println!("Added marketplace source: {name} ({identity}@{git_ref})");
+    } else {
+        println!("Added marketplace source: {name} ({identity})");
+    }
     Ok(())
+}
+
+/// `--git-ref` pins a git source. A local path cannot take one, and a blank ref is refused.
+fn marketplace_git_ref_pin(
+    input: &xai_grok_shell::plugin::MarketplaceAddInput,
+    git_ref: Option<&str>,
+    force: bool,
+) -> Result<Option<String>> {
+    let Some(raw) = git_ref else {
+        return Ok(None);
+    };
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        bail!("empty git ref");
+    }
+    let xai_grok_shell::plugin::MarketplaceAddInput::GitUrl(url) = input else {
+        bail!("--git-ref applies to a git URL, not a local path.");
+    };
+    xai_grok_agent::plugins::git_install::validate_git_ref(trimmed)
+        .map_err(|e| anyhow::anyhow!("{e}"))?;
+    xai_grok_plugin_marketplace::git::stored_marketplace_git_ref(url, trimmed, force)
+        .map(Some)
+        .map_err(|e| anyhow::anyhow!("Not adding \"{url}\": {e}"))
 }
 
 /// Resolve `remove` input to a source: exact name match first, then the same URL or path matching `marketplace add` uses.
@@ -1180,6 +1214,58 @@ mod tests {
                 },
             },
         ]
+    }
+
+    #[test]
+    fn marketplace_add_git_ref_parses_and_rejects_a_local_path() {
+        use clap::Parser;
+        #[derive(Parser)]
+        struct Wrap {
+            #[command(subcommand)]
+            command: PluginCommand,
+        }
+        let wrap = Wrap::try_parse_from([
+            "grok",
+            "marketplace",
+            "add",
+            "user/repo",
+            "--git-ref",
+            "v1.2.3",
+        ])
+        .expect("git-ref parses");
+        let PluginCommand::Marketplace(mp) = wrap.command else {
+            panic!("expected marketplace");
+        };
+        let MarketplaceCommand::Add { url, git_ref, .. } = mp.command else {
+            panic!("expected add");
+        };
+        assert_eq!(url, "user/repo");
+        assert_eq!(git_ref.as_deref(), Some("v1.2.3"));
+
+        let git = plugin::classify_marketplace_add_input("user/repo", Path::new("/work"));
+        assert_eq!(
+            marketplace_git_ref_pin(&git, Some(" v1.2.3 "), true)
+                .unwrap()
+                .as_deref(),
+            Some("refs/heads/v1.2.3")
+        );
+        let sha = "0123456789abcdef0123456789abcdef01234567";
+        assert_eq!(
+            marketplace_git_ref_pin(&git, Some(sha), true).unwrap().as_deref(),
+            Some(sha)
+        );
+        assert_eq!(
+            marketplace_git_ref_pin(&git, Some("refs/tags/v1"), true)
+                .unwrap()
+                .as_deref(),
+            Some("refs/tags/v1")
+        );
+        let local = plugin::classify_marketplace_add_input("/tmp/plugins", Path::new("/work"));
+        let err = marketplace_git_ref_pin(&local, Some("main"), false).unwrap_err();
+        assert!(err.to_string().contains("local path"), "{err}");
+        assert!(marketplace_git_ref_pin(&git, Some("  "), false).is_err());
+        assert!(marketplace_git_ref_pin(&git, Some("--bad"), true).is_err());
+        assert!(marketplace_git_ref_pin(&git, None, false).unwrap().is_none());
     }
 
     #[test]

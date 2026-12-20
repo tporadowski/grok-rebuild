@@ -794,7 +794,9 @@ async fn handle_add_source(url: &str) -> xai_hooks_plugins_types::ActionOutcome 
     let write = {
         let name = name.clone();
         save_guard
-            .run_blocking(move || add_marketplace_source(&config_path, &name, &input, is_official))
+            .run_blocking(move || {
+                add_marketplace_source(&config_path, &name, &input, is_official, None)
+            })
             .await
     };
     match write {
@@ -1185,6 +1187,7 @@ fn ensure_official_marketplace_source_with(
                 xai_grok_plugin_marketplace::OFFICIAL_SOURCE_GIT_URL.to_string(),
             ),
             true,
+            None,
         )
     };
 
@@ -1238,6 +1241,37 @@ mod official_source_tests {
     }
 
     #[test]
+    fn add_marketplace_source_writes_git_ref_pin() {
+        let tmp = tempfile::tempdir().unwrap();
+        let config_path = tmp.path().join("config.toml");
+        let input = crate::plugin::MarketplaceAddInput::GitUrl(
+            "https://example.com/plugins.git".into(),
+        );
+        add_marketplace_source(
+            &config_path,
+            "plugins",
+            &input,
+            false,
+            Some("refs/tags/v1"),
+        )
+        .unwrap();
+        let sources = read_sources(&config_path);
+        assert_eq!(sources.len(), 1);
+        assert!(
+            matches!(
+                &sources[0].kind,
+                xai_grok_plugin_marketplace::SourceKind::Git { url, branch }
+                    if url == "https://example.com/plugins.git"
+                        && branch.as_deref() == Some("refs/tags/v1")
+            ),
+            "{:?}",
+            sources[0].kind
+        );
+        let raw = std::fs::read_to_string(&config_path).unwrap();
+        assert!(raw.contains("branch = \"refs/tags/v1\""), "{raw}");
+    }
+
+    #[test]
     fn add_marketplace_source_local_path_writes_path_entry() {
         let tmp = tempfile::tempdir().unwrap();
         let config_path = tmp.path().join("config.toml");
@@ -1245,9 +1279,9 @@ mod official_source_tests {
         std::fs::create_dir_all(&dir).unwrap();
 
         let input = crate::plugin::MarketplaceAddInput::LocalPath(dir.clone());
-        add_marketplace_source(&config_path, "my-plugins", &input, false).unwrap();
+        add_marketplace_source(&config_path, "my-plugins", &input, false, None).unwrap();
         // Idempotent on the same path.
-        add_marketplace_source(&config_path, "my-plugins", &input, false).unwrap();
+        add_marketplace_source(&config_path, "my-plugins", &input, false, None).unwrap();
 
         let sources = read_sources(&config_path);
         assert_eq!(sources.len(), 1);
@@ -1274,10 +1308,10 @@ mod official_source_tests {
         let original = crate::plugin::MarketplaceAddInput::GitUrl(
             "https://github.com/org/repo.git".to_string(),
         );
-        add_marketplace_source(&config_path, "org", &original, false).unwrap();
+        add_marketplace_source(&config_path, "org", &original, false, None).unwrap();
         let respelled =
             crate::plugin::MarketplaceAddInput::GitUrl("https://GitHub.com/org/repo".to_string());
-        add_marketplace_source(&config_path, "org-respelled", &respelled, false).unwrap();
+        add_marketplace_source(&config_path, "org-respelled", &respelled, false, None).unwrap();
 
         let sources = read_sources(&config_path);
         assert_eq!(

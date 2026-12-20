@@ -157,7 +157,13 @@ fn clone_repo(url: &str, branch: Option<&str>, dest: &Path) -> Result<(), String
     let mut cmd = clone_cli_command(url, branch, dest);
     run_git_timed(&mut cmd, "clone", NETWORK_OP_TIMEOUT).inspect_err(|_| {
         let _ = std::fs::remove_dir_all(dest);
-    })
+    })?;
+    if branch.is_some_and(xai_grok_agent::plugins::git_install::is_full_commit_sha) {
+        fetch_reset_cached_repo(dest, branch).inspect_err(|_| {
+            let _ = std::fs::remove_dir_all(dest);
+        })?;
+    }
+    Ok(())
 }
 
 fn reclone_repo(url: &str, branch: Option<&str>, dest: &Path) -> Result<(), String> {
@@ -217,7 +223,11 @@ pub use xai_tty_utils::{GIT_AUTH_SUPPRESSION_ENVS, git_command, git_command_lock
 fn clone_cli_command(url: &str, branch: Option<&str>, dest: &Path) -> std::process::Command {
     let mut cmd = git_command();
     cmd.args(["clone", "--depth", "1"]);
-    if let Some(b) = branch {
+    // A full commit is not a clone `--branch` (that flag is a branch or tag).
+    // `clone_repo` fetches the commit after the clone.
+    if let Some(b) = branch
+        .filter(|b| !xai_grok_agent::plugins::git_install::is_full_commit_sha(b))
+    {
         cmd.args(["--branch", b]);
     }
     cmd.arg("--").arg(url).arg(dest.as_os_str());
@@ -644,9 +654,181 @@ fn fetch_reset_cached_repo(repo_dir: &Path, branch: Option<&str>) -> Result<(), 
     run_git_timed(&mut reset_cmd, "reset", NETWORK_OP_TIMEOUT)
 }
 
+/// The `branch` value stored for `--git-ref`.
+///
+/// With `force`, the repository is not read: a full ref or a full commit is
+/// kept, and any other name is recorded as `refs/heads/<name>`. Otherwise a
+/// branch or tag is resolved from `git ls-remote`, and a full commit must
+/// exist in a local repository (including `file://`).
+pub fn stored_marketplace_git_ref(url: &str, git_ref: &str, force: bool) -> Result<String, String> {
+    let git_ref = xai_grok_agent::plugins::git_install::validate_git_ref(git_ref)?;
+    if force {
+        return Ok(unverified_marketplace_git_ref(git_ref));
+    }
+    let url = xai_grok_agent::plugins::git_install::validate_git_url(url)?;
+    if xai_grok_agent::plugins::git_install::is_full_commit_sha(git_ref) {
+        return if commit_is_in_repository(url, git_ref) {
+            Ok(git_ref.to_string())
+        } else {
+            Err(format!(
+                "commit {git_ref} could not be fetched from the git repository there. Re-run with --force to add it anyway (e.g. a host only reachable on VPN)."
+            ))
+        };
+    }
+    let advertised = advertised_head_and_tag_refs(url)?;
+    pick_advertised_ref(git_ref, &advertised).ok_or_else(|| {
+        format!(
+            "\"{git_ref}\" is not a branch or tag of the git repository there (a commit needs its full SHA)."
+        )
+    })
+}
+
+fn unverified_marketplace_git_ref(git_ref: &str) -> String {
+    if git_ref.starts_with("refs/")
+        || xai_grok_agent::plugins::git_install::is_full_commit_sha(git_ref)
+    {
+        git_ref.to_string()
+    } else {
+        format!("refs/heads/{git_ref}")
+    }
+}
+
+fn pick_advertised_ref(git_ref: &str, names: &[String]) -> Option<String> {
+    if git_ref.starts_with("refs/") {
+        return names.iter().find(|name| name == &git_ref).cloned();
+    }
+    let head = format!("refs/heads/{git_ref}");
+    if names.iter().any(|name| name == &head) {
+        return Some(head);
+    }
+    let tag = format!("refs/tags/{git_ref}");
+    if names.iter().any(|name| name == &tag) {
+        return Some(tag);
+    }
+    None
+}
+
+fn advertised_head_and_tag_refs(url: &str) -> Result<Vec<String>, String> {
+    let mut cmd = git_command();
+    cmd.args(["ls-remote", "--heads", "--tags", "--", url]);
+    let output = cmd
+        .output()
+        .map_err(|err| format!("git ls-remote failed: {err}"))?;
+    if !output.status.success() {
+        return Err(git_failure_message("ls-remote", &output.stderr));
+    }
+    let text = String::from_utf8_lossy(&output.stdout);
+    let mut names = Vec::new();
+    for line in text.lines() {
+        let mut parts = line.split_whitespace();
+        let _sha = parts.next();
+        if let Some(name) = parts.next()
+            && !name.ends_with("^{}")
+        {
+            names.push(name.to_string());
+        }
+    }
+    Ok(names)
+}
+
+fn commit_is_in_repository(url: &str, sha: &str) -> bool {
+    let Some(path) = local_git_repository(url) else {
+        return false;
+    };
+    let mut cmd = git_command();
+    cmd.arg("-C")
+        .arg(path)
+        .args(["cat-file", "-e", &format!("{sha}^{{commit}}")]);
+    cmd.stdout(Stdio::null()).stderr(Stdio::null());
+    cmd.status().is_ok_and(|status| status.success())
+}
+
+fn local_git_repository(url: &str) -> Option<PathBuf> {
+    let path = url.strip_prefix("file://").unwrap_or(url);
+    let path = Path::new(path);
+    if path.join(".git").is_dir() || path.join("HEAD").is_file() {
+        Some(path.to_path_buf())
+    } else {
+        None
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stored_git_ref_resolves_branch_tag_commit_and_force() {
+        let tmp = tempfile::tempdir().expect("temp dir");
+        let repo = tmp.path();
+        let run = |args: &[&str]| {
+            let status = git_command()
+                .arg("-C")
+                .arg(repo)
+                .args(args)
+                .status()
+                .expect("git");
+            assert!(status.success(), "{args:?} {status}");
+        };
+        run(&["init", "-b", "main"]);
+        run(&["config", "user.email", "t@example.com"]);
+        run(&["config", "user.name", "probe"]);
+        std::fs::write(repo.join("f"), "a").unwrap();
+        run(&["add", "f"]);
+        run(&["commit", "-m", "first"]);
+        let parent = {
+            let output = git_command()
+                .arg("-C")
+                .arg(repo)
+                .args(["rev-parse", "HEAD"])
+                .output()
+                .unwrap();
+            assert!(output.status.success());
+            String::from_utf8(output.stdout).unwrap().trim().to_string()
+        };
+        run(&["tag", "v1"]);
+        std::fs::write(repo.join("f"), "b").unwrap();
+        run(&["add", "f"]);
+        run(&["commit", "-m", "second"]);
+        let url = format!("file://{}", repo.display());
+
+        assert_eq!(
+            stored_marketplace_git_ref(&url, "main", false).unwrap(),
+            "refs/heads/main"
+        );
+        assert_eq!(
+            stored_marketplace_git_ref(&url, "v1", false).unwrap(),
+            "refs/tags/v1"
+        );
+        assert_eq!(
+            stored_marketplace_git_ref(&url, "refs/heads/main", false).unwrap(),
+            "refs/heads/main"
+        );
+        assert_eq!(
+            stored_marketplace_git_ref(&url, &parent, false).unwrap(),
+            parent
+        );
+        let missing = stored_marketplace_git_ref(&url, "nosuch", false).unwrap_err();
+        assert!(
+            missing.contains("not a branch or tag") && missing.contains("full SHA"),
+            "{missing}"
+        );
+        let bad = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        let bad_err = stored_marketplace_git_ref(&url, bad, false).unwrap_err();
+        assert!(bad_err.contains("could not be fetched"), "{bad_err}");
+        assert_eq!(
+            stored_marketplace_git_ref(&url, "v1", true).unwrap(),
+            "refs/heads/v1"
+        );
+        assert_eq!(
+            stored_marketplace_git_ref(&url, "refs/tags/v1", true).unwrap(),
+            "refs/tags/v1"
+        );
+        assert_eq!(
+            stored_marketplace_git_ref(&url, &parent, true).unwrap(),
+            parent
+        );
+    }
 
     #[test]
     fn cache_hash_is_deterministic() {
@@ -707,6 +889,34 @@ mod tests {
                 "--",
                 "origin",
                 "main",
+            ]
+        );
+
+        let sha = "0123456789abcdef0123456789abcdef01234567";
+        let sha_cmd = clone_cli_command("repo", Some(sha), Path::new("dest"));
+        let sha_args: Vec<_> = sha_cmd.get_args().map(|arg| arg.to_str().unwrap()).collect();
+        assert!(
+            !sha_args.contains(&"--branch"),
+            "a commit pin is fetched after clone, not passed as --branch: {sha_args:?}"
+        );
+        assert!(
+            !sha_args.iter().any(|arg| *arg == sha),
+            "clone must not take the commit as an operand: {sha_args:?}"
+        );
+        let tag_cmd = clone_cli_command("repo", Some("v1.2.3"), Path::new("dest"));
+        let tag_args: Vec<_> = tag_cmd.get_args().map(|arg| arg.to_str().unwrap()).collect();
+        assert_eq!(
+            tag_args,
+            [
+                "--no-optional-locks",
+                "clone",
+                "--depth",
+                "1",
+                "--branch",
+                "v1.2.3",
+                "--",
+                "repo",
+                "dest",
             ]
         );
     }
