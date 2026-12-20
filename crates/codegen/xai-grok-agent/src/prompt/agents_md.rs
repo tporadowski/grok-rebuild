@@ -6,6 +6,7 @@
 //! plain `rules/` directly under the vendor-qualified home-scope roots
 //! (`~/.grok/rules/`, `~/.claude/rules/`, `~/.cursor/rules/`), and any
 //! user-configured `[paths] extra_rule_dirs` (scanned as home-scope rules).
+//! `.cursor/rules` also loads direct `*.mdc` children by frontmatter.
 
 use std::path::{Path, PathBuf};
 
@@ -53,22 +54,57 @@ fn find_agent_files(dir: &Path, filenames: &[&str]) -> Vec<PathBuf> {
         .collect()
 }
 
-/// Find `*.md` files directly inside each rules directory, sorted alphabetically within a directory.
+fn is_cursor_rules_dir(dir: &Path) -> bool {
+    dir.ends_with(Path::new(".cursor").join("rules"))
+}
+
+fn is_rules_extension(path: &Path, cursor_dir: bool) -> bool {
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| {
+            ext.eq_ignore_ascii_case("md") || (cursor_dir && ext.eq_ignore_ascii_case("mdc"))
+        })
+}
+
+/// Session text for a `.cursor/rules/*.mdc` file, or `None` when frontmatter keeps it out.
+/// `globs` rules attach on a matching read. A file with none of the three fields stays out.
+fn cursor_mdc_session_content(raw: &str) -> Option<String> {
+    let classified =
+        xai_grok_tools::implementations::cursor_rules_on_read::classify_cursor_mdc(raw);
+    use xai_grok_tools::implementations::cursor_rules_on_read::CursorMdcKind;
+    match classified.kind {
+        CursorMdcKind::Always => Some(classified.body),
+        CursorMdcKind::Description => {
+            let description = classified.description?;
+            Some(format!(
+                "{description}\n\nRead this file when the description matches the task."
+            ))
+        }
+        CursorMdcKind::Globs(_) | CursorMdcKind::Manual => None,
+    }
+}
+
+fn is_cursor_mdc(path: &Path) -> bool {
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("mdc"))
+        && path.parent().is_some_and(is_cursor_rules_dir)
+}
+
+/// Find `*.md` files directly inside each rules directory, plus `*.mdc` directly inside `.cursor/rules`.
+/// Sorted alphabetically within a directory. Subdirectories are not scanned.
 fn find_rules_files(rules_dirs: &[PathBuf]) -> Vec<PathBuf> {
     let mut results = Vec::new();
     for rules_dir in rules_dirs {
         if !rules_dir.is_dir() {
             continue;
         }
+        let cursor_dir = is_cursor_rules_dir(rules_dir);
         let mut entries: Vec<PathBuf> = match std::fs::read_dir(rules_dir) {
             Ok(iter) => iter
                 .filter_map(|entry| entry.ok())
                 .map(|e| e.path())
-                .filter(|p| {
-                    p.extension()
-                        .and_then(|ext| ext.to_str())
-                        .is_some_and(|ext| ext.eq_ignore_ascii_case("md"))
-                })
+                .filter(|p| is_rules_extension(p, cursor_dir))
                 .collect(),
             Err(_) => continue,
         };
@@ -92,7 +128,7 @@ struct DiscoveryRoot {
     canonical_path: PathBuf,
     /// Scanned for the recognized instruction filenames (`AGENTS.md`, ...); a rules-only root has none.
     named_files_dir: Option<PathBuf>,
-    /// Fully resolved directories whose direct `*.md` children are rules.
+    /// Fully resolved directories whose direct rule children are loaded.
     rules_dirs: Vec<PathBuf>,
 }
 
@@ -351,7 +387,9 @@ async fn read_agents_config_with_roots(
         .into_iter()
         .filter_map(|candidate| {
             let content = std::fs::read_to_string(&candidate.path).ok()?;
-            let content = if candidate.is_rule {
+            let content = if is_cursor_mdc(&candidate.path) {
+                cursor_mdc_session_content(&content)?
+            } else if candidate.is_rule {
                 xai_grok_tools::implementations::skills::skill::extract_skill_body(&content)
             } else {
                 content
@@ -1278,6 +1316,100 @@ mod tests {
             .unwrap();
         assert!(named.content.starts_with("---\n"));
         assert!(named.content.contains("globs:"));
+    }
+
+    /// Direct `.cursor/rules/*.mdc` files follow frontmatter. `*.md` rules stay in the session.
+    #[tokio::test]
+    async fn cursor_mdc_files_load_by_frontmatter() {
+        let tmp = tempfile::tempdir().unwrap();
+        let grok_home = tmp.path().join("custom-grok-home");
+        let home = tmp.path().join("home");
+        let repo = tmp.path().join("repo");
+        fs::create_dir_all(&grok_home).unwrap();
+        fs::create_dir_all(&home).unwrap();
+        let cursor_rules = repo.join(".cursor/rules");
+        fs::create_dir_all(&cursor_rules).unwrap();
+        fs::create_dir_all(cursor_rules.join("nested")).unwrap();
+        fs::create_dir_all(repo.join(".grok/rules")).unwrap();
+        init_git_repo(&repo);
+
+        fs::write(
+            cursor_rules.join("always.mdc"),
+            "---\nalwaysApply: true\ndescription: ignored\n---\nAlways body.",
+        )
+        .unwrap();
+        fs::write(
+            cursor_rules.join("described.mdc"),
+            "---\ndescription: React components\nalwaysApply: false\n---\nHidden body.",
+        )
+        .unwrap();
+        fs::write(
+            cursor_rules.join("globs.mdc"),
+            "---\nglobs: *.rs\nalwaysApply: false\ndescription: Rust files\n---\nGlob body.",
+        )
+        .unwrap();
+        fs::write(
+            cursor_rules.join("manual.mdc"),
+            "---\nalwaysApply: false\n---\nManual body.",
+        )
+        .unwrap();
+        fs::write(cursor_rules.join("plain.md"), "Plain cursor markdown.").unwrap();
+        fs::write(
+            cursor_rules.join("nested/deep.mdc"),
+            "---\nalwaysApply: true\n---\nNested body.",
+        )
+        .unwrap();
+        fs::write(
+            repo.join(".grok/rules/nope.mdc"),
+            "---\nalwaysApply: true\n---\nGrok mdc body.",
+        )
+        .unwrap();
+
+        let configs = read_agents_config_with_roots(
+            repo.to_str().unwrap(),
+            None,
+            CompatConfig::default(),
+            &PathsConfig::default(),
+            grok_home,
+            Some(home),
+            /*project_trusted*/ true,
+        )
+        .await;
+
+        let always = configs
+            .iter()
+            .find(|config| config.file_path.ends_with("always.mdc"))
+            .expect("alwaysApply mdc is a session rule");
+        assert_eq!(always.content, "Always body.");
+        assert!(!always.content.contains("alwaysApply"));
+
+        let described = configs
+            .iter()
+            .find(|config| config.file_path.ends_with("described.mdc"))
+            .expect("a description loads the description");
+        assert!(described.content.contains("React components"));
+        assert!(
+            described
+                .content
+                .contains("Read this file when the description matches the task.")
+        );
+        assert!(!described.content.contains("Hidden body."));
+
+        let plain = configs
+            .iter()
+            .find(|config| config.file_path.ends_with("plain.md"))
+            .expect("cursor markdown rules stay loaded");
+        assert_eq!(plain.content, "Plain cursor markdown.");
+
+        let joined = configs
+            .iter()
+            .map(|config| config.content.as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(!joined.contains("Glob body."));
+        assert!(!joined.contains("Manual body."));
+        assert!(!joined.contains("Nested body."));
+        assert!(!joined.contains("Grok mdc body."));
     }
 
     #[tokio::test]

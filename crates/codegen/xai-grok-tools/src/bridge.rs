@@ -258,6 +258,22 @@ impl ToolBridge {
         }
     }
 
+    /// `.mdc` files already placed in the session instructions.
+    /// A later read of a matching file must not attach those bodies again.
+    pub async fn seed_cursor_injected_rules(&self, paths: Vec<std::path::PathBuf>) {
+        if paths.is_empty() {
+            return;
+        }
+        let registry = &*self.registry;
+        let mut res = registry.resources.lock().await;
+        let tracker = &mut res
+            .get_or_default::<State<
+                crate::implementations::cursor_rules_on_read::CursorRulesOnReadTracker,
+            >>()
+            .0;
+        tracker.seed_injected_rule_paths(paths);
+    }
+
     /// Restore announced skill names from persisted state. Must be called BEFORE
     /// `seed_skill_discovery()` so that `seed()` sees non-empty `announced_names` and skips the
     /// BaselineChange pending.

@@ -1268,6 +1268,19 @@ impl AgentBuilder {
                     self.compat,
                 )
                 .await;
+            let injected_cursor_rules = agents_md_files
+                .iter()
+                .filter(|file| {
+                    std::path::Path::new(&file.file_path)
+                        .extension()
+                        .and_then(|ext| ext.to_str())
+                        .is_some_and(|ext| ext.eq_ignore_ascii_case("mdc"))
+                })
+                .map(|file| std::path::PathBuf::from(&file.file_path))
+                .collect();
+            tool_bridge
+                .seed_cursor_injected_rules(injected_cursor_rules)
+                .await;
             let listing_skills = if preloaded_skill_paths.is_empty() {
                 skill_info.clone()
             } else {

@@ -21,6 +21,13 @@ pub struct CursorRulesOnReadTracker {
 
 crate::register_resource!("cursor", "RulesOnRead", CursorRulesOnReadTracker);
 
+impl CursorRulesOnReadTracker {
+    /// Session instructions already contain these rule files.
+    pub(crate) fn seed_injected_rule_paths(&mut self, paths: impl IntoIterator<Item = PathBuf>) {
+        self.injected_rule_paths.extend(paths);
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct ParsedCursorRule {
     full_path: PathBuf,
@@ -277,34 +284,67 @@ fn is_rule_file(path: &Path) -> bool {
         .is_some_and(|ext| ext.eq_ignore_ascii_case("mdc") || ext.eq_ignore_ascii_case("md"))
 }
 
-fn parse_rule(scope_dir: PathBuf, full_path: PathBuf, content: &str) -> ParsedCursorRule {
-    let (frontmatter, body) = split_frontmatter(content)
-        .map(|(frontmatter, body)| (Some(frontmatter), body.to_owned()))
-        .unwrap_or((None, content.to_owned()));
+/// How a `.cursor/rules/*.mdc` file loads.
+/// `alwaysApply` wins, then `globs`, then `description`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CursorMdcKind {
+    Always,
+    Globs(Vec<String>),
+    Description,
+    Manual,
+}
 
+/// Frontmatter classification shared by session discovery and read attachment.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClassifiedCursorMdc {
+    pub body: String,
+    pub kind: CursorMdcKind,
+    pub description: Option<String>,
+}
+
+pub fn classify_cursor_mdc(content: &str) -> ClassifiedCursorMdc {
+    let (frontmatter, body) = match split_frontmatter(content) {
+        Some((frontmatter, body)) => (Some(frontmatter), body.trim_start().to_owned()),
+        None => (None, content.trim_start().to_owned()),
+    };
     let parsed = frontmatter.and_then(parse_frontmatter);
+    let description = parsed.as_ref().and_then(|fm| {
+        let text = fm.description.as_deref().unwrap_or("").trim();
+        (!text.is_empty()).then(|| text.to_owned())
+    });
     let kind = match parsed {
-        Some(fm) if fm.always_apply => CursorRuleKind::Global,
+        Some(fm) if fm.always_apply => CursorMdcKind::Always,
         Some(fm) => {
             let globs = fm.globs.map(GlobField::into_patterns).unwrap_or_default();
             if !globs.is_empty() {
-                CursorRuleKind::FileGlobbed(globs)
-            } else if fm
-                .description
-                .is_some_and(|description| !description.trim().is_empty())
-            {
-                CursorRuleKind::AgentFetched
+                CursorMdcKind::Globs(globs)
+            } else if description.is_some() {
+                CursorMdcKind::Description
             } else {
-                CursorRuleKind::Manual
+                CursorMdcKind::Manual
             }
         }
-        None => CursorRuleKind::Manual,
+        None => CursorMdcKind::Manual,
     };
+    ClassifiedCursorMdc {
+        body,
+        kind,
+        description,
+    }
+}
 
+fn parse_rule(scope_dir: PathBuf, full_path: PathBuf, content: &str) -> ParsedCursorRule {
+    let classified = classify_cursor_mdc(content);
+    let kind = match classified.kind {
+        CursorMdcKind::Always => CursorRuleKind::Global,
+        CursorMdcKind::Globs(globs) => CursorRuleKind::FileGlobbed(globs),
+        CursorMdcKind::Description => CursorRuleKind::AgentFetched,
+        CursorMdcKind::Manual => CursorRuleKind::Manual,
+    };
     ParsedCursorRule {
         full_path,
         scope_dir,
-        body: body.trim_start().to_owned(),
+        body: classified.body,
         kind,
     }
 }
@@ -481,6 +521,31 @@ mod tests {
             ..Default::default()
         }));
         resources.into_shared()
+    }
+
+    #[test]
+    fn classify_cursor_mdc_prefers_always_apply_then_globs_then_description() {
+        let always = classify_cursor_mdc("---\nalwaysApply: true\nglobs: *.rs\n---\nAlways body.");
+        assert_eq!(always.kind, CursorMdcKind::Always);
+        assert_eq!(always.body, "Always body.");
+
+        let globs = classify_cursor_mdc(
+            "---\nalwaysApply: false\ndescription: Rust files\nglobs: *.rs, *.toml\n---\nGlob body.",
+        );
+        assert_eq!(
+            globs.kind,
+            CursorMdcKind::Globs(vec!["*.rs".into(), "*.toml".into()])
+        );
+
+        let described = classify_cursor_mdc(
+            "---\ndescription: React components\nalwaysApply: false\n---\nHidden body.",
+        );
+        assert_eq!(described.kind, CursorMdcKind::Description);
+        assert_eq!(described.description.as_deref(), Some("React components"));
+        assert_eq!(described.body, "Hidden body.");
+
+        let manual = classify_cursor_mdc("---\nalwaysApply: false\n---\nManual body.");
+        assert_eq!(manual.kind, CursorMdcKind::Manual);
     }
 
     #[tokio::test]

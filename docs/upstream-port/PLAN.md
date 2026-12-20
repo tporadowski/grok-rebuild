@@ -56,6 +56,10 @@ Never decompile the official `grok` binary and never paste recovered pseudocode 
 
 Append new entries as `D-019`, `D-020`, and so on. Do not renumber.
 
+### D-420 — Cursor `.mdc` rules load from frontmatter
+
+`v101-f01`. A direct `*.mdc` child of `.cursor/rules` uses the same frontmatter as the read path. `alwaysApply: true` puts the body in the session instructions, and that path is marked injected so a later read does not attach it again. A `globs` pattern with `alwaysApply` false stays out of the session set; a matching read still attaches the body. A `description`, with neither of those, loads the description and tells the agent to read the file when the description matches. A file with none of the three is left for an explicit mention. `*.md` rules stay in the session instructions. Nested files under `.cursor/rules` stay on the read path.
+
 ### D-419 — An incompatible model switch drops an unsent upgrade retry line
 
 `v101-x06`. The transcript sentence is `Subscription upgraded to {tier}. Retrying…`, painted when a credit-limit recheck queues the stashed prompt. `maybe_drain_queue` holds that prompt while `model_switch_pending` is set. `SwitchModelError::IncompatibleAgent` returns before the drain, so the prompt stays queued. That line has no following user prompt and is removed. A line that already has a user prompt stays. Canceling the queued retry is `v102-x10`. Deleting it with `x` is `v103-x08`.
@@ -1914,7 +1918,7 @@ Refresh these numbers at the end of a session.
 
 Catalog rows: 1287. Pending: 227. Skipped: 10. Done: 815. Already: 131. Deferred: 104.
 
-**Next:** `v101-f01`.
+**Next:** `v101-x03`.
 
 ## Waves
 
@@ -3091,7 +3095,7 @@ id | status | wave | kind | flag | covered | note
 - v99-x15 | deferred | W14 | Bug Fixes |  |  | **Send Now** now tells the user when a copy of the row was also queued and could not be cancelled.
 - v100-x04 | done | W14 | Bug Fixes |  |  | **Rewind from a selected steer** opens on that steer, rather than the whole turn.
 - v100-x07 | done | W14 | Bug Fixes |  |  | **Send Now** on a queued row says the row is still waiting when Send Now is unavailable, rather than saying the row already left the queue.
-- v101-f01 | pending | W14 | Features |  |  | **`.cursor/rules/*.mdc` files** load by their frontmatter (`alwaysApply`, `globs`, and `description`).
+- v101-f01 | done | W14 | Features |  |  | **`.cursor/rules/*.mdc` files** load by their frontmatter (`alwaysApply`, `globs`, and `description`).
 - v101-x03 | pending | W14 | Bug Fixes |  |  | **A failed start with exit status 127** explains that the shell could not find or start the command.
 - v101-x07 | pending | W14 | Bug Fixes |  |  | **`/rewind`** no longer selects the wrong point when a steer row disappears during turn cancellation.
 - v102-f01 | pending | W14 | Features |  |  | **Plugin install failures** explain when git is missing, and that you should install git and restart Grok.
