@@ -977,7 +977,16 @@ fn render_welcome_blocked(
     let msg_height = message
         .map(|(text, _)| blocked_message_height(text, content_area.width))
         .unwrap_or(0);
-    let menu_height = menu_items.len() as u16;
+    // The sign-in label wraps onto a second row when it does not fit beside its shortcut.
+    let menu_area_width = inset_horizontal(
+        Rect {
+            width: content_area.width,
+            ..Rect::default()
+        },
+        prompt::prompt_inset(compact),
+    )
+    .width;
+    let menu_height = menu::menu_row_count(menu_area_width, menu_items, 0);
     let mut layout_input = WelcomeLayoutInput {
         content_area,
         error_height: msg_height,
@@ -4599,6 +4608,48 @@ mod tests {
         }
     }
 
+    #[test]
+    fn sign_in_screen_wraps_a_long_login_label_onto_a_second_line() {
+        let auth = AuthState::Pending { error: None };
+        let trust = TrustState::Done;
+        let mut params = render_params(&auth, &trust, None);
+        params.login_label = Some("Northwind Trading Company");
+        let area = Rect::new(0, 0, 36, 40);
+        let mut buf = Buffer::empty(area);
+        let mut prompt = PromptWidget::new();
+        let mut picker = PickerState::default();
+        let rendered = render_welcome(area, &mut buf, &params, &mut prompt, &mut picker);
+        let login = rendered.menu_rects.first().expect("login option");
+        let quit = rendered.menu_rects.get(1).expect("quit option");
+        assert_eq!(login.height, 2, "the sign-in option keeps its second line");
+        assert_eq!(quit.y, login.y.saturating_add(2));
+        assert_eq!(quit.height, 1);
+        let row0 = buffer_row(&buf, login.y);
+        let row1 = buffer_row(&buf, login.y.saturating_add(1));
+        let row_quit = buffer_row(&buf, quit.y);
+        assert!(
+            row0.contains("Login with Northwind Trading"),
+            "prefix stays on the first line:\n{row0}"
+        );
+        assert!(
+            !row0.contains("Company"),
+            "the tail is not truncated onto the first line:\n{row0}"
+        );
+        assert!(
+            row0.trim_end().ends_with('l'),
+            "shortcut stays on the first line:\n{row0}"
+        );
+        assert!(
+            row1.contains("Company"),
+            "the sign-in screen shows the wrapped tail:\n{row1}"
+        );
+        assert!(
+            !row1.contains("Trading"),
+            "the second line is only the overflow:\n{row1}"
+        );
+        assert!(row_quit.contains("Quit"), "{row_quit}");
+    }
+
     /// Rows of the painted buffer that hold braille logo art.
     fn painted_logo_rows(buf: &Buffer) -> u16 {
         let area = buf.area;
@@ -4941,6 +4992,17 @@ mod tests {
             1,
             "one pad row below the actions"
         );
+    }
+
+    fn buffer_row(buf: &Buffer, y: u16) -> String {
+        let area = *buf.area();
+        let mut out = String::new();
+        for x in area.x..area.x.saturating_add(area.width) {
+            if let Some(cell) = buf.cell((x, y)) {
+                out.push_str(cell.symbol());
+            }
+        }
+        out
     }
 
     /// Flatten a rendered buffer into one string for substring assertions.
