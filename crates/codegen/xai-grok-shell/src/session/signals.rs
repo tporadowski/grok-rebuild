@@ -445,6 +445,12 @@ pub enum SignalEvent {
     /// Record an edit-and-retry (user rewinds and submits a different prompt)
     RecordEditAndRetry,
     MarkReverted,
+    /// Lower the timeline turn counters to `max_turn` after a rewind.
+    /// A larger value does not raise them. Replies with the snapshot after the clip.
+    ClipTurnCount {
+        max_turn: u32,
+        respond_to: oneshot::Sender<SessionSignals>,
+    },
     /// Record successful turn completion (resets consecutive cancellations)
     RecordTurnComplete,
 
@@ -746,6 +752,19 @@ impl SessionSignalsHandle {
 
     pub fn mark_reverted(&self) {
         let _ = self.tx.send(SignalEvent::MarkReverted);
+    }
+
+    /// Lower `turn_count` and `user_message_count` to `max_turn` when a rewind shortens the timeline.
+    /// Does not raise either counter. Returns the snapshot after the clip, or `None` if the actor is gone.
+    pub async fn clip_turn_count(&self, max_turn: u32) -> Option<SessionSignals> {
+        let (respond_to, rx) = oneshot::channel();
+        self.tx
+            .send(SignalEvent::ClipTurnCount {
+                max_turn,
+                respond_to,
+            })
+            .ok()?;
+        rx.await.ok()
     }
 
     // === Rating Methods ===
@@ -1208,6 +1227,20 @@ impl SessionSignalsActor {
                 }
                 SignalEvent::MarkReverted => {
                     self.signals.has_reverted = true;
+                }
+                SignalEvent::ClipTurnCount {
+                    max_turn,
+                    respond_to,
+                } => {
+                    if self.signals.turn_count > max_turn {
+                        self.signals.turn_count = max_turn;
+                    }
+                    if self.signals.user_message_count > max_turn {
+                        self.signals.user_message_count = max_turn;
+                    }
+                    // The next turn's delta is measured from the shortened timeline.
+                    self.previous_turn_snapshot = Some(self.signals.clone());
+                    let _ = respond_to.send(self.signals.clone());
                 }
 
                 // === Rating Events ===

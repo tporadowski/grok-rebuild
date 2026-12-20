@@ -478,6 +478,20 @@ impl SessionActor {
             None
         };
 
+        // `/context` reads the signals turn counter, which only grows when a turn starts.
+        // The rewind target is how many turns remain, whether or not that turn's start was stored.
+        if wants_conversation_rewind
+            && let Some(signals) = self
+                .signals_handle()
+                .clip_turn_count(u32::try_from(target_index).unwrap_or(u32::MAX))
+                .await
+        {
+            let _ = self
+                .notifications
+                .persistence_tx
+                .send(PersistenceMsg::Signals(signals));
+        }
+
         Ok(RewindResponse {
             success: true,
             target_prompt_index: target_index,

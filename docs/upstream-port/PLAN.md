@@ -56,6 +56,10 @@ Never decompile the official `grok` binary and never paste recovered pseudocode 
 
 Append new entries as `D-019`, `D-020`, and so on. Do not renumber.
 
+### D-425 — `/context` turn count follows a rewind
+
+`v102-x03`. After a rewind, `/context` shows how many turns remain. That number is the rewind target, so the count still updates when the transcript never stored that turn's start. A preview that does not rewind leaves the count where it is, and a files-only rewind leaves it where it is. The next turn still counts. An unfinished prompt left by an exit stays `v102-x08`. Keeping the count across a reload that missed the rewind turn's start stays `v103-x09`.
+
 ### D-424 — Send Now during a running goal drops a recap that would omit it
 
 `v102-x02`. Send Now during an active goal merges into planner steering and a mid-turn interjection. A session recap keeps human turns only, so that message would be missing. The recap epoch bumps again immediately before that merge. Composer Send Now already bumped when the prompt was accepted, so that path bumps twice. A queued-row Send Now bumps once there. A recap whose transcript would still omit the message is not shown. Manual `/recap` reports that none is available. An automatic recap already painted after the last human prompt is removed when the steer is painted while the goal is active. A goal that is not active, a manual recap, and a recap from before an earlier human prompt stay. A later human turn lets a recap include the session again.
@@ -1938,7 +1942,7 @@ Refresh these numbers at the end of a session.
 
 Catalog rows: 1287. Pending: 216. Skipped: 10. Done: 824. Already: 132. Deferred: 105.
 
-**Next:** `v102-x03`.
+**Next:** `v102-x04`.
 
 ## Waves
 
@@ -2888,7 +2892,7 @@ id | status | wave | kind | flag | covered | note
 - v101-x04 | done | W2 | Bug Fixes |  |  | **After a reconnect in Grok Build 2.0, a held rewind** no longer leaves the wrong row selected or off the page.
 - v101-x08 | deferred | W2 | Bug Fixes |  |  | **Forking a session with very large attachments in Grok Build 2.0** no longer fails in the UI while the fork is still created.
 - v102-x02 | done | W2 | Bug Fixes |  |  | **Send Now during a running goal in Grok Build 2.0** drops a recap that would leave that message out.
-- v102-x03 | pending | W2 | Bug Fixes |  |  | **`/context` in Grok Build 2.0** updates its turn count after a rewind even when that rewind's turn start was not shown.
+- v102-x03 | done | W2 | Bug Fixes |  |  | **`/context` in Grok Build 2.0** updates its turn count after a rewind even when that rewind's turn start was not shown.
 - v102-x04 | pending | W2 | Bug Fixes |  |  | **A failed start in Grok Build 2.0** no longer repeats the same system error twice.
 - v102-x06 | pending | W2 | Bug Fixes |  |  | **A prompt given back unsent in Grok Build 2.0** from a steer or Send Now keeps its literal mark, so the next send does not treat it as a command.
 - v102-x07 | pending | W2 | Bug Fixes |  |  | **`/rewind` in Grok Build 2.0** no longer preselects the point that moved into a steer row that disappeared.

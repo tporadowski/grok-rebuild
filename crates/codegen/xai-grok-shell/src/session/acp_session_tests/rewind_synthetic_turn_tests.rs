@@ -614,3 +614,152 @@ async fn rewind_response_carries_scaled_context_tokens() {
         })
         .await;
 }
+
+fn marked_prompt(text: &str, idx: usize) -> ConversationItem {
+    let mut item = ConversationItem::user(text);
+    item.set_prompt_index(idx);
+    item
+}
+
+async fn seed_timeline(
+    actor: &super::SessionActor,
+    conversation: Vec<ConversationItem>,
+    prompt_texts: Vec<String>,
+    turns: u32,
+) {
+    let prompt_index = prompt_texts.len();
+    let mut snap = actor
+        .chat_state_handle
+        .snapshot()
+        .await
+        .expect("snapshot available");
+    snap.conversation = conversation;
+    snap.prompt_index = prompt_index;
+    snap.prompt_texts = prompt_texts;
+    snap.last_compaction_prompt_index = None;
+    actor.chat_state_handle.restore_snapshot(snap);
+    for _ in 0..turns {
+        actor.signals_handle().increment_turn();
+    }
+    actor.signals_handle().record_tool_call("bash");
+    let signals = actor.signals_handle().snapshot().await.expect("signals");
+    assert_eq!(signals.turn_count, turns);
+    assert_eq!(signals.tool_call_count, 1);
+}
+
+/// `/context` reads the signals turn counter. A rewind target is the number of turns that remain.
+#[tokio::test(flavor = "current_thread")]
+async fn context_turn_count_follows_a_rewind_whose_turn_start_was_not_stored() {
+    let local = tokio::task::LocalSet::new();
+    local
+        .run_until(async {
+            let (gateway_tx, _gateway_rx) = tokio::sync::mpsc::unbounded_channel();
+            let (persistence_tx, mut persistence_rx) = tokio::sync::mpsc::unbounded_channel();
+            let actor = create_test_actor(0, 200_000, 80, gateway_tx, persistence_tx).await;
+            // Prompts 0, 1, and 2 have run. Prompt 2's turn start was never stored.
+            seed_timeline(
+                &actor,
+                vec![
+                    ConversationItem::system("SYS"),
+                    ConversationItem::user("<user_info>OS: test</user_info>"),
+                    marked_prompt("P0", 0),
+                    ConversationItem::assistant("A0"),
+                    marked_prompt("P1", 1),
+                    ConversationItem::assistant("A1"),
+                    ConversationItem::assistant("A2"),
+                ],
+                vec!["P0".into(), "P1".into(), "unshown".into()],
+                3,
+            )
+            .await;
+
+            let preview = actor
+                .handle_rewind(RewindRequest {
+                    target_prompt_index: 2,
+                    force: false,
+                    mode: RewindMode::ConversationOnly,
+                })
+                .await
+                .expect("preview ok");
+            assert!(!preview.success);
+            assert_eq!(actor.build_session_info().await.context.turn_count, 3);
+
+            let resp = actor
+                .handle_rewind(RewindRequest {
+                    target_prompt_index: 2,
+                    force: true,
+                    mode: RewindMode::ConversationOnly,
+                })
+                .await
+                .expect("handle_rewind ok");
+            assert!(resp.success, "{resp:?}");
+            assert_eq!(actor.chat_state_handle.get_prompt_index().await, 2);
+
+            let info = actor.build_session_info().await;
+            assert_eq!(info.context.turn_count, 2);
+            let signals = actor.signals_handle().snapshot().await.expect("signals");
+            assert_eq!(signals.turn_count, 2);
+            assert_eq!(signals.user_message_count, 2);
+            assert_eq!(signals.tool_call_count, 1);
+
+            let mut persisted = false;
+            while let Ok(msg) = persistence_rx.try_recv() {
+                if let crate::session::persistence::PersistenceMsg::Signals(signals) = msg {
+                    assert_eq!(signals.turn_count, 2);
+                    persisted = true;
+                }
+            }
+            assert!(persisted, "rewind must persist the shortened turn count");
+
+            let files = actor
+                .handle_rewind(RewindRequest {
+                    target_prompt_index: 0,
+                    force: true,
+                    mode: RewindMode::FilesOnly,
+                })
+                .await
+                .expect("files-only ok");
+            assert!(files.success, "{files:?}");
+            assert_eq!(actor.build_session_info().await.context.turn_count, 2);
+        })
+        .await;
+}
+
+/// The same counter drops when every turn start is present.
+#[tokio::test(flavor = "current_thread")]
+async fn context_turn_count_follows_a_rewind_when_turn_starts_are_stored() {
+    let local = tokio::task::LocalSet::new();
+    local
+        .run_until(async {
+            let (gateway_tx, _gateway_rx) = tokio::sync::mpsc::unbounded_channel();
+            let (persistence_tx, _persistence_rx) = tokio::sync::mpsc::unbounded_channel();
+            let actor = create_test_actor(0, 200_000, 80, gateway_tx, persistence_tx).await;
+            seed_timeline(
+                &actor,
+                seed_conversation(true),
+                vec![
+                    "P0".into(),
+                    "Background task abc completed".into(),
+                    "P2".into(),
+                ],
+                3,
+            )
+            .await;
+
+            let resp = actor
+                .handle_rewind(RewindRequest {
+                    target_prompt_index: 1,
+                    force: true,
+                    mode: RewindMode::ConversationOnly,
+                })
+                .await
+                .expect("handle_rewind ok");
+            assert!(resp.success, "{resp:?}");
+            assert_eq!(actor.build_session_info().await.context.turn_count, 1);
+
+            actor.signals_handle().increment_turn();
+            let next = actor.signals_handle().snapshot().await.expect("signals");
+            assert_eq!(next.turn_count, 2);
+        })
+        .await;
+}

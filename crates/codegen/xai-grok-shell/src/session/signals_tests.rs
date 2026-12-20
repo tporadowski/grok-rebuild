@@ -1273,6 +1273,37 @@ async fn test_peak_rss_recorded_at_turn_end() {
     actor_handle.await.unwrap();
 }
 
+#[tokio::test]
+async fn clip_turn_count_lowers_to_the_rewind_target_and_does_not_raise() {
+    let (handle, actor) = SessionSignalsActor::new();
+    let actor_handle = tokio::spawn(actor.run());
+
+    for _ in 0..4 {
+        handle.increment_turn();
+    }
+    handle.record_assistant_message();
+    handle.record_assistant_message();
+    handle.record_tool_call("bash");
+
+    let clipped = handle.clip_turn_count(2).await.unwrap();
+    assert_eq!(clipped.turn_count, 2);
+    assert_eq!(clipped.user_message_count, 2);
+    assert_eq!(clipped.assistant_message_count, 2);
+    assert_eq!(clipped.tool_call_count, 1);
+
+    let still = handle.clip_turn_count(9).await.unwrap();
+    assert_eq!(still.turn_count, 2);
+    assert_eq!(still.user_message_count, 2);
+
+    handle.increment_turn();
+    let next = handle.snapshot().await.unwrap();
+    assert_eq!(next.turn_count, 3);
+    assert_eq!(next.user_message_count, 3);
+
+    handle.shutdown();
+    actor_handle.await.unwrap();
+}
+
 /// Regression test for Windows Instant underflow panic.
 /// When `session_duration_seconds` exceeds system uptime, the old code `Instant::now() - Duration::from_secs(d)` panicked.
 /// The fix uses `checked_sub` and falls back to `Instant::now()`.
