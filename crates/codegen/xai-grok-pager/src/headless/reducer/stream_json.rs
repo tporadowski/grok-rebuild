@@ -9,6 +9,9 @@ use std::collections::HashMap;
 use agent_client_protocol as proto;
 use serde_json::{Map, Value, json};
 use xai_grok_shell::extensions::notification::PromptUsage;
+use xai_grok_tools::types::output::{
+    BackgroundTaskStarted, BashOutput, FileContent, ReadFileOutput, ToolOutput,
+};
 
 use super::{
     Reducer, SessionContext, StreamEvent, ToolCallEvent, ToolCallUpdateEvent, TurnEnd,
@@ -33,6 +36,7 @@ pub(super) struct StreamJsonReducer {
 
 struct OpenTool {
     name: String,
+    kind: Option<String>,
     arguments: String,
     started_at: u64,
     finished: bool,
@@ -117,19 +121,27 @@ impl StreamJsonReducer {
         subtype: &str,
         call_id: &str,
         name: &str,
+        kind: Option<&str>,
         arguments: &str,
-        result: Option<&Value>,
+        raw_output: Option<&Value>,
+        content: &Value,
+        failed: bool,
         started_at: u64,
         completed_at: Option<u64>,
     ) -> Value {
-        let mut function = Map::new();
-        function.insert("name".into(), json!(name));
-        function.insert("arguments".into(), json!(arguments));
-        if let Some(result) = result {
-            function.insert("result".into(), result.clone());
-        }
+        let class = classify_tool(name, kind);
+        let body = match class {
+            ToolBody::Read => read_tool_call(arguments, raw_output, content, failed),
+            ToolBody::Shell => shell_tool_call(arguments, raw_output, content, failed),
+            ToolBody::Function => function_tool_call(name, arguments, raw_output, content),
+        };
+        let subtype = match class {
+            ToolBody::Function => subtype,
+            ToolBody::Read | ToolBody::Shell if completed_at.is_some() => "completed",
+            ToolBody::Read | ToolBody::Shell => subtype,
+        };
         let mut tool_call = Map::new();
-        tool_call.insert("function".into(), Value::Object(function));
+        tool_call.insert(body.0.into(), body.1);
         tool_call.insert("startedAtMs".into(), json!(started_at.to_string()));
         if let Some(done) = completed_at {
             tool_call.insert("completedAtMs".into(), json!(done.to_string()));
@@ -155,8 +167,11 @@ impl StreamJsonReducer {
             "started",
             &tc.tool_call_id,
             &tc.tool_name,
+            tc.tool_kind.as_deref(),
             &arguments,
             None,
+            &Value::Null,
+            false,
             now,
             None,
         ));
@@ -164,6 +179,7 @@ impl StreamJsonReducer {
             tc.tool_call_id,
             OpenTool {
                 name: tc.tool_name,
+                kind: tc.tool_kind,
                 arguments,
                 started_at: now,
                 finished: false,
@@ -177,34 +193,35 @@ impl StreamJsonReducer {
             return Vec::new();
         };
         let now = now_ms();
-        let known = self
-            .open_tools
-            .get(&update.tool_call_id)
-            .map(|tool| {
-                (
-                    tool.finished,
-                    tool.name.clone(),
-                    tool.arguments.clone(),
-                    tool.started_at,
-                )
-            });
+        let known = self.open_tools.get(&update.tool_call_id).map(|tool| {
+            (
+                tool.finished,
+                tool.name.clone(),
+                tool.kind.clone(),
+                tool.arguments.clone(),
+                tool.started_at,
+            )
+        });
         if known.as_ref().is_some_and(|(finished, ..)| *finished) {
             return Vec::new();
         }
-        let (name, arguments, started_at) = match known {
-            Some((_, name, arguments, started_at)) => (name, arguments, started_at),
-            None => ("tool".to_string(), "{}".to_string(), now),
+        let (name, kind, arguments, started_at) = match known {
+            Some((_, name, kind, arguments, started_at)) => (name, kind, arguments, started_at),
+            None => ("tool".to_string(), None, "{}".to_string(), now),
         };
         if let Some(tool) = self.open_tools.get_mut(&update.tool_call_id) {
             tool.finished = true;
         }
-        let result = tool_result(&update.raw_output, &update.content);
+        let failed = update.status == Some(proto::ToolCallStatus::Failed);
         vec![self.tool_line(
             subtype,
             &update.tool_call_id,
             &name,
+            kind.as_deref(),
             &arguments,
-            Some(&result),
+            Some(&update.raw_output),
+            &update.content,
+            failed,
             started_at,
             Some(now),
         )]
@@ -366,6 +383,477 @@ fn tool_result(raw_output: &Value, content: &Value) -> Value {
     if raw_output.is_null() { content.clone() } else { raw_output.clone() }
 }
 
+/// Which `tool_call` key a headless line uses.
+///
+/// File reads and shell commands take the names from 1.0.100. Every other tool
+/// stays `function`. A renamed first-party tool is recognized by `x.ai/tool` kind.
+#[derive(Clone, Copy)]
+enum ToolBody {
+    Read,
+    Shell,
+    Function,
+}
+
+fn classify_tool(name: &str, kind: Option<&str>) -> ToolBody {
+    match name {
+        "read_file" | "read" | "hashline_read" => ToolBody::Read,
+        "bash" | "run_terminal_cmd" | "run_terminal_command" | "shell" => ToolBody::Shell,
+        _ => match kind {
+            Some("read") => ToolBody::Read,
+            Some("execute") => ToolBody::Shell,
+            _ => ToolBody::Function,
+        },
+    }
+}
+
+fn parsed_arguments(arguments: &str) -> Value {
+    serde_json::from_str(arguments).unwrap_or(Value::Null)
+}
+
+fn first_str<'a>(value: &'a Value, keys: &[&str]) -> Option<&'a str> {
+    keys.iter().find_map(|key| {
+        value
+            .get(*key)
+            .and_then(Value::as_str)
+            .filter(|text| !text.is_empty())
+    })
+}
+
+/// Model-sent `offset` / `limit`, including `0`. Absent when the model did not send the key.
+fn arg_number(value: &Value, key: &str) -> Option<Value> {
+    match value.get(key)? {
+        Value::Number(number) => Some(Value::Number(number.clone())),
+        Value::String(text) => text.parse::<i64>().ok().map(|number| json!(number)),
+        _ => None,
+    }
+}
+
+fn read_args(raw: &Value) -> Value {
+    let mut args = Map::new();
+    if let Some(path) = first_str(raw, &["path", "target_file", "file_path"]) {
+        args.insert("path".into(), json!(path));
+    }
+    if let Some(offset) = arg_number(raw, "offset") {
+        args.insert("offset".into(), offset);
+    }
+    if let Some(limit) = arg_number(raw, "limit") {
+        args.insert("limit".into(), limit);
+    }
+    Value::Object(args)
+}
+
+fn shell_args(raw: &Value) -> Value {
+    let mut args = Map::new();
+    if let Some(command) = first_str(raw, &["command"]) {
+        args.insert("command".into(), json!(command));
+    }
+    if let Some(description) = first_str(raw, &["description"]) {
+        args.insert("description".into(), json!(description));
+    }
+    Value::Object(args)
+}
+
+fn typed_output(raw: &Value) -> Option<ToolOutput> {
+    serde_json::from_value(raw.clone()).ok()
+}
+
+fn function_tool_call(
+    name: &str,
+    arguments: &str,
+    raw_output: Option<&Value>,
+    content: &Value,
+) -> (&'static str, Value) {
+    let mut function = Map::new();
+    function.insert("name".into(), json!(name));
+    function.insert("arguments".into(), json!(arguments));
+    if let Some(raw_output) = raw_output {
+        function.insert("result".into(), tool_result(raw_output, content));
+    }
+    ("function", Value::Object(function))
+}
+
+fn read_tool_call(
+    arguments: &str,
+    raw_output: Option<&Value>,
+    content: &Value,
+    failed: bool,
+) -> (&'static str, Value) {
+    let mut call = Map::new();
+    call.insert("args".into(), read_args(&parsed_arguments(arguments)));
+    if let Some(raw_output) = raw_output {
+        call.insert("result".into(), read_result(raw_output, content, failed));
+    }
+    ("readToolCall", Value::Object(call))
+}
+
+fn shell_tool_call(
+    arguments: &str,
+    raw_output: Option<&Value>,
+    content: &Value,
+    failed: bool,
+) -> (&'static str, Value) {
+    let args = shell_args(&parsed_arguments(arguments));
+    let mut call = Map::new();
+    call.insert("args".into(), args.clone());
+    if let Some(raw_output) = raw_output {
+        call.insert(
+            "result".into(),
+            shell_result(raw_output, content, &args, failed),
+        );
+    }
+    ("shellToolCall", Value::Object(call))
+}
+
+/// `content` is the file text (`raw_output`), not the line-numbered model view.
+/// `totalLines` of 0 and `isEmpty: false` are omitted. An image or PDF-as-images
+/// read has neither `content` nor `path`.
+fn read_result(raw: &Value, content: &Value, failed: bool) -> Value {
+    if let Some(ToolOutput::ReadFile(read)) = typed_output(raw) {
+        return match read {
+            ReadFileOutput::FileContent(file) => read_file_success(&file),
+            ReadFileOutput::ImageContent(_) | ReadFileOutput::PdfPageImages(_) => {
+                json!({"success": {}})
+            }
+            ReadFileOutput::FileNotFound(message)
+            | ReadFileOutput::IsADirectory(message)
+            | ReadFileOutput::PermissionDenied(message)
+            | ReadFileOutput::FileTooLarge(message)
+            | ReadFileOutput::FileReadError(message)
+            | ReadFileOutput::ImageSizeError(message) => read_error(&message),
+        };
+    }
+    if failed {
+        return read_error(&fallback_text(raw, content));
+    }
+    let text = fallback_text(raw, content);
+    if raw.is_string() || !text.is_empty() {
+        return read_text_success(&text);
+    }
+    json!({"success": {}})
+}
+
+fn read_file_success(file: &FileContent) -> Value {
+    let text = if file.raw_output.is_empty() {
+        file.content.clone()
+    } else {
+        file.raw_output.clone()
+    };
+    read_text_success_with_path(
+        &text,
+        file.total_lines,
+        &file.absolute_path.to_string_lossy(),
+    )
+}
+
+fn read_text_success(text: &str) -> Value {
+    read_text_success_with_path(text, 0, "")
+}
+
+fn read_text_success_with_path(text: &str, total_lines: usize, path: &str) -> Value {
+    let mut success = Map::new();
+    success.insert("content".into(), json!(text));
+    if total_lines != 0 {
+        success.insert("totalLines".into(), json!(total_lines));
+    }
+    if text.is_empty() {
+        success.insert("isEmpty".into(), json!(true));
+    }
+    if !path.is_empty() {
+        success.insert("path".into(), json!(path));
+    }
+    json!({"success": Value::Object(success)})
+}
+
+fn read_error(message: &str) -> Value {
+    let mut error = Map::new();
+    if !message.is_empty() {
+        error.insert("errorMessage".into(), json!(message));
+    }
+    json!({"error": Value::Object(error)})
+}
+
+/// Shell `stdout` is the combined output bytes as text. `output_for_prompt`
+/// is the model header (`exit: N`) and is not the stream. Exit `0` and the
+/// `-1` placeholder omit `exitCode`. `isBackground` sits beside success or failure.
+fn shell_result(raw: &Value, content: &Value, args: &Value, failed: bool) -> Value {
+    if let Some(output) = typed_output(raw) {
+        match output {
+            ToolOutput::Bash(bash) => return shell_from_bash(&bash, args),
+            ToolOutput::BackgroundTaskStarted(started) => {
+                return shell_from_background(&started, args);
+            }
+            _ => {}
+        }
+    }
+    let command = first_str(args, &["command"]).unwrap_or("");
+    if failed || is_error_object(raw) {
+        return json!({"spawnError": spawn_error(command, &fallback_text(raw, content))});
+    }
+    text_only_shell(
+        command,
+        &fallback_text(raw, content),
+        raw.is_string() || content_has_text(content),
+    )
+}
+
+fn shell_from_bash(bash: &BashOutput, args: &Value) -> Value {
+    let background = matches!(
+        bash.signal.as_deref(),
+        Some("backgrounded" | "auto_backgrounded")
+    );
+    let abort = shell_abort(bash);
+    let signal = bash
+        .signal
+        .as_deref()
+        .filter(|_| !background)
+        .and_then(posix_signal_label);
+    let success = background || (abort.is_none() && signal.is_none() && bash.exit_code == 0);
+    let mut body = Map::new();
+    let command = if bash.command.is_empty() {
+        first_str(args, &["command"]).unwrap_or("").to_string()
+    } else {
+        bash.command.clone()
+    };
+    insert_nonempty(&mut body, "command", &command);
+    if !background && bash.exit_code != 0 && bash.exit_code != -1 {
+        body.insert("exitCode".into(), json!(bash.exit_code));
+    }
+    if let Some(signal) = signal {
+        body.insert("signal".into(), json!(signal));
+    }
+    let stdout = String::from_utf8_lossy(&bash.output);
+    insert_nonempty(&mut body, "stdout", stdout.as_ref());
+    body.insert("outputTruncated".into(), json!(bash.truncated));
+    body.insert(
+        "outputTotalBytes".into(),
+        json!(bash.total_bytes.to_string()),
+    );
+    if !bash.output_file.is_empty() && (bash.truncated || background) {
+        body.insert(
+            "outputLocation".into(),
+            json!({"filePath": bash.output_file}),
+        );
+    }
+    if let Some(reason) = abort {
+        body.insert("aborted".into(), json!(true));
+        body.insert("abortReason".into(), json!(reason));
+    }
+    let mut result = Map::new();
+    result.insert(
+        if success { "success" } else { "failure" }.into(),
+        Value::Object(body),
+    );
+    result.insert("isBackground".into(), json!(background));
+    Value::Object(result)
+}
+
+fn shell_from_background(started: &BackgroundTaskStarted, args: &Value) -> Value {
+    let mut body = Map::new();
+    let command = if started.command.is_empty() {
+        first_str(args, &["command"]).unwrap_or("").to_string()
+    } else {
+        started.command.clone()
+    };
+    insert_nonempty(&mut body, "command", &command);
+    if !started.output_file.is_empty() {
+        body.insert(
+            "outputLocation".into(),
+            json!({"filePath": started.output_file}),
+        );
+    }
+    if let Some(pid) = started.pid.filter(|pid| *pid != 0) {
+        body.insert("pid".into(), json!(pid));
+    }
+    json!({
+        "success": Value::Object(body),
+        "isBackground": true,
+    })
+}
+
+fn text_only_shell(command: &str, text: &str, known_text: bool) -> Value {
+    let mut body = Map::new();
+    insert_nonempty(&mut body, "command", command);
+    insert_nonempty(&mut body, "stdout", text);
+    if known_text {
+        body.insert("outputTotalBytes".into(), json!(text.len().to_string()));
+    }
+    json!({"success": Value::Object(body)})
+}
+
+fn spawn_error(command: &str, error: &str) -> Value {
+    let mut body = Map::new();
+    insert_nonempty(&mut body, "command", command);
+    insert_nonempty(&mut body, "error", error);
+    Value::Object(body)
+}
+
+fn shell_abort(bash: &BashOutput) -> Option<&'static str> {
+    if matches!(
+        bash.signal.as_deref(),
+        Some("backgrounded" | "auto_backgrounded")
+    ) {
+        return None;
+    }
+    if bash.timed_out || matches!(bash.signal.as_deref(), Some("timeout" | "max_runtime")) {
+        return Some("SHELL_ABORT_REASON_TIMEOUT");
+    }
+    if matches!(bash.signal.as_deref(), Some("cancelled" | "killed")) {
+        return Some("SHELL_ABORT_REASON_USER_ABORT");
+    }
+    None
+}
+
+fn posix_signal_label(raw: &str) -> Option<String> {
+    if let Some(name) = raw
+        .strip_prefix("signal ")
+        .and_then(|rest| rest.trim().parse::<i32>().ok())
+        .and_then(signal_name)
+    {
+        return Some(name.to_string());
+    }
+    signal_name_from_label(raw).map(str::to_string)
+}
+
+fn signal_name(number: i32) -> Option<&'static str> {
+    Some(match number {
+        1 => "SIGHUP",
+        2 => "SIGINT",
+        3 => "SIGQUIT",
+        4 => "SIGILL",
+        5 => "SIGTRAP",
+        6 => "SIGABRT",
+        7 => "SIGBUS",
+        8 => "SIGFPE",
+        9 => "SIGKILL",
+        10 => "SIGUSR1",
+        11 => "SIGSEGV",
+        12 => "SIGUSR2",
+        13 => "SIGPIPE",
+        14 => "SIGALRM",
+        15 => "SIGTERM",
+        16 => "SIGSTKFLT",
+        17 => "SIGCHLD",
+        18 => "SIGCONT",
+        19 => "SIGSTOP",
+        20 => "SIGTSTP",
+        21 => "SIGTTIN",
+        22 => "SIGTTOU",
+        23 => "SIGURG",
+        24 => "SIGXCPU",
+        25 => "SIGXFSZ",
+        26 => "SIGVTALRM",
+        27 => "SIGPROF",
+        28 => "SIGWINCH",
+        29 => "SIGIO",
+        30 => "SIGPWR",
+        31 => "SIGSYS",
+        _ => return None,
+    })
+}
+
+fn signal_name_from_label(raw: &str) -> Option<&'static str> {
+    Some(match raw {
+        "SIGHUP" => "SIGHUP",
+        "SIGINT" => "SIGINT",
+        "SIGQUIT" => "SIGQUIT",
+        "SIGILL" => "SIGILL",
+        "SIGTRAP" => "SIGTRAP",
+        "SIGABRT" => "SIGABRT",
+        "SIGBUS" => "SIGBUS",
+        "SIGFPE" => "SIGFPE",
+        "SIGKILL" => "SIGKILL",
+        "SIGUSR1" => "SIGUSR1",
+        "SIGSEGV" => "SIGSEGV",
+        "SIGUSR2" => "SIGUSR2",
+        "SIGPIPE" => "SIGPIPE",
+        "SIGALRM" => "SIGALRM",
+        "SIGTERM" => "SIGTERM",
+        "SIGSTKFLT" => "SIGSTKFLT",
+        "SIGCHLD" => "SIGCHLD",
+        "SIGCONT" => "SIGCONT",
+        "SIGSTOP" => "SIGSTOP",
+        "SIGTSTP" => "SIGTSTP",
+        "SIGTTIN" => "SIGTTIN",
+        "SIGTTOU" => "SIGTTOU",
+        "SIGURG" => "SIGURG",
+        "SIGXCPU" => "SIGXCPU",
+        "SIGXFSZ" => "SIGXFSZ",
+        "SIGVTALRM" => "SIGVTALRM",
+        "SIGPROF" => "SIGPROF",
+        "SIGWINCH" => "SIGWINCH",
+        "SIGIO" => "SIGIO",
+        "SIGPWR" => "SIGPWR",
+        "SIGSYS" => "SIGSYS",
+        _ => return None,
+    })
+}
+
+fn insert_nonempty(map: &mut Map<String, Value>, key: &str, text: &str) {
+    if !text.is_empty() {
+        map.insert(key.to_string(), json!(text));
+    }
+}
+
+fn is_error_object(raw: &Value) -> bool {
+    let Some(object) = raw.as_object() else {
+        return false;
+    };
+    object.contains_key("error") || object.contains_key("message")
+}
+
+fn fallback_text(raw: &Value, content: &Value) -> String {
+    if let Some(text) = raw.as_str() {
+        return text.to_string();
+    }
+    if let Some(text) = raw
+        .get("message")
+        .and_then(Value::as_str)
+        .filter(|text| !text.is_empty())
+    {
+        return text.to_string();
+    }
+    if let Some(text) = raw
+        .get("error")
+        .and_then(Value::as_str)
+        .filter(|text| !text.is_empty())
+    {
+        return text.to_string();
+    }
+    content_text(content)
+}
+
+fn content_has_text(value: &Value) -> bool {
+    !content_text(value).is_empty()
+}
+
+fn content_text(value: &Value) -> String {
+    let mut out = String::new();
+    collect_text(value, &mut out);
+    out
+}
+
+fn collect_text(value: &Value, out: &mut String) {
+    match value {
+        Value::Object(map) => {
+            if map.get("type").and_then(Value::as_str) == Some("text")
+                && let Some(text) = map.get("text").and_then(Value::as_str)
+            {
+                out.push_str(text);
+                return;
+            }
+            if let Some(inner) = map.get("content") {
+                collect_text(inner, out);
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                collect_text(item, out);
+            }
+        }
+        _ => {}
+    }
+}
+
 fn terminal_subtype(status: Option<proto::ToolCallStatus>) -> Option<&'static str> {
     match status {
         Some(proto::ToolCallStatus::Completed) => Some("completed"),
@@ -422,6 +910,9 @@ mod tests {
     use super::*;
     use crate::headless::OutputFormat;
     use agent_client_protocol as proto;
+    use xai_grok_tools::types::output::{
+        BackgroundTaskStarted, BashOutput, FileContent, ImageContent, ReadFileOutput, ToolOutput,
+    };
 
     fn context(user_texts: Vec<String>, cli_permission_mode: Option<String>, api_key: bool) -> SessionContext {
         SessionContext {
@@ -444,11 +935,23 @@ mod tests {
         reducer
     }
 
+    fn tool_kind_for(name: &str) -> &'static str {
+        match name {
+            "bash" | "run_terminal_cmd" | "run_terminal_command" | "shell" => "execute",
+            "read_file" | "read" | "hashline_read" => "read",
+            _ => "other",
+        }
+    }
+
     fn tool_call(name: &str, raw_input: Value) -> StreamEvent {
+        tool_call_with_kind(name, tool_kind_for(name), raw_input)
+    }
+
+    fn tool_call_with_kind(name: &str, kind: &str, raw_input: Value) -> StreamEvent {
         StreamEvent::ToolCall(super::super::ToolCallEvent {
             tool_call_id: "call-1".into(),
             title: name.into(),
-            tool_kind: Some("read".into()),
+            tool_kind: Some(kind.into()),
             status: Some(proto::ToolCallStatus::InProgress),
             tool_name: name.into(),
             raw_input,
@@ -544,27 +1047,26 @@ mod tests {
         assert_eq!(call["type"], "tool_call");
         assert_eq!(call["subtype"], "started");
         assert_eq!(call["call_id"], "call-1");
-        assert_eq!(call["tool_call"]["function"]["name"], "read_file");
-        assert_eq!(
-            call["tool_call"]["function"]["arguments"],
-            "{\"target_file\":\"note.txt\"}"
+        assert!(call["tool_call"].get("function").is_none(), "{call}");
+        assert_eq!(call["tool_call"]["readToolCall"]["args"]["path"], "note.txt");
+        assert!(
+            call["tool_call"]["readToolCall"].get("result").is_none(),
+            "{call}"
         );
-        assert!(call["tool_call"]["function"].get("result").is_none());
         assert_eq!(call["tool_call"]["startedAtMs"], stamp.to_string());
         assert_eq!(call["timestamp_ms"], stamp);
-        assert_ne!(call["tool_call"]["function"]["name"], "readToolCall");
 
-        let payload = json!({"success": {"type": "ReadFile", "FileContent": {"raw_output": "hello\n"}}});
-        let completed = reducer.reduce(tool_update(proto::ToolCallStatus::Completed, payload.clone()));
+        let payload = file_read_output("1|hello\n", "hello\n", "/repo/note.txt", 1);
+        let completed = reducer.reduce(tool_update(proto::ToolCallStatus::Completed, payload));
         let done = completed.first().expect("completed tool");
         assert_eq!(done["subtype"], "completed");
         assert_eq!(done["call_id"], "call-1");
-        assert_eq!(done["tool_call"]["function"]["name"], "read_file");
-        assert_eq!(
-            done["tool_call"]["function"]["arguments"],
-            "{\"target_file\":\"note.txt\"}"
-        );
-        assert_eq!(done["tool_call"]["function"]["result"], payload);
+        assert_eq!(done["tool_call"]["readToolCall"]["args"]["path"], "note.txt");
+        let success = &done["tool_call"]["readToolCall"]["result"]["success"];
+        assert_eq!(success["content"], "hello\n");
+        assert_eq!(success["totalLines"], 1);
+        assert_eq!(success["path"], "/repo/note.txt");
+        assert!(success.get("isEmpty").is_none(), "{success}");
         let completed_at = done["tool_call"]["completedAtMs"]
             .as_str()
             .expect("completedAtMs string");
@@ -691,14 +1193,311 @@ mod tests {
     #[test]
     fn stream_json_failed_tool_is_not_completed() {
         let mut reducer = opened();
-        let _ = reducer.reduce(tool_call("bash", json!({"command": "false"})));
+        let _ = reducer.reduce(tool_call("grep", json!({"pattern": "x"})));
         let lines = reducer.reduce(tool_update(
             proto::ToolCallStatus::Failed,
             json!({"error": "exit 1"}),
         ));
         let failed = lines.first().expect("failed tool");
         assert_eq!(failed["subtype"], "failed");
-        assert_eq!(failed["tool_call"]["function"]["name"], "bash");
+        assert_eq!(failed["tool_call"]["function"]["name"], "grep");
+        assert_eq!(
+            failed["tool_call"]["function"]["arguments"],
+            "{\"pattern\":\"x\"}"
+        );
         assert_eq!(failed["tool_call"]["function"]["result"]["error"], "exit 1");
+        assert!(failed["tool_call"].get("shellToolCall").is_none(), "{failed}");
+    }
+
+    #[test]
+    fn stream_json_shell_stdout_is_text() {
+        let mut reducer = opened();
+        let started = reducer.reduce(tool_call(
+            "run_terminal_cmd",
+            json!({"command": "ls", "description": "list files", "extra": ""}),
+        ));
+        let call = started.first().expect("started shell");
+        assert_eq!(call["subtype"], "started");
+        assert!(call["tool_call"].get("function").is_none(), "{call}");
+        assert_eq!(
+            call["tool_call"]["shellToolCall"]["args"]["command"], "ls"
+        );
+        assert_eq!(
+            call["tool_call"]["shellToolCall"]["args"]["description"],
+            "list files"
+        );
+        assert!(
+            call["tool_call"]["shellToolCall"]["args"].get("extra").is_none(),
+            "{call}"
+        );
+
+        let completed = reducer.reduce(tool_update(
+            proto::ToolCallStatus::Completed,
+            bash_output("ls", "a.rs\n", 0, false, None, false, "", 5),
+        ));
+        let done = completed.first().expect("completed shell");
+        assert_eq!(done["subtype"], "completed");
+        let result = &done["tool_call"]["shellToolCall"]["result"];
+        let success = &result["success"];
+        assert_eq!(success["command"], "ls");
+        assert_eq!(success["stdout"], "a.rs\n");
+        assert_eq!(success["outputTruncated"], false);
+        assert_eq!(success["outputTotalBytes"], "5");
+        assert!(success.get("exitCode").is_none(), "{success}");
+        assert!(success.get("stderr").is_none(), "{success}");
+        assert!(success.get("signal").is_none(), "{success}");
+        assert_eq!(result["isBackground"], false);
+        assert!(done.get("model_call_id").is_none(), "{done}");
+
+        let mut truncated = opened();
+        let _ = truncated.reduce(tool_call("bash", json!({"command": "yes"})));
+        let lines = truncated.reduce(tool_update(
+            proto::ToolCallStatus::Completed,
+            bash_output("yes", "hi", 0, true, None, false, "/tmp/yes.log", 100),
+        ));
+        let success = &lines.first().expect("truncated")["tool_call"]["shellToolCall"]["result"]["success"];
+        assert_eq!(success["stdout"], "hi");
+        assert_eq!(success["outputTruncated"], true);
+        assert_eq!(success["outputTotalBytes"], "100");
+        assert_eq!(success["outputLocation"]["filePath"], "/tmp/yes.log");
+        assert!(success.get("exitCode").is_none(), "{success}");
+    }
+
+    #[test]
+    fn stream_json_shell_failure_timeout_signal_and_background() {
+        let mut failed = opened();
+        let _ = failed.reduce(tool_call("bash", json!({"command": "false"})));
+        let lines = failed.reduce(tool_update(
+            proto::ToolCallStatus::Completed,
+            bash_output("false", "nope\n", 1, false, None, false, "", 5),
+        ));
+        let done = lines.first().expect("failed shell");
+        assert_eq!(done["subtype"], "completed");
+        let failure = &done["tool_call"]["shellToolCall"]["result"]["failure"];
+        assert_eq!(failure["stdout"], "nope\n");
+        assert_eq!(failure["exitCode"], 1);
+        assert_eq!(
+            done["tool_call"]["shellToolCall"]["result"]["isBackground"],
+            false
+        );
+
+        let mut timed_out = opened();
+        let _ = timed_out.reduce(tool_call("bash", json!({"command": "sleep 9"})));
+        let lines = timed_out.reduce(tool_update(
+            proto::ToolCallStatus::Failed,
+            bash_output("sleep 9", "partial", -1, false, Some("timeout"), true, "", 7),
+        ));
+        let failure = &lines.first().expect("timeout")["tool_call"]["shellToolCall"]["result"]["failure"];
+        assert_eq!(failure["aborted"], true);
+        assert_eq!(failure["abortReason"], "SHELL_ABORT_REASON_TIMEOUT");
+        assert_eq!(failure["stdout"], "partial");
+        assert!(failure.get("exitCode").is_none(), "{failure}");
+        assert!(failure.get("signal").is_none(), "{failure}");
+
+        let mut signalled = opened();
+        let _ = signalled.reduce(tool_call("bash", json!({"command": "sleep 9"})));
+        let lines = signalled.reduce(tool_update(
+            proto::ToolCallStatus::Failed,
+            bash_output("sleep 9", "", -1, false, Some("signal 9"), false, "", 0),
+        ));
+        let failure = &lines.first().expect("signal")["tool_call"]["shellToolCall"]["result"]["failure"];
+        assert_eq!(failure["signal"], "SIGKILL");
+        assert!(failure.get("exitCode").is_none(), "{failure}");
+        assert!(failure.get("stdout").is_none(), "{failure}");
+        assert!(failure.get("aborted").is_none(), "{failure}");
+        assert_eq!(failure["outputTotalBytes"], "0");
+        assert_eq!(failure["outputTruncated"], false);
+
+        let mut oom = opened();
+        let _ = oom.reduce(tool_call("bash", json!({"command": "mem"})));
+        let lines = oom.reduce(tool_update(
+            proto::ToolCallStatus::Failed,
+            bash_output("mem", "", 137, false, Some("oom"), false, "", 0),
+        ));
+        let failure = &lines.first().expect("oom")["tool_call"]["shellToolCall"]["result"]["failure"];
+        assert_eq!(failure["exitCode"], 137);
+        assert!(failure.get("signal").is_none(), "{failure}");
+        assert!(failure.get("oomKill").is_none(), "{failure}");
+
+        let mut cancelled = opened();
+        let _ = cancelled.reduce(tool_call("bash", json!({"command": "sleep 9"})));
+        let lines = cancelled.reduce(tool_update(
+            proto::ToolCallStatus::Failed,
+            bash_output("sleep 9", "", -1, false, Some("cancelled"), false, "", 0),
+        ));
+        let failure = &lines.first().expect("cancel")["tool_call"]["shellToolCall"]["result"]["failure"];
+        assert_eq!(failure["aborted"], true);
+        assert_eq!(failure["abortReason"], "SHELL_ABORT_REASON_USER_ABORT");
+        assert!(failure.get("exitCode").is_none(), "{failure}");
+        assert!(failure.get("signal").is_none(), "{failure}");
+
+        let mut background = opened();
+        let _ = background.reduce(tool_call("bash", json!({"command": "make"})));
+        let lines = background.reduce(tool_update(
+            proto::ToolCallStatus::Completed,
+            background_output("make", "/tmp/make.log", Some(4242)),
+        ));
+        let result = &lines.first().expect("background")["tool_call"]["shellToolCall"]["result"];
+        assert_eq!(result["isBackground"], true);
+        assert_eq!(result["success"]["command"], "make");
+        assert_eq!(result["success"]["outputLocation"]["filePath"], "/tmp/make.log");
+        assert_eq!(result["success"]["pid"], 4242);
+        assert!(result["success"].get("exitCode").is_none(), "{result}");
+        assert!(result.get("spawnError").is_none(), "{result}");
+
+        let mut refused = opened();
+        let _ = refused.reduce(tool_call("bash", json!({"command": "rm -rf /"})));
+        let lines = refused.reduce(tool_update(
+            proto::ToolCallStatus::Failed,
+            json!({"error": "rejected", "message": "command refused"}),
+        ));
+        let spawn = &lines.first().expect("refused")["tool_call"]["shellToolCall"]["result"]["spawnError"];
+        assert_eq!(spawn["command"], "rm -rf /");
+        assert_eq!(spawn["error"], "command refused");
+        assert!(
+            lines.first().expect("refused")["tool_call"]["shellToolCall"]["result"]
+                .get("isBackground")
+                .is_none()
+        );
+
+        let mut renamed = opened();
+        let started = renamed.reduce(tool_call_with_kind(
+            "custom_shell",
+            "execute",
+            json!({"command": "pwd"}),
+        ));
+        assert!(
+            started
+                .first()
+                .expect("renamed")["tool_call"]
+                .get("shellToolCall")
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn stream_json_read_error_image_and_zero_window() {
+        let mut reducer = opened();
+        let started = reducer.reduce(tool_call(
+            "read_file",
+            json!({"target_file": "note.txt", "offset": 0, "limit": 0}),
+        ));
+        let args = &started.first().expect("start")["tool_call"]["readToolCall"]["args"];
+        assert_eq!(args["path"], "note.txt");
+        assert_eq!(args["offset"], 0);
+        assert_eq!(args["limit"], 0);
+
+        let missing = reducer.reduce(tool_update(
+            proto::ToolCallStatus::Failed,
+            serde_json::to_value(ToolOutput::ReadFile(ReadFileOutput::FileNotFound(
+                "Error: note.txt does not exist.".into(),
+            )))
+            .expect("read error json"),
+        ));
+        let done = missing.first().expect("missing file");
+        assert_eq!(done["subtype"], "completed");
+        assert_eq!(
+            done["tool_call"]["readToolCall"]["result"]["error"]["errorMessage"],
+            "Error: note.txt does not exist."
+        );
+        assert!(
+            done["tool_call"]["readToolCall"]["result"].get("success").is_none(),
+            "{done}"
+        );
+
+        let mut image = opened();
+        let _ = image.reduce(tool_call("read", json!({"path": "pic.png"})));
+        let lines = image.reduce(tool_update(
+            proto::ToolCallStatus::Completed,
+            serde_json::to_value(ToolOutput::ReadFile(ReadFileOutput::ImageContent(
+                ImageContent {
+                    data: "aaaa".into(),
+                    mime_type: "image/png".into(),
+                    annotations: None,
+                    uri: Some("file:///tmp/pic.png".into()),
+                    meta: None,
+                },
+            )))
+            .expect("image json"),
+        ));
+        let success = &lines.first().expect("image")["tool_call"]["readToolCall"]["result"]["success"];
+        assert!(success.get("content").is_none(), "{success}");
+        assert!(success.get("path").is_none(), "{success}");
+        assert!(success.get("isEmpty").is_none(), "{success}");
+
+        let mut empty = opened();
+        let _ = empty.reduce(tool_call("hashline_read", json!({"file_path": "empty.txt"})));
+        let lines = empty.reduce(tool_update(
+            proto::ToolCallStatus::Completed,
+            file_read_output("", "", "/repo/empty.txt", 0),
+        ));
+        let success = &lines.first().expect("empty")["tool_call"]["readToolCall"]["result"]["success"];
+        assert_eq!(
+            lines.first().expect("empty")["tool_call"]["readToolCall"]["args"]["path"],
+            "empty.txt"
+        );
+        assert_eq!(success["content"], "");
+        assert_eq!(success["isEmpty"], true);
+        assert_eq!(success["path"], "/repo/empty.txt");
+        assert!(success.get("totalLines").is_none(), "{success}");
+    }
+
+    fn file_read_output(content: &str, raw_output: &str, path: &str, total_lines: usize) -> Value {
+        serde_json::to_value(ToolOutput::ReadFile(ReadFileOutput::FileContent(FileContent {
+            content: content.into(),
+            content_concise: None,
+            absolute_path: std::path::PathBuf::from(path),
+            offset: None,
+            limit: None,
+            raw_output: raw_output.into(),
+            total_lines,
+            extracted_images: Vec::new(),
+        })))
+        .expect("read json")
+    }
+
+    fn bash_output(
+        command: &str,
+        output: &str,
+        exit_code: i32,
+        truncated: bool,
+        signal: Option<&str>,
+        timed_out: bool,
+        output_file: &str,
+        total_bytes: usize,
+    ) -> Value {
+        serde_json::to_value(ToolOutput::Bash(BashOutput {
+            output: output.as_bytes().to_vec(),
+            output_for_prompt: format!("exit: {exit_code}\n{output}"),
+            exit_code,
+            command: command.into(),
+            truncated,
+            signal: signal.map(str::to_string),
+            timed_out,
+            description: None,
+            current_dir: "/repo".into(),
+            output_file: output_file.into(),
+            total_bytes,
+            output_delta: None,
+            was_bare_echo: false,
+        }))
+        .expect("bash json")
+    }
+
+    fn background_output(command: &str, output_file: &str, pid: Option<u32>) -> Value {
+        serde_json::to_value(ToolOutput::BackgroundTaskStarted(
+            BackgroundTaskStarted {
+                task_id: "task-1".into(),
+                task_type: "bash".into(),
+                output_file: output_file.into(),
+                status: "running".into(),
+                command: command.into(),
+                summary: "running".into(),
+                retrieval_hint: String::new(),
+                pre_formatted: None,
+                pid,
+            },
+        ))
+        .expect("background json")
     }
 }

@@ -56,6 +56,16 @@ Never decompile the official `grok` binary and never paste recovered pseudocode 
 
 Append new entries as `D-019`, `D-020`, and so on. Do not renumber.
 
+### D-409 — stream-json names read and shell tool calls
+
+`v100-f01`. A file read is `tool_call.readToolCall` and a shell command is `tool_call.shellToolCall`. Other tools stay `function` with the raw result, and a failed one of those still uses subtype `failed`.
+
+`args.path` is the model's `path`, `target_file`, or `file_path`. `offset` and `limit` are written when the model sent them, `0` included. A completed read uses `FileContent.raw_output` as `content` (that is the file text; `content` on the struct is the line-numbered view). `totalLines` is omitted at `0`. `isEmpty` is written only when that text is empty. `path` is `absolute_path` when it is non-empty. Image and PDF-page reads are `success` with neither `content` nor `path`. A failed read is `result.error.errorMessage` on subtype `completed`.
+
+Shell `stdout` is the combined output bytes as text, not `output_for_prompt`. Exit `0` and the `-1` placeholder omit `exitCode`. `outputTruncated`, `outputTotalBytes` (a decimal string), and `isBackground` are written when the `Bash` result carries them. `outputLocation.filePath` is written when that output was cut short. A `timeout` or `max_runtime` stop, or `timed_out`, is `failure` with `aborted` and `SHELL_ABORT_REASON_TIMEOUT`. `cancelled` or `killed` uses `SHELL_ABORT_REASON_USER_ABORT`. `signal 15` is `SIGTERM`; `oom` omits `signal`. `BackgroundTaskStarted` is `success` with `isBackground` true, the output file, and `pid` when known. A shell that failed before a `Bash` result is `spawnError`.
+
+Wire names `read_file`, `read`, and `hashline_read` are reads. `bash`, `run_terminal_cmd`, `run_terminal_command`, and `shell` are shells. A renamed tool follows `x.ai/tool` kind `read` or `execute`.
+
 ### D-408 — Unsent composer restore has no literal or run-alone options
 
 `v100-x01`. A prompt returned to the composer before the server acknowledges it is `rewind_in_flight_prompt` in `dispatch/turn.rs`. That restore puts the stashed text, chips, images, and cursor back. `InFlightPrompt` stores those fields. `StashedPrompt` stores text, cursor, images, chips, and the image undo stash.
@@ -1840,7 +1850,7 @@ Refresh these numbers at the end of a session.
 
 Catalog rows: 1287. Pending: 237. Skipped: 10. Done: 809. Already: 128. Deferred: 103.
 
-**Next:** `v100-f01`.
+**Next:** `v100-x08`.
 
 ## Waves
 
@@ -2634,7 +2644,7 @@ id | status | wave | kind | flag | covered | note
 - v97-x04 | done | W11 | Bug Fixes |  |  | **`grok -p --show-thinking`** now fails with a clear error instead of silently ignoring the flag.
 - v97-x11 | already | W11 | Bug Fixes |  |  | **`--output-format stream-json`** includes workflow agent output again.
 - v98-x02 | done | W11 | Bug Fixes |  |  | **--stream-partial-output** now refuses early in text/json headless runs with a clear error.
-- v100-f01 | pending | W11 | Features |  |  | **Headless `--output-format stream-json`** writes file reads as `readToolCall` and shell commands as `shellToolCall`, and writes shell output as text.
+- v100-f01 | done | W11 | Features |  |  | **Headless `--output-format stream-json`** writes file reads as `readToolCall` and shell commands as `shellToolCall`, and writes shell output as text.
 - v104-x05 | pending | W11 | Bug Fixes |  |  | **`grok -p <prompt> -c`** in Grok Build 2.0 suggests `--fork-session` when that session is already open in another Grok.
 - v108-x09 | pending | W11 | Bug Fixes |  |  | **Headless runs** use the final turn after a failed prompt for the exit code.
 - v112-x24 | deferred | W11 | Bug Fixes |  |  | **`grok -p`** waits briefly for the team's local plugin-import setting before it decides whether to load local plugins.

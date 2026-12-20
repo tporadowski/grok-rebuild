@@ -267,11 +267,16 @@ The stream opens with `system`/`init`, echoes the prompt as a `user` message, th
 A tool call is two lines. `arguments` is a JSON string. `startedAtMs` and `completedAtMs` are decimal strings. `timestamp_ms` is a number. The assistant text that led into the tool carries the same `timestamp_ms` as the start line. The assistant text after the tool does not. `result` is those assistant texts joined with nothing added between them.
 
 ```json
-{"type":"tool_call","subtype":"started","call_id":"call_1","tool_call":{"function":{"name":"read_file","arguments":"{\"target_file\":\"note.txt\"}"},"startedAtMs":"1700000000000"},"session_id":"abc123","timestamp_ms":1700000000000}
-{"type":"tool_call","subtype":"completed","call_id":"call_1","tool_call":{"function":{"name":"read_file","arguments":"{\"target_file\":\"note.txt\"}","result":{"success":true}},"startedAtMs":"1700000000000","completedAtMs":"1700000000007"},"session_id":"abc123","timestamp_ms":1700000000007}
+{"type":"tool_call","subtype":"started","call_id":"call_1","tool_call":{"readToolCall":{"args":{"path":"note.txt","offset":1,"limit":20}},"startedAtMs":"1700000000000"},"session_id":"abc123","timestamp_ms":1700000000000}
+{"type":"tool_call","subtype":"completed","call_id":"call_1","tool_call":{"readToolCall":{"args":{"path":"note.txt","offset":1,"limit":20},"result":{"success":{"content":"hello\n","totalLines":1,"path":"/repo/note.txt"}}},"startedAtMs":"1700000000000","completedAtMs":"1700000000007"},"session_id":"abc123","timestamp_ms":1700000000007}
+{"type":"tool_call","subtype":"completed","call_id":"call_2","tool_call":{"shellToolCall":{"args":{"command":"ls"},"result":{"success":{"command":"ls","stdout":"a.rs\n","outputTruncated":false,"outputTotalBytes":"5"},"isBackground":false}},"startedAtMs":"1700000000000","completedAtMs":"1700000000007"},"session_id":"abc123","timestamp_ms":1700000000007}
 ```
 
-`function.name` is the tool's own name (`read_file`, `bash`). `function.result` is that tool's raw result. A failed tool uses `subtype` `failed`.
+A file read is `readToolCall`. `args.path` is the file the model named. `offset` and `limit` are present when the model sent them, including `0`. `result.success.content` is the text that was read. `totalLines` is omitted at `0`, and `isEmpty` is written only when that text is empty. `path` is the absolute path when the read returned one. A failed read is `result.error.errorMessage` on subtype `completed`.
+
+A shell command is `shellToolCall`. `stdout` is the command's standard output and standard error as text, in write order. `outputTotalBytes` is a decimal string. A command that exits `0` has no `exitCode`. `isBackground` is `false` when the command ran to the end and `true` when it was moved to the background. A non-zero exit is `result.failure`. A command that was refused or did not start is `result.spawnError`.
+
+Every other tool stays `function`. `function.arguments` is a JSON string. `function.result` is that tool's raw result. A failed tool that is not a read or a shell uses `subtype` `failed`.
 
 - `apiKeySource` is `login` for a signed-in account and `user` for an API key.
 - `permissionMode` is the `--permission-mode` value (`default`, `acceptEdits`, `auto`, `dontAsk`, `bypassPermissions`, `plan`). An unknown value and a run with no flag both report `default`. `--yolo` and `--always-approve` do not change this field.
