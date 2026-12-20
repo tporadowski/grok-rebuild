@@ -1274,59 +1274,67 @@ fn render_no_match_paints_filter_hint() {
     );
 }
 
-/// An offset already on a boundary is returned unchanged.
+/// Wheel and trackpad input arrives as a line count. The list keeps that offset through the next
+/// paint, including when it lands partway through a header or a row.
 #[test]
-fn snap_offset_already_on_boundary_returns_input() {
-    let heights = vec![3u16, 3, 3];
-    assert_eq!(snap_offset_to_line_boundary(0, &heights), 0);
-    assert_eq!(snap_offset_to_line_boundary(3, &heights), 3);
-    assert_eq!(snap_offset_to_line_boundary(6, &heights), 6);
-}
+fn dashboard_scroll_follows_wheel_and_trackpad_lines() {
+    let _guard = crate::theme::cache::pin_theme();
+    let theme = Theme::groknight();
+    let mut row = header_test_row(1, RowState::Working, "alpha-title");
+    row.secondary_line = Some("Responding".to_string());
+    // Tall enough that a short viewport cannot clamp a one-line scroll back to zero.
+    let mut rows = vec![row];
+    rows.extend((2..8).map(|id| header_test_row(id, RowState::Working, "later-row")));
+    let area = Rect::new(0, 0, 60, 6);
 
-/// A sub-row offset (1 or 2 cells into a 3-cell row) snaps DOWN to the row's starting cell.
-/// The topmost visible row always paints from its first cell.
-#[test]
-fn snap_offset_subrow_clips_to_row_start() {
-    let heights = vec![3u16, 3, 3];
-    assert_eq!(snap_offset_to_line_boundary(1, &heights), 0);
-    assert_eq!(snap_offset_to_line_boundary(2, &heights), 0);
-    assert_eq!(snap_offset_to_line_boundary(4, &heights), 3);
-    assert_eq!(snap_offset_to_line_boundary(5, &heights), 3);
-}
+    let paint = |lines: i32| {
+        let mut state = DashboardState::new();
+        state.handle_scroll(lines);
+        let mut buf = Buffer::empty(area);
+        buf.set_style(area, Style::default().bg(theme.bg_base));
+        render_rows(&mut buf, area, &theme, &rows, &mut state);
+        (state.viewport_offset, buf_to_text(&buf))
+    };
 
-/// Headers (2 cells) and rows (3 cells) mix; the helper snaps to whichever item boundary precedes the offset.
-#[test]
-fn snap_offset_mixed_heights() {
-    // [header=2, row=3, row=3]
-    let heights = vec![2u16, 3, 3];
-    // Inside the header (0..2):
-    assert_eq!(snap_offset_to_line_boundary(0, &heights), 0);
-    assert_eq!(snap_offset_to_line_boundary(1, &heights), 0);
-    // At the row 0 start:
-    assert_eq!(snap_offset_to_line_boundary(2, &heights), 2);
-    // Inside row 0 (2..5):
-    assert_eq!(snap_offset_to_line_boundary(3, &heights), 2);
-    assert_eq!(snap_offset_to_line_boundary(4, &heights), 2);
-    // At the row 1 start:
-    assert_eq!(snap_offset_to_line_boundary(5, &heights), 5);
-}
+    let (offset, text) = paint(0);
+    assert_eq!(offset, 0);
+    let lines: Vec<&str> = text.lines().collect();
+    assert!(
+        lines[0].contains("Working"),
+        "unscrolled list starts on the section header, got {text:?}"
+    );
+    assert!(
+        text.contains("alpha-title"),
+        "title must stay on the list, got {text:?}"
+    );
 
-/// Offsets past the last item just stay clamped at the last boundary.
-/// The bounds clamp in `clamp_viewport` prevents this in practice.
-/// `snap_offset_to_line_boundary` must still be safe on its own to keep the contract local.
-#[test]
-fn snap_offset_past_last_item_returns_last_boundary() {
-    let heights = vec![3u16, 3, 3];
-    // Last boundary is at cell 6 (start of row index 2).
-    assert_eq!(snap_offset_to_line_boundary(7, &heights), 6);
-    assert_eq!(snap_offset_to_line_boundary(99, &heights), 6);
-}
+    // One trackpad line scrolls the header label off. Snapping back to the item start would
+    // leave both the offset and the header where they started.
+    let (offset, text) = paint(1);
+    assert_eq!(offset, 1, "a one-line scroll must survive the paint");
+    let lines: Vec<&str> = text.lines().collect();
+    assert!(
+        !lines[0].contains("Working"),
+        "the header label must leave with that line, got {text:?}"
+    );
+    assert!(
+        text.contains("alpha-title"),
+        "the row title stays reachable, got {text:?}"
+    );
 
-/// With empty heights the snap returns 0 regardless of offset.
-#[test]
-fn snap_offset_empty_heights_returns_zero() {
-    assert_eq!(snap_offset_to_line_boundary(0, &[]), 0);
-    assert_eq!(snap_offset_to_line_boundary(5, &[]), 0);
+    // Three lines is one wheel tick: past the 2-cell header and the title, onto the secondary line.
+    // Header cells are 0..2, the title is cell 2, and "Responding" is cell 3.
+    let (offset, text) = paint(3);
+    assert_eq!(offset, 3, "a three-line wheel tick must survive the paint");
+    let lines: Vec<&str> = text.lines().collect();
+    assert!(
+        lines[0].contains("Responding"),
+        "the first visible line is the secondary text, got {text:?}"
+    );
+    assert!(
+        !lines[0].contains("alpha-title"),
+        "the title has scrolled off, got {text:?}"
+    );
 }
 
 /// `popup_rect` takes the FULL bottom area (no horizontal inset, no bottom inset) with only a top inset reserved for the dashboard banner.

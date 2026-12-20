@@ -1104,9 +1104,8 @@ fn render_rows_with_grouping(
         return;
     }
 
-    // Rows are 3 visual cells tall (title, secondary, padding) and headers are 2 cells tall (label, gap)
-    // Viewport scrolling works on cumulative cell offsets so partial rows can't peek out at the top or bottom of the list
-    // The clamp helper still treats one unit as one cell; we just pass cell offsets instead of line indices
+    // Rows are 3 visual cells tall (title, secondary, padding) and headers are 2 cells tall (label, gap).
+    // The viewport offset is in those cells, so a wheel or trackpad line count moves the list by that many lines.
     let lines = build_dashboard_lines(
         rows,
         grouping,
@@ -1168,12 +1167,6 @@ fn render_rows_with_grouping(
         offset
     };
 
-    // Snap the offset DOWN to the nearest line boundary `render_row` paints title and secondary
-    // starting at `rect.y`. A partial clip at the top would show the title (cell 0) where the gap
-    // (cell 2) belongs: the row "sticks" to the top instead of scrolling away.
-    let offset = snap_offset_to_line_boundary(offset, &heights);
-    state.viewport_offset = offset;
-
     let needs_scrollbar = total_cells > viewport_h && area.width >= 4;
     // Overlay the scrollbar on the right edge rather than reserving a column, so showing or hiding it never shifts the row layout
     // Rows always paint at full width; the thumb sits on the trailing margin column
@@ -1216,37 +1209,46 @@ fn render_rows_with_grouping(
                 *slot = Some(bg);
             }
         };
+        // The label lives on the item's first cell. Once that cell has scrolled off, painting it
+        // into the remaining gap is what made a short wheel move look like the row never moved.
+        let label_visible = cell_y >= offset;
         match line {
             DashboardLine::PinnedHeader { count } => {
                 let key = SectionKey::Pinned;
                 let collapsed = state.is_section_collapsed(key);
                 let selected = state.selected_section == Some(key);
                 let hovered = state.hovered_section == Some(key);
-                render_group_header(
-                    buf, line_rect, theme, "Pinned", *count, collapsed, selected, hovered,
-                );
-                mark(&mut line_bg, 0, theme.bg_base);
+                if label_visible {
+                    render_group_header(
+                        buf, line_rect, theme, "Pinned", *count, collapsed, selected, hovered,
+                    );
+                    mark(&mut line_bg, 0, theme.bg_base);
+                }
                 // Full-height hit rect (label and trailing gap): no hover/click dead zone between items
                 state
                     .section_rects
                     .push((key, Rect::new(area.x, y, body_width, render_h)));
             }
             DashboardLine::Divider => {
-                render_divider(buf, line_rect, theme);
-                mark(&mut line_bg, 0, theme.bg_base);
+                if label_visible {
+                    render_divider(buf, line_rect, theme);
+                    mark(&mut line_bg, 0, theme.bg_base);
+                }
             }
             DashboardLine::DirectoryHeader { path, count } => {
-                render_group_header(
-                    buf,
-                    line_rect,
-                    theme,
-                    path.as_ref(),
-                    *count,
-                    false,
-                    false,
-                    false,
-                );
-                mark(&mut line_bg, 0, theme.bg_base);
+                if label_visible {
+                    render_group_header(
+                        buf,
+                        line_rect,
+                        theme,
+                        path.as_ref(),
+                        *count,
+                        false,
+                        false,
+                        false,
+                    );
+                    mark(&mut line_bg, 0, theme.bg_base);
+                }
             }
             DashboardLine::Header { state: rs, count } => {
                 // Headers only paint into the first cell; the trailing gap stays at bg_base
@@ -1254,29 +1256,53 @@ fn render_rows_with_grouping(
                 let collapsed = state.is_section_collapsed(key);
                 let selected = state.selected_section == Some(key);
                 let hovered = state.hovered_section == Some(key);
-                render_group_header(
-                    buf,
-                    line_rect,
-                    theme,
-                    rs.group_label(),
-                    *count,
-                    collapsed,
-                    selected,
-                    hovered,
-                );
-                mark(&mut line_bg, 0, theme.bg_base);
+                if label_visible {
+                    render_group_header(
+                        buf,
+                        line_rect,
+                        theme,
+                        rs.group_label(),
+                        *count,
+                        collapsed,
+                        selected,
+                        hovered,
+                    );
+                    mark(&mut line_bg, 0, theme.bg_base);
+                }
                 // Full-height hit rect (label and trailing gap): no hover/click dead zone between items
                 state
                     .section_rects
                     .push((key, Rect::new(area.x, y, body_width, render_h)));
             }
             DashboardLine::Row(row) => {
-                render_row(buf, line_rect, theme, row, state);
+                let origin_y = area.y as i32 + cell_y as i32 - offset as i32;
+                render_row_scrolled(
+                    buf,
+                    Rect {
+                        x: area.x,
+                        y: area.y,
+                        width: body_width,
+                        height: area.height,
+                    },
+                    origin_y,
+                    h,
+                    theme,
+                    row,
+                    state,
+                );
                 let bg = row_bg(theme, state, row);
-                let content_top = row_content_offset(render_h, row);
-                let content_h = row_content_height(row).min(render_h);
-                for dy in content_top..(content_top + content_h).min(render_h) {
-                    mark(&mut line_bg, dy, bg);
+                let content_top = row_content_offset(h, row);
+                let content_h = row_content_height(row).min(h);
+                let clip_top = offset.saturating_sub(cell_y);
+                for src in content_top..content_top.saturating_add(content_h).min(h) {
+                    let src = usize::from(src);
+                    if src < clip_top {
+                        continue;
+                    }
+                    let dy = (src - clip_top) as u16;
+                    if dy < render_h {
+                        mark(&mut line_bg, dy, bg);
+                    }
                 }
                 // Full-height hit rect (content and spacer lines): no hover/click dead zone between items
                 // The highlight covers the content plus half-cell halos on the neighbouring spacer lines
@@ -1289,16 +1315,18 @@ fn render_rows_with_grouping(
                 state.row_rects.push((row.id.clone(), hit));
             }
             DashboardLine::IdleOverflow { hidden, expanded } => {
-                render_idle_overflow(
-                    buf,
-                    line_rect,
-                    theme,
-                    *hidden,
-                    *expanded,
-                    state.selected_idle_overflow,
-                    state.hovered_idle_overflow,
-                );
-                mark(&mut line_bg, 0, theme.bg_base);
+                if label_visible {
+                    render_idle_overflow(
+                        buf,
+                        line_rect,
+                        theme,
+                        *hidden,
+                        *expanded,
+                        state.selected_idle_overflow,
+                        state.hovered_idle_overflow,
+                    );
+                    mark(&mut line_bg, 0, theme.bg_base);
+                }
                 // Full-height hit rect (label and trailing gap): no hover/click dead zone below the overflow row
                 state.idle_overflow_rect = Some(Rect::new(area.x, y, body_width, render_h));
             }
@@ -1609,20 +1637,64 @@ fn render_scrollbar(
     );
 }
 
-/// Snap a cell-granular viewport offset DOWN to the nearest item-start boundary in `heights`. This
-/// exists because `render_row` paints its content from `rect.y` (title, then secondary) and has no
-/// notion of a partial top clip. Visually the row "sticks" instead of scrolling away.
-fn snap_offset_to_line_boundary(offset: usize, heights: &[u16]) -> usize {
-    let mut cum = 0usize;
-    let mut snapped = 0usize;
-    for &h in heights {
-        if cum > offset {
-            break;
-        }
-        snapped = cum;
-        cum = cum.saturating_add(h as usize);
+/// Paint a row whose first cell may sit above `list`. `render_row` lays the title out from the top
+/// of a full-height rect, so a clipped rect would draw that title into the gap. The scratch buffer
+/// keeps the full layout; only the lines inside `list` are copied across.
+fn render_row_scrolled(
+    buf: &mut Buffer,
+    list: Rect,
+    origin_y: i32,
+    full_h: u16,
+    theme: &Theme,
+    row: &DashboardRow,
+    state: &mut DashboardState,
+) {
+    if list.width == 0 || list.height == 0 || full_h == 0 {
+        return;
     }
-    snapped
+    let mut scratch = Buffer::empty(Rect::new(0, 0, list.width, full_h));
+    scratch.set_style(scratch.area, Style::default().bg(theme.bg_base));
+    let deletes_before = state.row_delete_rects.len();
+    render_row(
+        &mut scratch,
+        Rect::new(0, 0, list.width, full_h),
+        theme,
+        row,
+        state,
+    );
+    let added = state.row_delete_rects.split_off(deletes_before);
+    let view_top = i32::from(list.y);
+    let view_bottom = view_top + i32::from(list.height);
+    for (id, mut rect) in added {
+        let y = origin_y + i32::from(rect.y);
+        let bottom = y + i32::from(rect.height);
+        if bottom <= view_top || y >= view_bottom || y < 0 {
+            continue;
+        }
+        let clipped_y = y.max(view_top);
+        let clipped_bottom = bottom.min(view_bottom);
+        rect.x = rect.x.saturating_add(list.x);
+        rect.y = clipped_y as u16;
+        rect.height = (clipped_bottom - clipped_y) as u16;
+        if rect.height > 0 {
+            state.row_delete_rects.push((id, rect));
+        }
+    }
+    for dy in 0..full_h {
+        let dest_y = origin_y + i32::from(dy);
+        if dest_y < view_top || dest_y >= view_bottom || dest_y > i32::from(u16::MAX) {
+            continue;
+        }
+        let dest_y = dest_y as u16;
+        for x in 0..list.width {
+            let Some(src) = scratch.cell((x, dy)).cloned() else {
+                continue;
+            };
+            if let Some(dst) = buf.cell_mut((list.x.saturating_add(x), dest_y)) {
+                *dst = src;
+            }
+        }
+    }
 }
 
 /// Number of content lines a row renders: the title plus an optional secondary line.

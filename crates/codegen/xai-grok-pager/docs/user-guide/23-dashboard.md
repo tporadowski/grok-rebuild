@@ -65,9 +65,10 @@ creates the agent in a fresh git worktree.
 
 Each row is a top-level agent. Sort by state (Needs input → Working → Idle →
 Inactive → Completed → Failed) so same-state rows sit together, or by working
-directory (`Ctrl+G` toggles). **Inactive** is roster-only sessions owned by
-other pager processes that this process has not loaded — background noise, so
-the section **starts collapsed** (expand with `→` / click).
+directory (`Ctrl+G` toggles). The mouse wheel and trackpad scroll the list by
+the lines they send, including partway through a row. **Inactive** is roster-only
+sessions owned by other pager processes that this process has not loaded —
+background noise, so the section **starts collapsed** (expand with `→` / click).
 
 Pinned rows keep their manual order in both grouping modes. Agent activity
 and recent updates do not move them; `Shift+↑` / `Shift+↓` changes their order.
