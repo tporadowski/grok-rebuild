@@ -1,5 +1,12 @@
 # Changelog
 
+# 1.0.96 — 2026-11-30
+
+## Bug Fixes
+
+- **Subagent activity labels** match the wording shown in the turn status row.
+
+
 # 1.0.95 — 2026-11-30
 
 ## Bug Fixes
