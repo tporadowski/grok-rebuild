@@ -281,6 +281,14 @@ elif ! fetch_binary "$artifact_base" "$binary_tmp"; then
     exit 1
 fi
 
+# A Cursor editor shim runs `cursor-agent`. Take that name only when nothing
+# is there. An existing file or symlink, including a dangling one, stays.
+link_cursor_agent_if_free() { # <dir>
+    if [ ! -e "$1/cursor-agent" ] && [ ! -L "$1/cursor-agent" ]; then
+        ln -s agent "$1/cursor-agent" 2>/dev/null || true
+    fi
+}
+
 if [ "$os" = "windows" ]; then
     mv -f "$binary_tmp" "$binary_path"
     # Symlinks require Developer Mode on Windows; copy instead.
@@ -316,6 +324,7 @@ else
     fi
     ln -sf "$link_target" "$BIN_DIR/grok"
     ln -sf "$link_target" "$BIN_DIR/agent"
+    link_cursor_agent_if_free "$BIN_DIR"
     echo "  Binary linked to $BIN_DIR/grok and $BIN_DIR/agent." >&2
 fi
 
@@ -421,6 +430,7 @@ if [ "$os" != "windows" ] && ! path_has_dir "$BIN_DIR"; then
         if path_has_dir "$candidate" && [ -d "$candidate" ] && [ -w "$candidate" ]; then
             ln -sf "$BIN_DIR/grok" "$candidate/grok"
             ln -sf "$BIN_DIR/agent" "$candidate/agent"
+            link_cursor_agent_if_free "$candidate"
             SYMLINK_CREATED="$candidate"
             echo "  Symlinked $candidate/grok -> $BIN_DIR/grok" >&2
             echo "  Symlinked $candidate/agent -> $BIN_DIR/agent" >&2

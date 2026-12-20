@@ -56,6 +56,10 @@ Never decompile the official `grok` binary and never paste recovered pseudocode 
 
 Append new entries as `D-019`, `D-020`, and so on. Do not renumber.
 
+### D-387 — `install.sh` links `cursor-agent` when the name is free
+
+`v99-f07`. The Grok Build 2.0 installer links `~/.local/bin/cursor-agent` to `agent-host` when that path is neither a file nor a symlink, and skips the link while a Cursor CLI switch owns the command names. This tree ships `install.sh`. That script links `cursor-agent` to `agent` in `~/.grok/bin`, and in the PATH directory where it already links `grok` and `agent`, under the same free-name check. An existing file or symlink stays, including a dangling symlink. `install.ps1` does not create the command. The official unified PowerShell installer does not either.
+
 ### D-386 — `--api-key` and `--auth-token` are accepted and unused
 
 `v99-f05`. Official 1.0.99 hides `--api-key <KEY>` and `--auth-token <TOKEN>`. A missing value is clap's required-value error and exits 2. A value that is empty after trimming prints `grok:` plus the flag in backticks and `got an empty value, so it sets nothing`. Any other value prints one `grok:` line that both flags set nothing because this build has no sign-in that reads them. The command still runs. `--version`, `doctor`, and `help` return before that notice. The flags stay off `XAI_API_KEY` and `GROK_AUTH`.
@@ -1704,7 +1708,7 @@ Refresh these numbers at the end of a session.
 
 Catalog rows: 1287. Pending: 255. Skipped: 10. Done: 799. Already: 124. Deferred: 99.
 
-**Next:** `v99-f07`.
+**Next:** `v99-f08`.
 
 ## Waves
 
@@ -2641,7 +2645,7 @@ id | status | wave | kind | flag | covered | note
 - v99-f03 | done | W2 | Features |  |  | **`grok about`** now shows version, account and system details in text or JSON.
 - v99-f04 | deferred | W2 | Features |  |  | **`grok generate-rule`** now helps create project or user rule files interactively.
 - v99-f05 | done | W2 | Features |  |  | **--api-key** and **--auth-token** flags now work the same as their environment-variable counterparts.
-- v99-f07 | pending | W2 | Features |  |  | **The Grok Build 2.0 installer** creates a `cursor-agent` command when that name is free.
+- v99-f07 | done | W2 | Features |  |  | **The Grok Build 2.0 installer** creates a `cursor-agent` command when that name is free.
 - v99-f08 | pending | W2 | Features |  |  | **The Grok Build 2.0 Windows installer** now includes Git.
 - v99-x08 | deferred | W2 | Bug Fixes |  |  | **`grok cloud send` and `&`** now explain when this session uses a custom model endpoint and cannot start a cloud session.
 - v99-x14 | deferred | W2 | Bug Fixes |  |  | **Remote control requests** now show a clear message when Grok Build cannot control another computer yet.

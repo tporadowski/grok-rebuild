@@ -314,6 +314,126 @@ fn run_shell_rc_case(case: &ShellRcCase) {
 }
 
 #[test]
+fn install_sh_links_cursor_agent_when_the_name_is_free() {
+    let Some(install_sh) = install_sh_path() else {
+        eprintln!("skipping: install.sh not found relative to crate; run under cargo");
+        return;
+    };
+    let platform = host_platform();
+    let fakedir = tempfile::tempdir().unwrap();
+    write_fake_curl(fakedir.path());
+
+    let home = tempfile::tempdir().unwrap();
+    seed_previous_good(home.path(), &platform);
+    assert!(
+        run_installer(&install_sh, home.path(), fakedir.path(), "full", "/bin/bash"),
+        "install.sh should succeed"
+    );
+    let cursor = home.path().join(".grok").join("bin").join("cursor-agent");
+    let target = std::fs::read_link(&cursor).unwrap_or_else(|e| panic!("cursor-agent: {e}"));
+    assert_eq!(target, PathBuf::from("agent"), "{target:?}");
+    let resolved = dunce::canonicalize(&cursor).unwrap_or_else(|e| panic!("dangling: {e}"));
+    let ok = Command::new(&resolved)
+        .arg("--version")
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false);
+    assert!(ok, "cursor-agent must run the installed binary");
+
+    let occupied = tempfile::tempdir().unwrap();
+    seed_previous_good(occupied.path(), &platform);
+    let occupied_bin = occupied.path().join(".grok").join("bin");
+    std::fs::write(occupied_bin.join("cursor-agent"), "keep-me").unwrap();
+    assert!(run_installer(
+        &install_sh,
+        occupied.path(),
+        fakedir.path(),
+        "full",
+        "/bin/bash"
+    ));
+    assert_eq!(
+        std::fs::read_to_string(occupied_bin.join("cursor-agent")).unwrap(),
+        "keep-me"
+    );
+
+    let dangling = tempfile::tempdir().unwrap();
+    seed_previous_good(dangling.path(), &platform);
+    let dangling_link = dangling.path().join(".grok").join("bin").join("cursor-agent");
+    std::os::unix::fs::symlink("/no/such/cursor-agent", &dangling_link).unwrap();
+    assert!(run_installer(
+        &install_sh,
+        dangling.path(),
+        fakedir.path(),
+        "full",
+        "/bin/bash"
+    ));
+    assert_eq!(
+        std::fs::read_link(&dangling_link).unwrap(),
+        PathBuf::from("/no/such/cursor-agent")
+    );
+
+    let on_path = tempfile::tempdir().unwrap();
+    seed_previous_good(on_path.path(), &platform);
+    let local_bin = on_path.path().join(".local").join("bin");
+    std::fs::create_dir_all(&local_bin).unwrap();
+    std::fs::write(local_bin.join("cursor-agent"), "path-keep").unwrap();
+    let path_env = format!(
+        "{}:{}:/usr/bin:/bin",
+        fakedir.path().display(),
+        local_bin.display()
+    );
+    let status = Command::new("/bin/bash")
+        .arg(&install_sh)
+        .arg("0.1.181")
+        .env_clear()
+        .env("HOME", on_path.path())
+        .env("PATH", path_env)
+        .env("SHELL", "/bin/bash")
+        .env("GROK_BIN_DIR", on_path.path().join(".grok").join("bin"))
+        .env("GROK_CHANNEL", "stable")
+        .env("FAKE_MODE", "full")
+        .status()
+        .expect("spawn install.sh");
+    assert!(status.success(), "install with PATH dir should succeed");
+    assert_eq!(
+        std::fs::read_to_string(local_bin.join("cursor-agent")).unwrap(),
+        "path-keep"
+    );
+    let bin_link = on_path.path().join(".grok").join("bin").join("cursor-agent");
+    assert_eq!(
+        std::fs::read_link(&bin_link).unwrap(),
+        PathBuf::from("agent")
+    );
+
+    let fresh_path = tempfile::tempdir().unwrap();
+    seed_previous_good(fresh_path.path(), &platform);
+    let fresh_local = fresh_path.path().join(".local").join("bin");
+    std::fs::create_dir_all(&fresh_local).unwrap();
+    let fresh_path_env = format!(
+        "{}:{}:/usr/bin:/bin",
+        fakedir.path().display(),
+        fresh_local.display()
+    );
+    let status = Command::new("/bin/bash")
+        .arg(&install_sh)
+        .arg("0.1.181")
+        .env_clear()
+        .env("HOME", fresh_path.path())
+        .env("PATH", fresh_path_env)
+        .env("SHELL", "/bin/bash")
+        .env("GROK_BIN_DIR", fresh_path.path().join(".grok").join("bin"))
+        .env("GROK_CHANNEL", "stable")
+        .env("FAKE_MODE", "full")
+        .status()
+        .expect("spawn install.sh");
+    assert!(status.success());
+    assert_eq!(
+        std::fs::read_link(fresh_local.join("cursor-agent")).unwrap(),
+        PathBuf::from("agent")
+    );
+}
+
+#[test]
 fn install_sh_blitz_keeps_grok_runnable_under_corruption() {
     let Some(install_sh) = install_sh_path() else {
         eprintln!("skipping: install.sh not found relative to crate; run under cargo");

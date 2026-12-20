@@ -14,6 +14,8 @@ Install the latest stable release (macOS, Linux, or Windows via Git Bash):
 curl -fsSL https://x.ai/cli/install.sh | bash
 ```
 
+The installer also links `cursor-agent` to `agent` when that name is free.
+
 Install a specific version:
 
 ```bash
