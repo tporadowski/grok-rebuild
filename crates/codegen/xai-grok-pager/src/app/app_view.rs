@@ -801,6 +801,8 @@ pub struct AppView {
     /// Whether the welcome menu currently includes a "Changelog" row (above Quit).
     /// Set during render; the input handler uses it to size the menu and map the extra row to the release-notes action.
     pub welcome_show_changelog_action: bool,
+    /// Ctrl+U offer painted by the last welcome frame. Absent until that line is on screen.
+    pub(crate) welcome_ctrl_u_offer: Option<crate::views::welcome::WelcomeCtrlUOffer>,
     /// Hit-test rect for the import-claude banner on the welcome screen.
     pub welcome_import_banner_rect: Option<ratatui::layout::Rect>,
     /// Last known mouse position (column, row), updated on every Mouse event.
@@ -1598,6 +1600,7 @@ impl AppView {
             welcome_menu_rects: Vec::new(),
             welcome_click_frame: None,
             welcome_show_changelog_action: false,
+            welcome_ctrl_u_offer: None,
             welcome_import_banner_rect: None,
             last_mouse_pos: None,
             last_scroll_pos: None,
@@ -2631,7 +2634,6 @@ impl AppView {
             &self.hidden_announcement_ids,
         )
         .is_some_and(|(owner, _, _)| !crate::views::announcements::is_dismissible(owner));
-        let has_foreign_resume = self.foreign_resume_hint().is_some();
         let sp_loading = crate::views::session_picker::loading_spinner_active(
             self.session_picker_entries.as_deref(),
             self.session_picker_source_filter,
@@ -2709,8 +2711,7 @@ impl AppView {
                     welcome_doc_viewer: &mut self.welcome_doc_viewer,
                     changelog_markdown: &self.changelog_markdown,
                     show_changelog_action: self.welcome_show_changelog_action,
-                    has_pending_update: self.pending_update_version.is_some(),
-                    has_foreign_resume,
+                    ctrl_u_offer: self.welcome_ctrl_u_offer,
                     cwd_has_git_ancestor: self.cwd_has_git_ancestor,
                     welcome_toast: &mut self.welcome_toast,
                     session_picker_grouped: self.session_picker_grouped,
@@ -3447,9 +3448,8 @@ struct WelcomeInputCtx<'a> {
     changelog_markdown: &'a Option<String>,
     /// Whether the welcome menu currently includes a "Changelog" row (above Quit), so index-to-action mapping accounts for it.
     show_changelog_action: bool,
-    has_pending_update: bool,
-    /// A recent foreign session is available to resume when no update is pending.
-    has_foreign_resume: bool,
+    /// Ctrl+U offer from the last painted welcome frame. `None` when that line is not on screen.
+    ctrl_u_offer: Option<crate::views::welcome::WelcomeCtrlUOffer>,
     cwd_has_git_ancestor: bool,
     /// Welcome toast slot. Ctrl+W outside a git repo explains that no worktree was created.
     welcome_toast: &'a mut Option<(String, Instant)>,
@@ -4039,11 +4039,18 @@ fn handle_welcome_input(ev: &Event, ctx: &mut WelcomeInputCtx<'_>) -> InputOutco
             {
                 return InputOutcome::ActionThenForward(Action::LeaveHome);
             }
-            if ctx.has_pending_update && key!('u', CONTROL).matches(key) {
-                return InputOutcome::Action(Action::QuitForUpdate);
-            }
-            if ctx.has_foreign_resume && key!('u', CONTROL).matches(key) {
-                return InputOutcome::Action(Action::ResumeForeignSession);
+            match ctx.ctrl_u_offer {
+                Some(crate::views::welcome::WelcomeCtrlUOffer::Update)
+                    if key!('u', CONTROL).matches(key) =>
+                {
+                    return InputOutcome::Action(Action::QuitForUpdate);
+                }
+                Some(crate::views::welcome::WelcomeCtrlUOffer::ForeignResume)
+                    if key!('u', CONTROL).matches(key) =>
+                {
+                    return InputOutcome::Action(Action::ResumeForeignSession);
+                }
+                _ => {}
             }
             if ctx.has_claude_import && key!('i', CONTROL).matches(key) {
                 return InputOutcome::Action(Action::ImportClaudeSettings);
@@ -5003,6 +5010,7 @@ impl AppView {
                             );
                             self.welcome_menu_rects = result.menu_rects;
                             self.welcome_show_changelog_action = result.changelog_action_present;
+                            self.welcome_ctrl_u_offer = result.ctrl_u_offer;
                             if let Some(mut frame) = welcome_frame {
                                 frame.show_changelog = self.welcome_show_changelog_action;
                                 self.welcome_click_frame = Some(frame);

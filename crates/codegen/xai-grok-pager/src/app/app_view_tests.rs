@@ -235,6 +235,7 @@ pub(crate) fn test_app() -> AppView {
         welcome_menu_rects: Vec::new(),
         welcome_click_frame: None,
         welcome_show_changelog_action: false,
+        welcome_ctrl_u_offer: None,
         welcome_import_banner_rect: None,
         last_mouse_pos: None,
         last_scroll_pos: None,
@@ -2622,8 +2623,33 @@ fn welcome_ctrl_q_requires_confirmation() {
         KeyShortcut::from(KeyEvent::new(KeyCode::Char('q'), KeyModifiers::CONTROL))
     );
 }
+fn terminal_at(width: u16, height: u16) -> (crate::app::PagerTerminal, std::sync::mpsc::Receiver<crate::render::draw::WriterPayload>) {
+    use crate::render::draw::{TermWriter, WriterSync};
+    use ratatui::backend::CrosstermBackend;
+    use ratatui::layout::Rect;
+    use ratatui::{TerminalOptions, Viewport};
+    let (frame_tx, frame_rx) = std::sync::mpsc::channel();
+    let writer = TermWriter::new(frame_tx, WriterSync::new()).expect("single test writer");
+    let terminal = xai_ratatui_inline::Terminal::with_options(
+        CrosstermBackend::new(writer),
+        TerminalOptions {
+            viewport: Viewport::Fixed(Rect::new(0, 0, width, height)),
+        },
+    )
+    .expect("channel-backed terminal requires no tty");
+    (terminal, frame_rx)
+}
+
+fn ctrl_u_resumes(outcome: &InputOutcome) -> bool {
+    matches!(outcome, InputOutcome::Action(Action::ResumeForeignSession))
+}
+
+fn ctrl_u_updates(outcome: &InputOutcome) -> bool {
+    matches!(outcome, InputOutcome::Action(Action::QuitForUpdate))
+}
+
 #[test]
-fn welcome_ctrl_u_update_keeps_priority_over_foreign_resume() {
+fn welcome_ctrl_u_acts_only_when_the_offer_line_is_visible() {
     let mut app = test_app();
     app.foreign_session_compat = xai_grok_foreign_sessions::EnabledForeignSessionSources {
         cursor: true,
@@ -2652,15 +2678,54 @@ fn welcome_ctrl_u_update_keeps_priority_over_foreign_resume() {
         }),
     );
     let key = key_event(KeyCode::Char('u'), KeyModifiers::CONTROL);
-    assert!(matches!(
-        app.handle_input(&key),
-        InputOutcome::Action(Action::ResumeForeignSession)
-    ));
+    let before_paint = app.handle_input(&key);
+    assert!(
+        !ctrl_u_resumes(&before_paint) && !ctrl_u_updates(&before_paint),
+        "Ctrl+U does nothing until the offer line is painted, got {before_paint:?}"
+    );
+
+    let (mut terminal, _frames) = terminal_at(100, 40);
+    app.draw(&mut terminal);
+    assert_eq!(
+        app.welcome_ctrl_u_offer,
+        Some(crate::views::welcome::WelcomeCtrlUOffer::ForeignResume)
+    );
+    assert!(
+        ctrl_u_resumes(&app.handle_input(&key)),
+        "a visible resume line resumes"
+    );
+
     app.pending_update_version = Some("9.9.9".into());
-    assert!(matches!(
-        app.handle_input(&key),
-        InputOutcome::Action(Action::QuitForUpdate)
-    ));
+    app.draw(&mut terminal);
+    assert_eq!(
+        app.welcome_ctrl_u_offer,
+        Some(crate::views::welcome::WelcomeCtrlUOffer::Update)
+    );
+    assert!(
+        ctrl_u_updates(&app.handle_input(&key)),
+        "a visible update line restarts, ahead of the resume line"
+    );
+
+    app.pending_update_version = None;
+    app.privacy_notice_rollout = true;
+    app.draw(&mut terminal);
+    assert_eq!(app.welcome_ctrl_u_offer, None);
+    let hidden_by_banner = app.handle_input(&key);
+    assert!(
+        !ctrl_u_resumes(&hidden_by_banner),
+        "the privacy banner hides the resume line, got {hidden_by_banner:?}"
+    );
+
+    app.privacy_notice_rollout = false;
+    app.pending_update_version = Some("9.9.9".into());
+    let (mut tiny, _frames) = terminal_at(80, 2);
+    app.draw(&mut tiny);
+    assert_eq!(app.welcome_ctrl_u_offer, None);
+    let hidden_on_short = app.handle_input(&key);
+    assert!(
+        !ctrl_u_updates(&hidden_on_short),
+        "a two-row welcome does not offer Ctrl+U, got {hidden_on_short:?}"
+    );
 }
 #[test]
 fn minimal_ctrl_e_moves_to_end_of_line_while_editing_a_draft() {

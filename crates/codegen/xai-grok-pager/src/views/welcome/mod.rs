@@ -125,6 +125,15 @@ pub enum WelcomePromptFocus {
     Focused,
 }
 
+/// Which Ctrl+U offer the last welcome frame actually painted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WelcomeCtrlUOffer {
+    /// The update line ("press Ctrl+U to restart") is on screen.
+    Update,
+    /// The foreign-session resume line is on screen.
+    ForeignResume,
+}
+
 /// Result of rendering the welcome screen.
 #[derive(Default)]
 pub struct WelcomeRenderResult {
@@ -170,6 +179,8 @@ pub struct WelcomeRenderResult {
     /// Hit-test rects for the chat workspace-mode segmented control.
     #[cfg(feature = "local-workspace")]
     pub workspace_mode_rects: WorkspaceModeHitRects,
+    /// Set only when the painted tip row still contains the `Ctrl+U` offer.
+    pub ctrl_u_offer: Option<WelcomeCtrlUOffer>,
 }
 
 use hero_box::HERO_BOX_MIN_WIDTH;
@@ -2169,6 +2180,7 @@ fn render_welcome_done(
     let mut privacy_banner_opt_out_rect: Option<Rect> = None;
     let mut privacy_banner_terms_rect: Option<Rect> = None;
     let mut privacy_banner_policy_rect: Option<Rect> = None;
+    let mut ctrl_u_offer: Option<WelcomeCtrlUOffer> = None;
     let (cursor_pos, post_flush_escapes) = if show_picker {
         (None, None)
     } else if !p.has_access {
@@ -2337,9 +2349,13 @@ fn render_welcome_done(
                 ),
             ]);
             // Same one-column inset as "Tip:" so the notice lines up with the other rows above the prompt.
+            let text_area = crate::tips::render::hint_text_area(tip_inset);
             Paragraph::new(line)
                 .style(Style::default().bg(theme.bg_base))
-                .render(crate::tips::render::hint_text_area(tip_inset), buf);
+                .render(text_area, buf);
+            if rect_contains_text(buf, text_area, "Ctrl+U") {
+                ctrl_u_offer = Some(WelcomeCtrlUOffer::Update);
+            }
         }
 
         // Recent foreign session: offer a one-click resume in the tip area (only when no update is pending; the update shares Ctrl+U and wins)
@@ -2380,6 +2396,9 @@ fn render_welcome_done(
             Paragraph::new(line)
                 .style(Style::default().bg(theme.bg_base))
                 .render(tip_inset, buf);
+            if rect_contains_text(buf, tip_inset, "Ctrl+U") {
+                ctrl_u_offer = Some(WelcomeCtrlUOffer::ForeignResume);
+            }
         }
 
         let warning = p.credit_balance.and_then(|bal| {
@@ -2458,7 +2477,24 @@ fn render_welcome_done(
         privacy_banner_policy_rect,
         #[cfg(feature = "local-workspace")]
         workspace_mode_rects,
+        ctrl_u_offer,
     }
+}
+
+/// True when `needle` was painted inside `area` (a clipped wrap leaves it out).
+fn rect_contains_text(buf: &Buffer, area: Rect, needle: &str) -> bool {
+    if area.width == 0 || area.height == 0 || needle.is_empty() {
+        return false;
+    }
+    let mut flat = String::new();
+    for y in area.y..area.y.saturating_add(area.height) {
+        for x in area.x..area.x.saturating_add(area.width) {
+            if let Some(cell) = buf.cell((x, y)) {
+                flat.push_str(cell.symbol());
+            }
+        }
+    }
+    flat.contains(needle)
 }
 
 pub(crate) fn render_session_picker_body(
@@ -3487,6 +3523,79 @@ mod tests {
             assert!(text.contains("2m ago"), "{text}");
             assert!(text.contains("Ctrl+U"), "{text}");
         }
+    }
+
+    fn render_offer(params: &WelcomeRenderParams<'_>, area: Rect) -> (Option<WelcomeCtrlUOffer>, String) {
+        let mut buf = Buffer::empty(area);
+        let mut prompt = PromptWidget::new();
+        let mut picker = PickerState::default();
+        let result = render_welcome(area, &mut buf, params, &mut prompt, &mut picker);
+        (result.ctrl_u_offer, buffer_text(&buf))
+    }
+
+    fn cursor_hint() -> xai_grok_foreign_sessions::RecentForeignSession {
+        xai_grok_foreign_sessions::RecentForeignSession {
+            tool: xai_grok_foreign_sessions::ForeignSessionTool::Cursor,
+            native_id: "cursor-session".into(),
+            age: std::time::Duration::from_secs(30),
+        }
+    }
+
+    /// Ctrl+U is offered only when that shortcut is actually painted.
+    #[test]
+    fn ctrl_u_offer_follows_the_painted_line() {
+        let auth = AuthState::Done;
+        let trust = TrustState::Done;
+        let hint = cursor_hint();
+        let tall = Rect::new(0, 0, 100, 40);
+
+        let mut foreign = render_params(&auth, &trust, None);
+        foreign.foreign_resume_hint = Some(&hint);
+        let (offer, text) = render_offer(&foreign, tall);
+        assert_eq!(offer, Some(WelcomeCtrlUOffer::ForeignResume));
+        assert!(text.contains("Ctrl+U"), "{text}");
+        assert!(text.contains("Coming from"), "{text}");
+
+        let mut update = render_params(&auth, &trust, None);
+        update.pending_update_version = Some("9.9.9");
+        update.foreign_resume_hint = Some(&hint);
+        let (offer, text) = render_offer(&update, tall);
+        assert_eq!(offer, Some(WelcomeCtrlUOffer::Update));
+        assert!(text.contains("Update:"), "{text}");
+        assert!(text.contains("Ctrl+U"), "{text}");
+        assert!(
+            !text.contains("Coming from"),
+            "the update line replaces the resume line, got {text}"
+        );
+
+        let mut banner = render_params(&auth, &trust, None);
+        banner.foreign_resume_hint = Some(&hint);
+        banner.privacy_banner = true;
+        let (offer, text) = render_offer(&banner, tall);
+        assert_eq!(offer, None);
+        assert!(
+            !text.contains("Coming from"),
+            "the privacy banner hides the resume line, got {text}"
+        );
+        assert!(!text.contains("Ctrl+U"), "{text}");
+
+        let mut tiny = render_params(&auth, &trust, None);
+        tiny.pending_update_version = Some("9.9.9");
+        let (offer, text) = render_offer(&tiny, Rect::new(0, 0, 80, 2));
+        assert_eq!(offer, None);
+        assert!(
+            !text.contains("Ctrl+U"),
+            "a two-row welcome does not paint the update line, got {text}"
+        );
+
+        let mut narrow = render_params(&auth, &trust, None);
+        narrow.foreign_resume_hint = Some(&hint);
+        let (offer, text) = render_offer(&narrow, Rect::new(0, 0, 36, 40));
+        assert_eq!(offer, None, "{text}");
+        assert!(
+            !text.contains("Ctrl+U"),
+            "a narrow tip clips the shortcut, got {text}"
+        );
     }
 
     #[test]

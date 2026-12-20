@@ -234,6 +234,7 @@ fn test_app() -> AppView {
         welcome_menu_rects: Vec::new(),
         welcome_click_frame: None,
         welcome_show_changelog_action: false,
+        welcome_ctrl_u_offer: None,
         welcome_import_banner_rect: None,
         last_mouse_pos: None,
         last_scroll_pos: None,

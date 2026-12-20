@@ -1600,7 +1600,7 @@ Refresh these numbers at the end of a session.
 
 Catalog rows: 1287. Pending: 297. Skipped: 10. Done: 759. Already: 122. Deferred: 99.
 
-**Next:** `v95-x08`.
+**Next:** `v95-x06`.
 
 ## Waves
 
@@ -2636,7 +2636,7 @@ id | status | wave | kind | flag | covered | note
 - v91-x03 | done | W9 | Bug Fixes |  |  | **Mouse wheel** in Konsole now scrolls three lines per notch, as in Konsole itself.
 - v93-x06 | done | W9 | Bug Fixes |  |  | **Queued follow-up messages** now send after one second even when Enter is pressed repeatedly.
 - v94-x03 | done | W9 | Bug Fixes |  |  | **Queued follow-up messages** now send as soon as you press Enter, without the one-second wait.
-- v95-x08 | pending | W9 | Bug Fixes |  |  | **Ctrl+U** on the welcome screen now acts only when the line that offers it is visible.
+- v95-x08 | done | W9 | Bug Fixes |  |  | **Ctrl+U** on the welcome screen now acts only when the line that offers it is visible.
 - v99-f02 | pending | W9 | Features |  |  | **Long messages waiting for a subagent** now appear in full in the queue.
 - v99-x12 | deferred | W9 | Bug Fixes |  |  | **Cancelled `&` sends** with queued messages no longer restore the send text to the prompt.
 - v100-x01 | pending | W9 | Bug Fixes |  |  | **A prompt returned to the composer unsent** keeps its literal and run-alone options on the next send.
