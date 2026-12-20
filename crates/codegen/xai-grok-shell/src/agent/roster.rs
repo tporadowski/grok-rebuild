@@ -103,6 +103,16 @@ pub(crate) fn merge_roster(
     mut entries: Vec<RosterEntry>,
     summaries: Vec<Summary>,
 ) -> Vec<RosterEntry> {
+    let referenced_parents: std::collections::HashSet<String> = summaries
+        .iter()
+        .filter_map(|summary| {
+            summary
+                .parent_session_id
+                .as_deref()
+                .filter(|id| !id.is_empty())
+                .map(str::to_owned)
+        })
+        .collect();
     let excluded_ids: std::collections::HashSet<String> = summaries
         .iter()
         .filter(|summary| summary.is_hidden() || summary.is_headless())
@@ -132,21 +142,29 @@ pub(crate) fn merge_roster(
     }
 
     // Remaining summaries have no resident row: emit them as dormant.
-    entries.extend(by_id.into_values().map(|summary| RosterEntry {
-        session_id: summary.info.id.0.to_string(),
-        title: summary.display_title_opt(),
-        cwd: summary.info.cwd.clone(),
-        is_worktree: summary.session_kind.as_deref() == Some("worktree")
-            || summary.source_workspace_dir.is_some(),
-        session_kind: None,
-        model_id: Some(summary.current_model_id.0.to_string()),
-        reasoning_effort: summary.reasoning_effort,
-        yolo: false,
-        activity: RosterActivity::Dormant,
-        last_turn_summary: summary.last_turn_summary.clone(),
-        resident: false,
-        last_change_unix_ms: summary.last_change_unix_ms(),
-        origin: RosterOrigin::Local,
+    entries.extend(by_id.into_values().map(|summary| {
+        let session_id = summary.info.id.0.to_string();
+        let title = summary.display_title_opt().or_else(|| {
+            referenced_parents
+                .contains(&session_id)
+                .then(|| crate::session::merge::fork_source_label(&session_id))
+        });
+        RosterEntry {
+            session_id,
+            title,
+            cwd: summary.info.cwd.clone(),
+            is_worktree: summary.session_kind.as_deref() == Some("worktree")
+                || summary.source_workspace_dir.is_some(),
+            session_kind: None,
+            model_id: Some(summary.current_model_id.0.to_string()),
+            reasoning_effort: summary.reasoning_effort,
+            yolo: false,
+            activity: RosterActivity::Dormant,
+            last_turn_summary: summary.last_turn_summary.clone(),
+            resident: false,
+            last_change_unix_ms: summary.last_change_unix_ms(),
+            origin: RosterOrigin::Local,
+        }
     }));
 
     // Most-recently-changed first.
@@ -209,6 +227,24 @@ mod merge_roster_tests {
         assert!(row.resident);
         assert_eq!(row.cwd, "/live/a", "live cwd is preserved");
         assert_eq!(row.activity, RosterActivity::Idle);
+    }
+
+    #[test]
+    fn dormant_fork_source_without_a_title_uses_the_new_session_label() {
+        let mut parent = summary("parent01", None, 1_000);
+        parent.num_messages = 0;
+        parent.session_summary.clear();
+        let mut child = summary("childfork", Some("Forked copy"), 2_000);
+        child.parent_session_id = Some("parent01".into());
+        child.session_kind = Some("fork".into());
+        let out = merge_roster(Vec::new(), vec![parent, child]);
+        let source = out
+            .iter()
+            .find(|entry| entry.session_id == "parent01")
+            .expect("fork source");
+        assert_eq!(source.title.as_deref(), Some("New session #parent01"));
+        assert_eq!(source.activity, RosterActivity::Dormant);
+        assert!(!source.resident);
     }
 
     #[test]

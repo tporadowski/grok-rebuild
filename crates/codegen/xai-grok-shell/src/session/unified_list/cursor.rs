@@ -237,6 +237,7 @@ mod tests {
             last_turn_summary: None,
             last_recap: None,
             session_kind: None,
+            parent_session_id: None,
         };
         merged_session_to_row(m, facet_registry())
     }

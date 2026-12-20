@@ -1414,6 +1414,75 @@ async fn list_sessions_recent_returns_most_recent_by_mtime() {
     assert_eq!(recent.get(1).map(|s| &s.info.id), Some(&acp::SessionId::new("mid")));
 }
 #[tokio::test]
+async fn list_sessions_recent_keeps_fork_source_past_the_read_window() {
+    let tmp = TempDir::new().unwrap();
+    let cwd = crate::util::grok_home::encode_cwd_dirname("/workspace");
+    let now = chrono::Utc::now();
+    let parent_dir = write_test_summary(
+        tmp.path(),
+        &cwd,
+        "parent01",
+        now - chrono::Duration::days(40),
+        None,
+        None,
+        None,
+    );
+    set_mtime(
+        &parent_dir.join("summary.json"),
+        now - chrono::Duration::days(40),
+    );
+    let child_dir = write_test_summary(
+        tmp.path(),
+        &cwd,
+        "childfork",
+        now,
+        None,
+        None,
+        Some("fork"),
+    );
+    let child_path = child_dir.join("summary.json");
+    let mut child: Summary = serde_json::from_slice(&std::fs::read(&child_path).unwrap()).unwrap();
+    child.parent_session_id = Some("parent01".into());
+    std::fs::write(&child_path, serde_json::to_vec_pretty(&child).unwrap()).unwrap();
+    set_mtime(&child_path, now);
+    let adapter = JsonlStorageAdapter::with_root(tmp.path().to_path_buf());
+    let recent = adapter.list_sessions_recent(1).await.unwrap();
+    let ids: Vec<&str> = recent.iter().map(|s| s.info.id.0.as_ref()).collect();
+    assert!(
+        ids.contains(&"childfork") && ids.contains(&"parent01"),
+        "fork source missing after the recent window: {ids:?}"
+    );
+}
+#[tokio::test]
+async fn list_sessions_recent_skips_a_hidden_fork_source() {
+    let tmp = TempDir::new().unwrap();
+    let cwd = crate::util::grok_home::encode_cwd_dirname("/workspace");
+    let now = chrono::Utc::now();
+    let parent_dir = write_test_summary(
+        tmp.path(),
+        &cwd,
+        "hidden-parent",
+        now - chrono::Duration::hours(2),
+        None,
+        Some(true),
+        None,
+    );
+    set_mtime(
+        &parent_dir.join("summary.json"),
+        now - chrono::Duration::hours(2),
+    );
+    let child_dir = write_test_summary(tmp.path(), &cwd, "childfork", now, None, None, Some("fork"));
+    let child_path = child_dir.join("summary.json");
+    let mut child: Summary = serde_json::from_slice(&std::fs::read(&child_path).unwrap()).unwrap();
+    child.parent_session_id = Some("hidden-parent".into());
+    std::fs::write(&child_path, serde_json::to_vec_pretty(&child).unwrap()).unwrap();
+    set_mtime(&child_path, now);
+    let adapter = JsonlStorageAdapter::with_root(tmp.path().to_path_buf());
+    let recent = adapter.list_sessions_recent(1).await.unwrap();
+    let ids: Vec<&str> = recent.iter().map(|s| s.info.id.0.as_ref()).collect();
+    assert_eq!(ids, ["childfork"]);
+}
+#[tokio::test]
 async fn list_sessions_recent_excludes_hidden_sessions() {
     let tmp = TempDir::new().unwrap();
     let cwd = crate::util::grok_home::encode_cwd_dirname("/workspace");

@@ -5,7 +5,7 @@
 //! Sorts by the same key the picker UI displays (`last_active_at` falling back to `updated_at`) descending.
 
 use std::cmp::Reverse;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::time::Duration;
 
@@ -63,6 +63,15 @@ pub struct MergedSession {
     pub last_recap: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub session_kind: Option<String>,
+    /// Session this row was `/fork`ed from. The dashboard keeps that source after a restart.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_session_id: Option<String>,
+}
+
+/// Same words as a live untitled dashboard row (`New session #` plus the first 8 id characters).
+pub(crate) fn fork_source_label(session_id: &str) -> String {
+    let short: String = session_id.chars().take(8).collect();
+    format!("New session #{short}")
 }
 
 use crate::session::visibility::HeadlessPolicy;
@@ -269,6 +278,12 @@ pub(crate) async fn fetch_lanes(
     // This runs after the uuid promotion so a pasted headless id still obeys the page's policy
     let rows_dropped_by_policy =
         crate::session::visibility::retain_session_lanes(&mut local, &mut remote, headless);
+    // A `/fork` does not touch the source session. Pull that source in when the cwd lane missed it.
+    let sessions_root = crate::util::grok_home::grok_home().join("sessions");
+    local.extend(crate::session::persistence::fork_sources_missing_from(
+        &sessions_root,
+        &local,
+    ));
     SessionLanes {
         local,
         remote,
@@ -343,6 +358,7 @@ pub(crate) fn merge_with_preference(
                 last_turn_summary: s.last_turn_summary,
                 last_recap: s.last_recap,
                 session_kind: s.session_kind,
+                parent_session_id: nonempty_parent(s.parent_session_id),
             },
         );
     }
@@ -401,6 +417,7 @@ pub(crate) fn merge_with_preference(
                 last_turn_summary: local.last_turn_summary,
                 last_recap: local.last_recap,
                 session_kind: local.session_kind,
+                parent_session_id: local.parent_session_id,
             },
         );
     }
@@ -422,10 +439,56 @@ pub(crate) fn merge_with_preference(
             s.session_id.clone(),
         )
     });
-    // Dedup empty sessions BEFORE truncating so the final list has `limit` entries.
+    // Dedup empty sessions BEFORE truncating so the page has `limit` entries.
+    // A `/fork` does not refresh its source, so that source is appended when the page would cut it.
     dedup_empty_sessions(&mut merged);
-    merged.truncate(limit);
-    merged
+    let mut page = Vec::with_capacity(limit.min(merged.len()));
+    let mut rest = Vec::new();
+    for session in merged {
+        if page.len() < limit {
+            page.push(session);
+        } else {
+            rest.push(session);
+        }
+    }
+    let wanted = referenced_parent_ids(&page);
+    if !wanted.is_empty() {
+        page.extend(
+            rest.into_iter()
+                .filter(|session| wanted.contains(&session.session_id)),
+        );
+    }
+    apply_fork_source_labels(&mut page);
+    page
+}
+
+fn referenced_parent_ids(sessions: &[MergedSession]) -> HashSet<String> {
+    sessions
+        .iter()
+        .filter_map(|session| {
+            session
+                .parent_session_id
+                .as_deref()
+                .filter(|id| !id.is_empty())
+                .map(str::to_owned)
+        })
+        .collect()
+}
+
+fn nonempty_parent(id: Option<String>) -> Option<String> {
+    id.filter(|id| !id.is_empty())
+}
+
+fn apply_fork_source_labels(sessions: &mut [MergedSession]) {
+    let wanted = referenced_parent_ids(sessions);
+    if wanted.is_empty() {
+        return;
+    }
+    for session in sessions {
+        if session.summary.trim().is_empty() && wanted.contains(&session.session_id) {
+            session.summary = fork_source_label(&session.session_id);
+        }
+    }
 }
 
 /// Mirrors the key the session picker UI displays (`last_active_at`, falling back to `updated_at`) so the "time ago" column matches the sort order.
@@ -441,7 +504,10 @@ fn effective_sort_time(s: &MergedSession) -> Option<chrono::DateTime<chrono::Fix
 /// Drop unused optimistic-home husks (TUI open, never sent). Named empties
 /// (`/rename` before send) and explicit worktree/fork sessions stay visible.
 fn dedup_empty_sessions(sessions: &mut Vec<MergedSession>) {
-    sessions.retain(|s| !is_unnamed_empty_session(s));
+    let wanted = referenced_parent_ids(sessions);
+    sessions.retain(|session| {
+        wanted.contains(&session.session_id) || !is_unnamed_empty_session(session)
+    });
 }
 
 fn is_unnamed_empty_session(s: &MergedSession) -> bool {
@@ -1482,6 +1548,50 @@ mod tests {
         assert_eq!(first(&merged).summary, "Kubernetes deployment fix");
     }
 
+    #[test]
+    fn merge_keeps_fork_source_past_the_page_limit() {
+        let parent = make_summary("parent-id", "Original session", "2020-01-01T00:00:00Z");
+        let mut child = make_summary("child-id", "Forked copy", "2026-11-30T00:00:00Z");
+        child.parent_session_id = Some("parent-id".into());
+        child.session_kind = Some("fork".into());
+        let ancient = make_summary("ancient-id", "Ancient", "2019-01-01T00:00:00Z");
+        let merged = merge(Vec::new(), vec![ancient, parent, child], None, &[], 1);
+        let ids: Vec<&str> = merged.iter().map(|session| session.session_id.as_str()).collect();
+        assert!(
+            ids.contains(&"child-id") && ids.contains(&"parent-id"),
+            "fork source missing from the page: {ids:?}"
+        );
+        assert!(
+            !ids.contains(&"ancient-id"),
+            "an old session that is not a fork source stays off the page: {ids:?}"
+        );
+        let source = merged
+            .iter()
+            .find(|session| session.session_id == "parent-id")
+            .expect("source");
+        assert_eq!(source.summary, "Original session");
+        let fork = merged
+            .iter()
+            .find(|session| session.session_id == "child-id")
+            .expect("fork");
+        assert_eq!(fork.parent_session_id.as_deref(), Some("parent-id"));
+    }
+
+    #[test]
+    fn merge_names_an_untitled_fork_source() {
+        let mut parent = make_summary("parent01", "", "2020-01-01T00:00:00Z");
+        parent.num_messages = 0;
+        parent.session_summary.clear();
+        let mut child = make_summary("child-id", "Forked copy", "2026-11-30T00:00:00Z");
+        child.parent_session_id = Some("parent01".into());
+        let merged = merge(Vec::new(), vec![parent, child], None, &[], 1);
+        let source = merged
+            .iter()
+            .find(|session| session.session_id == "parent01")
+            .expect("untitled source");
+        assert_eq!(source.summary, "New session #parent01");
+    }
+
     // ── dedup_empty_sessions tests ──────────────────────────────────────
 
     fn make_merged(id: &str, cwd: &str, updated: &str, num_messages: usize) -> MergedSession {
@@ -1506,6 +1616,7 @@ mod tests {
             last_turn_summary: None,
             last_recap: None,
             session_kind: None,
+            parent_session_id: None,
         }
     }
 

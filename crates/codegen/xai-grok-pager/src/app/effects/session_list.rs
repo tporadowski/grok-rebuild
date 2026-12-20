@@ -102,6 +102,7 @@ pub(super) async fn parse_session_picker_entries_blocking(
     .map_err(|error| format!("session list parse task failed: {error}"))?
 }
 /// Sessions older than 30 days, and sessions with no usable user prompt (empty `summary` after fallbacks), are dropped.
+/// A session named by another row's `parentSessionId` stays: `/fork` does not refresh that source, and the dashboard still lists it after a restart.
 ///
 /// `resolve_local` receives the candidate ids for `presence` and returns the subset that exists on disk; each call is a full `~/.grok/sessions` walk.
 fn parse_session_picker_entries_with(
@@ -113,6 +114,17 @@ fn parse_session_picker_entries_with(
         Some(Value::Array(entries)) => entries,
         _ => Vec::new(),
     };
+    let parent_ids: HashSet<String> = entries
+        .iter()
+        .filter_map(|entry| {
+            entry
+                .get("parentSessionId")
+                .or_else(|| entry.get("parent_session_id"))
+                .and_then(Value::as_str)
+                .filter(|id| !id.is_empty())
+                .map(str::to_owned)
+        })
+        .collect();
     let cutoff = chrono::Utc::now() - chrono::Duration::days(30);
     let mut parsed: Vec<SessionPickerEntry> = entries
         .into_iter()
@@ -148,15 +160,16 @@ fn parse_session_picker_entries_with(
                 .or_else(|| v.get("created_at"))
                 .and_then(Value::as_str)
                 .and_then(|s| s.parse().ok());
+            let keeps_fork_source = parent_ids.contains(&id);
             let updated_at: chrono::DateTime<chrono::Utc> = match parsed_updated {
                 Some(ts) => {
-                    if !is_conversation && ts < cutoff {
+                    if !is_conversation && ts < cutoff && !keeps_fork_source {
                         return None;
                     }
                     ts
                 }
                 None => {
-                    if !is_conversation {
+                    if !is_conversation && !keeps_fork_source {
                         return None;
                     }
                     parsed_created.unwrap_or(chrono::DateTime::<chrono::Utc>::UNIX_EPOCH)
@@ -260,6 +273,12 @@ fn parse_session_picker_entries_with(
             if e.summary.is_empty() {
                 if e.source == "conversation" {
                     e.summary = "Untitled".to_owned();
+                } else if parent_ids.contains(&e.id) {
+                    let short: String = e.id.chars().take(8).collect();
+                    e.summary = format!(
+                        "{} #{short}",
+                        crate::views::dashboard::row::NEW_SESSION_LABEL
+                    );
                 } else {
                     return None;
                 }

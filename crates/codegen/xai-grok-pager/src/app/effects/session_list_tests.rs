@@ -437,3 +437,112 @@ fn session_picker_entry_maps_to_dormant_roster_row() {
     assert_eq!(roster.origin.kind, "local");
     assert_eq!(roster.origin.host.as_deref(), Some("box"));
 }
+fn disk_summary(
+    id: &str,
+    title: &str,
+    updated: &str,
+    parent: Option<&str>,
+) -> xai_grok_shell::session::persistence::Summary {
+    serde_json::from_value(serde_json::json!({
+        "info": {"id": id, "cwd": "/repo"},
+        "session_summary": title,
+        "created_at": "2020-01-01T00:00:00Z",
+        "updated_at": updated,
+        "num_messages": 4,
+        "current_model_id": "grok-test",
+        "parent_session_id": parent,
+        "session_kind": parent.map(|_| "fork"),
+    }))
+    .unwrap_or_else(|error| panic!("summary {id}: {error}"))
+}
+/// Quit and reopen leaves the fork loaded and `forked_from` clear. The source is only on disk,
+/// older than the 30-day cutoff, and past the one-row page. The dashboard still lists it.
+#[test]
+fn dashboard_lists_fork_source_after_reload() {
+    let child_updated = chrono::Utc::now().to_rfc3339();
+    let parent = disk_summary(
+        "parent-id",
+        "Original session",
+        "2020-01-01T00:00:00Z",
+        None,
+    );
+    let child = disk_summary(
+        "child-id",
+        "Forked copy",
+        &child_updated,
+        Some("parent-id"),
+    );
+    let ancient = disk_summary("ancient-id", "Ancient", "2019-01-01T00:00:00Z", None);
+    let merged = xai_grok_shell::session::merge::merge(
+        Vec::new(),
+        vec![ancient, parent, child],
+        None,
+        &[],
+        1,
+    );
+    let listed: Vec<&str> = merged
+        .iter()
+        .map(|session| session.session_id.as_str())
+        .collect();
+    assert!(
+        listed.contains(&"parent-id") && listed.contains(&"child-id"),
+        "session list dropped the fork source: {listed:?}"
+    );
+    assert!(
+        !listed.contains(&"ancient-id"),
+        "unrelated old session stayed on the page: {listed:?}"
+    );
+    let mut payload = serde_json::json!({ "sessions": merged });
+    payload["sessions"]
+        .as_array_mut()
+        .expect("sessions")
+        .push(serde_json::json!({
+            "sessionId": "ancient-unrelated",
+            "summary": "Old unrelated",
+            "updatedAt": "2019-06-01T00:00:00Z",
+            "cwd": "/repo",
+            "source": "local",
+        }));
+    let entries = parse(payload);
+    let entry_ids: Vec<&str> = entries.iter().map(|entry| entry.id.as_str()).collect();
+    assert!(
+        entry_ids.contains(&"parent-id"),
+        "parser dropped the fork source: {entry_ids:?}"
+    );
+    assert!(
+        !entry_ids.contains(&"ancient-unrelated"),
+        "parser kept an old session that is not a fork source: {entry_ids:?}"
+    );
+    let roster: Vec<_> = entries
+        .into_iter()
+        .map(session_picker_entry_to_roster)
+        .collect();
+    let mut agent = crate::app::agent_view::test_fixtures::make_agent();
+    assert!(
+        agent.session.forked_from.is_none(),
+        "a reloaded session does not keep the in-memory fork link"
+    );
+    agent.session.session_id = Some(acp::SessionId::new("child-id"));
+    agent.display_name = Some("Forked copy".into());
+    let mut agents = indexmap::IndexMap::new();
+    agents.insert(crate::app::agent::AgentId(1), agent);
+    let rows = crate::views::dashboard::build_rows_with_roster(
+        &agents,
+        &std::collections::BTreeSet::new(),
+        &[],
+        crate::views::dashboard::Grouping::State,
+        &crate::views::dashboard::Filter::None,
+        None,
+        &roster,
+    );
+    let parent_row = rows
+        .iter()
+        .find(|row| row.session_id.as_deref() == Some("parent-id"))
+        .expect("dashboard row for the fork source");
+    assert_eq!(parent_row.label, "Original session");
+    assert!(
+        rows.iter()
+            .any(|row| row.session_id.as_deref() == Some("child-id")),
+        "reloaded fork is still a row"
+    );
+}

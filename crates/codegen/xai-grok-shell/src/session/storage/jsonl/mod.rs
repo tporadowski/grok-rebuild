@@ -442,6 +442,12 @@ impl JsonlStorageAdapter {
                 Err(_) => continue,
             }
         }
+        if let SessionDirMode::FromRoot(root) = &self.dir_mode {
+            summaries.extend(crate::session::persistence::fork_sources_missing_from(
+                &root.join("sessions"),
+                &summaries,
+            ));
+        }
         summaries.sort_by_cached_key(|s| {
             (
                 std::cmp::Reverse(s.last_active_at.unwrap_or(s.updated_at)),

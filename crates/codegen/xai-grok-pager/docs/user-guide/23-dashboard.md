@@ -4,7 +4,8 @@ The Agent Dashboard lists every top-level session in this pager process —
 local sessions and forks — grouped by state. From one screen you can peek,
 reply, attach, pin, rename, stop, or dispatch a new agent. Subagents are not
 listed; they run under their parent, which already shows when work is in
-flight.
+flight. After you quit and reopen, the list still includes the session a
+`/fork` came from.
 
 Not the agents modal (`/config-agents` / `/agents` — definitions and
 personas), the session picker (`/resume` / `Ctrl+R`, past conversations on

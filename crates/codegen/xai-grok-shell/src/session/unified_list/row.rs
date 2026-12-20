@@ -106,6 +106,7 @@ pub fn conversation_to_row(c: Conversation, reg: &FacetRegistry) -> UnifiedRow {
         last_turn_summary: None,
         last_recap: None,
         session_kind: None,
+        parent_session_id: None,
     };
     UnifiedRow {
         kind: SessionKind::Chat,

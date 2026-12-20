@@ -694,6 +694,40 @@ pub(crate) fn find_summary_by_session_id_in_root(
     read_summary_from_dir(&path).ok()
 }
 
+/// Sources of kept `/fork` rows that this listing never read.
+/// Hidden and headless sources stay out. One hop: a source's own parent is not pulled in here.
+pub(crate) fn fork_sources_missing_from(
+    sessions_root: &Path,
+    kept: &[Summary],
+) -> Vec<Summary> {
+    let present: std::collections::HashSet<&str> = kept
+        .iter()
+        .map(|summary| summary.info.id.0.as_ref())
+        .collect();
+    let mut seen: std::collections::HashSet<&str> = std::collections::HashSet::new();
+    let mut found = Vec::new();
+    for summary in kept {
+        let Some(parent_id) = summary
+            .parent_session_id
+            .as_deref()
+            .filter(|id| !id.is_empty())
+        else {
+            continue;
+        };
+        if present.contains(parent_id) || !seen.insert(parent_id) {
+            continue;
+        }
+        let Some(parent) = find_summary_by_session_id_in_root(parent_id, sessions_root) else {
+            continue;
+        };
+        if parent.is_hidden() || parent.is_headless() {
+            continue;
+        }
+        found.push(parent);
+    }
+    found
+}
+
 fn read_summary_from_dir(session_dir: &Path) -> RelocationResult<Summary> {
     let path = session_dir.join("summary.json");
     let bytes = std::fs::read(&path).map_err(|error| RelocationError::Io {
