@@ -56,6 +56,14 @@ Never decompile the official `grok` binary and never paste recovered pseudocode 
 
 Append new entries as `D-019`, `D-020`, and so on. Do not renumber.
 
+### D-401 — Multi-image attachment checks have no named hot path
+
+`v99-p01`. The note says image attachment checks are faster for messages with multiple images. It does not say which check was slow, or what changed.
+
+`normalize_images_in` awaits each image before the next. Each in-cap image takes a header probe (`validate_image_bytes_with`, full decode off), a structural walk (`image_structurally_complete`), and a full pixel decode (`validate_image_bytes`). `NormalizeCache` stays off unless remote settings enable it. `load_for_send_limited` reads each pasted image once. `recover_orphan_placeholders_with_prefixes_and_caps` canonicalizes the allowlist once, then each placeholder once. `extract_base64_images` scans the text once. `ScrollbackImageRef::from_path_with_alt` reads each scrollback ref once. None of those re-check the whole set for every image.
+
+Overlapping the awaits, dropping the full decode, or turning the cache on would pick a speedup the note does not name.
+
 ### D-400 — Send Now does not cancel a second queued copy
 
 `v99-x15`. The note says Send Now tells the user when a copy of the row was also queued and could not be cancelled. No path here queues a second copy of that row and then tries to cancel the copy.
@@ -1784,7 +1792,7 @@ Refresh these numbers at the end of a session.
 
 Catalog rows: 1287. Pending: 255. Skipped: 10. Done: 799. Already: 124. Deferred: 99.
 
-**Next:** `v99-p01`.
+**Next:** `v100-x02`.
 
 ## Waves
 
@@ -3127,7 +3135,7 @@ id | status | wave | kind | flag | covered | note
 - v92-p01 | deferred | W15 | Performance |  |  | **grok** no longer watches every directory when only tracking the current git branch.
 - v95-p01 | done | W15 | Performance |  |  | **Resuming large sessions** is faster because replayed Markdown blocks render only on first draw.
 - v98-p01 | done | W15 | Performance |  |  | **Headless mode** now starts faster by listing MCP servers without waiting for connections.
-- v99-p01 | pending | W15 | Performance |  |  | **Image attachment checks** are now faster for messages with multiple images.
+- v99-p01 | deferred | W15 | Performance |  |  | **Image attachment checks** are now faster for messages with multiple images.
 - v99-p02 | deferred | W15 | Performance |  |  | **Cloud sends** (`&`, `grok cloud send`) now upload far less data by asking the server what it already has.
 - v106-p01 | pending | W15 | Performance |  |  | **Repeated searches** of session contents are faster for sessions you have not opened.
 - v110-p01 | pending | W15 | Performance |  |  | Installing or updating a plugin from a subdirectory downloads only that folder.
