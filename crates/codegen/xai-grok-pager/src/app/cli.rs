@@ -1138,6 +1138,53 @@ fn is_cli_flag(text: &str) -> bool {
     text.starts_with('-') && text != "-" && text != "--"
 }
 
+/// `grok about` is `grok version` when that argv would parse as `version`.
+/// The name stays out of `--help`. `grok help about` is not rewritten.
+/// A flag or extra word `version` rejects leaves `about` as the prompt.
+fn rewrite_about_argv(argv: Vec<std::ffi::OsString>) -> Vec<std::ffi::OsString> {
+    let Some(at) = command_word_index(&argv) else {
+        return argv;
+    };
+    let Some(word) = argv.get(at).and_then(|tok| tok.to_str()) else {
+        return argv;
+    };
+    if word != "about" {
+        return argv;
+    }
+    let mut replaced = argv.clone();
+    if let Some(slot) = replaced.get_mut(at) {
+        *slot = std::ffi::OsString::from("version");
+    }
+    match PagerArgs::cli_command().try_get_matches_from(&replaced) {
+        Ok(_) => replaced,
+        Err(err) if err.kind() == clap::error::ErrorKind::DisplayHelp => replaced,
+        Err(_) => argv,
+    }
+}
+
+/// Index of the first bare word, after top-level flags. `None` once `--` is reached.
+fn command_word_index(argv: &[std::ffi::OsString]) -> Option<usize> {
+    if argv.len() < 2 {
+        return None;
+    }
+    let cmd = PagerArgs::cli_command();
+    let mut i = 1usize;
+    while i < argv.len() {
+        let text = argv.get(i).and_then(|tok| tok.to_str())?;
+        if text == "--" {
+            return None;
+        }
+        if is_cli_flag(text) {
+            let takes = !text.contains('=') && print_flag_consumes_next(&cmd, text);
+            i += 1;
+            i = consume_flag_value(argv, i, takes);
+            continue;
+        }
+        return Some(i);
+    }
+    None
+}
+
 /// Advance past a flag's value when the next token is not itself a flag.
 fn consume_flag_value(argv: &[std::ffi::OsString], i: usize, takes_value: bool) -> usize {
     if !takes_value {
@@ -1352,6 +1399,7 @@ impl PagerArgs {
         let argv: Vec<std::ffi::OsString> = itr.into_iter().map(Into::into).collect();
         let argv = rewrite_print_argv(argv);
         let argv = rewrite_sessions_ls_argv(argv);
+        let argv = rewrite_about_argv(argv);
         let matches = Self::cli_command().try_get_matches_from(argv)?;
         <Self as clap::FromArgMatches>::from_arg_matches(&matches)
     }
@@ -1995,6 +2043,85 @@ mod tests {
             !sessions_ls.to_string().contains("Usage: grok sessions list\n"),
             "{sessions_ls}"
         );
+    }
+    #[test]
+    fn about_parses_as_version_when_version_would_accept_the_argv() {
+        let plain = PagerArgs::try_parse_prepared(["grok", "about"]).expect("grok about");
+        assert!(matches!(
+            plain.command,
+            Some(Command::Version { json: false })
+        ));
+        let json = PagerArgs::try_parse_prepared(["grok", "about", "--json"]).expect("about --json");
+        assert!(matches!(json.command, Some(Command::Version { json: true })));
+        let early = PagerArgs::try_parse_prepared(["grok", "--cwd", "/tmp", "about"])
+            .expect("cwd before about");
+        assert!(matches!(
+            early.command,
+            Some(Command::Version { json: false })
+        ));
+        assert_eq!(early.cwd.as_deref(), Some(std::path::Path::new("/tmp")));
+        let sock = PagerArgs::try_parse_prepared([
+            "grok",
+            "about",
+            "--leader-socket",
+            "/tmp/leader.sock",
+        ])
+        .expect("about leader socket");
+        assert!(matches!(
+            sock.command,
+            Some(Command::Version { json: false })
+        ));
+        assert_eq!(
+            sock.leader_socket.as_deref(),
+            Some(std::path::Path::new("/tmp/leader.sock"))
+        );
+
+        let help = PagerArgs::try_parse_prepared(["grok", "about", "--help"]).unwrap_err();
+        assert_eq!(help.kind(), clap::error::ErrorKind::DisplayHelp);
+        let help_text = help.to_string();
+        assert!(
+            help_text.contains("Usage: grok version"),
+            "{help_text}"
+        );
+        assert!(PagerArgs::cli_command().find_subcommand("about").is_none());
+
+        let topic = PagerArgs::try_parse_prepared(["grok", "help", "about"]).expect("help parses");
+        let Some(Command::Help { command }) = &topic.command else {
+            panic!("expected help, got {topic:?}");
+        };
+        let missing = PagerArgs::render_subcommand_help(command).unwrap_err();
+        assert!(
+            missing.contains("unrecognized subcommand 'about'"),
+            "{missing}"
+        );
+
+        let prompt = PagerArgs::try_parse_prepared(["grok", "about", "--cwd", "/tmp"])
+            .expect("about --cwd stays a prompt");
+        assert!(prompt.command.is_none(), "{prompt:?}");
+        assert_eq!(prompt.prompt.as_deref(), Some("about"));
+        assert_eq!(prompt.cwd.as_deref(), Some(std::path::Path::new("/tmp")));
+
+        let format = PagerArgs::try_parse_prepared(["grok", "about", "--format", "json"]).unwrap_err();
+        let format_text = format.to_string();
+        assert!(
+            format_text.contains("unexpected argument '--format'"),
+            "{format_text}"
+        );
+        assert!(
+            !format_text.contains("Usage: grok version"),
+            "{format_text}"
+        );
+
+        match PagerArgs::try_parse_prepared(["grok", "about", "extra"]) {
+            Ok(args) => assert!(
+                !matches!(args.command, Some(Command::Version { .. })),
+                "about extra is a prompt, got {args:?}"
+            ),
+            Err(err) => assert!(
+                !err.to_string().contains("Usage: grok version"),
+                "about extra must not rewrite: {err}"
+            ),
+        }
     }
     #[test]
     fn help_gives_each_command_and_option_a_one_line_summary() {

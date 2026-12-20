@@ -56,6 +56,10 @@ Never decompile the official `grok` binary and never paste recovered pseudocode 
 
 Append new entries as `D-019`, `D-020`, and so on. Do not renumber.
 
+### D-384 — `grok about` prints the version command
+
+`v99-f03`. Official 1.0.99 `grok about` prints the same text as `grok version`, and `grok about --json` prints the same object (`currentVersion`, `channel`). It does not print account or system fields. The name stays out of `--help`, and `grok help about` is an unrecognized subcommand. `about` is rewritten to `version` only when that argv parses as `version`, including `--help`. A flag or extra word `version` rejects, such as `about --cwd /tmp` or `about extra`, is left as the prompt.
+
 ### D-383 — Package version 1.0.98
 
 The package version and the embedded changelog now include 1.0.98. `/release-notes` still prepends CDN `# ` sections whose headings are absent from that file. Every 1.0.98 row is terminal. The next pending row is `v99-f03`.
@@ -1692,7 +1696,7 @@ Refresh these numbers at the end of a session.
 
 Catalog rows: 1287. Pending: 255. Skipped: 10. Done: 799. Already: 124. Deferred: 99.
 
-**Next:** `v99-f03`.
+**Next:** `v99-f04`.
 
 ## Waves
 
@@ -2626,7 +2630,7 @@ id | status | wave | kind | flag | covered | note
 - v98-f02 | done | W2 | Features |  |  | **Repeated flags** are now accepted; switches turn on, single-value flags keep the last value, and tool lists join.
 - v98-x05 | done | W2 | Bug Fixes |  |  | **grok ls** and session search now clean titles and snippets consistently.
 - v98-x06 | done | W2 | Bug Fixes |  |  | **grok plugin marketplace add** no longer suggests --force for a pinned commit the remote answers with a different one.
-- v99-f03 | pending | W2 | Features |  |  | **`grok about`** now shows version, account and system details in text or JSON.
+- v99-f03 | done | W2 | Features |  |  | **`grok about`** now shows version, account and system details in text or JSON.
 - v99-f04 | pending | W2 | Features |  |  | **`grok generate-rule`** now helps create project or user rule files interactively.
 - v99-f05 | pending | W2 | Features |  |  | **--api-key** and **--auth-token** flags now work the same as their environment-variable counterparts.
 - v99-f07 | pending | W2 | Features |  |  | **The Grok Build 2.0 installer** creates a `cursor-agent` command when that name is free.

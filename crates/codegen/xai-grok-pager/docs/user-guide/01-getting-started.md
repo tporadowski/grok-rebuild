@@ -40,6 +40,8 @@ Verify the installation:
 grok --version
 ```
 
+`grok about` prints that same version line, and `grok about --json` prints the same object as `grok version --json`.
+
 Update to the latest version at any time:
 
 ```bash
