@@ -46,6 +46,12 @@ Update to the latest version at any time:
 grok update
 ```
 
+Install one version with `grok install <version>`. That is `grok update --version <version>`.
+
+```bash
+grok install 1.0.97
+```
+
 A `grok` that is not the install in `~/.grok/bin` runs that self-updating
 build when it is present. `$GROK_HOME/bin` is that directory when
 `GROK_HOME` is set. WinGet and a Homebrew cask keep their own update

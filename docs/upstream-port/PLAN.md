@@ -1652,7 +1652,7 @@ Refresh these numbers at the end of a session.
 
 Catalog rows: 1287. Pending: 287. Skipped: 10. Done: 769. Already: 122. Deferred: 99.
 
-**Next:** `v97-f11`.
+**Next:** `v97-x03`.
 
 ## Waves
 
@@ -2715,7 +2715,7 @@ id | status | wave | kind | flag | covered | note
 - v94-x04 | done | W13 | Bug Fixes |  |  | **A sign-in that finishes after Esc** still signs you in and shows a notice.
 - v94-x07 | already | W13 | Bug Fixes |  |  | **Sign-in notices** now still appear when a startup session picker closes without a pick. Mapping recorded as D-359.
 - v94-x09 | done | W13 | Bug Fixes |  |  | **Login wait screen** now shows the full sign-in URL wrapped across rows.
-- v97-f11 | pending | W13 | Features |  |  | **`grok install <version>`** now works as an alias for `grok update --version <version>`.
+- v97-f11 | done | W13 | Features |  |  | **`grok install <version>`** now works as an alias for `grok update --version <version>`.
 - v97-x03 | pending | W13 | Bug Fixes |  |  | **Long option labels** on the sign-in screen now wrap onto a second line.
 - v97-x08 | pending | W13 | Bug Fixes |  |  | **grok update** now explains how to fix the error when npm is missing from PATH.
 - v97-x09 | pending | W13 | Bug Fixes |  |  | **grok update** now refuses a download if the binary reports the wrong version.

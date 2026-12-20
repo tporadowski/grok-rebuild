@@ -3,6 +3,61 @@ use clap::{ArgAction, CommandFactory, Parser, Subcommand, ValueHint};
 use clap_complete::Shell;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
+/// Fields `grok update` and `grok install <version>` both pass to the updater.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UpdateRequest {
+    pub check: bool,
+    pub json: bool,
+    pub force_reinstall: bool,
+    pub version: Option<String>,
+    pub alpha: bool,
+    pub stable: bool,
+    pub enterprise: bool,
+    pub trigger: Option<String>,
+    pub auto: bool,
+}
+
+impl Command {
+    /// `grok install <version>` is `grok update --version <version>` with no other flags.
+    pub fn to_update_request(&self) -> Option<UpdateRequest> {
+        match self {
+            Self::Update {
+                check,
+                json,
+                force_reinstall,
+                version,
+                alpha,
+                stable,
+                enterprise,
+                trigger,
+                auto,
+            } => Some(UpdateRequest {
+                check: *check,
+                json: *json,
+                force_reinstall: *force_reinstall,
+                version: version.clone(),
+                alpha: *alpha,
+                stable: *stable,
+                enterprise: *enterprise,
+                trigger: trigger.clone(),
+                auto: *auto,
+            }),
+            Self::Install { version } => Some(UpdateRequest {
+                check: false,
+                json: false,
+                force_reinstall: false,
+                version: Some(version.clone()),
+                alpha: false,
+                stable: false,
+                enterprise: false,
+                trigger: None,
+                auto: false,
+            }),
+            _ => None,
+        }
+    }
+}
+
 /// Top-level commands for the pager binary.
 #[derive(Debug, Clone, Subcommand)]
 pub enum Command {
@@ -115,6 +170,11 @@ See ~/.grok/README.md for more information.
         /// Internal compat alias for `--trigger=auto_background` (older parents still spawn children with it).
         #[arg(long, hide = true)]
         auto: bool,
+    },
+    /// Install one version. Alias of `update --version <version>`.
+    Install {
+        /// Version to install (for example `1.0.97` or `1.0.151-alpha.2`).
+        version: String,
     },
     /// Print version information
     #[command(visible_alias = "v")]
@@ -1457,6 +1517,46 @@ impl PagerArgs {
 mod tests {
     use super::*;
     use clap::CommandFactory;
+
+    #[test]
+    fn install_version_is_update_dash_dash_version() {
+        let install = PagerArgs::try_parse_from(["grok", "install", "1.0.97"]).expect("install");
+        let update = PagerArgs::try_parse_from(["grok", "update", "--version", "1.0.97"])
+            .expect("update --version");
+        let install_req = install
+            .command
+            .as_ref()
+            .and_then(Command::to_update_request)
+            .expect("install is an update");
+        let update_req = update
+            .command
+            .as_ref()
+            .and_then(Command::to_update_request)
+            .expect("update is an update");
+        assert_eq!(install_req, update_req);
+        assert_eq!(install_req.version.as_deref(), Some("1.0.97"));
+        assert!(!install_req.check);
+        assert!(!install_req.force_reinstall);
+
+        let missing = PagerArgs::try_parse_from(["grok", "install"]).expect_err("version required");
+        assert_eq!(missing.kind(), clap::error::ErrorKind::MissingRequiredArgument);
+        assert_eq!(missing.exit_code(), 2);
+
+        let extra = PagerArgs::try_parse_from(["grok", "install", "1.0.97", "more"])
+            .expect_err("one version");
+        assert_eq!(extra.exit_code(), 2);
+
+        let help = PagerArgs::command()
+            .find_subcommand("install")
+            .expect("install subcommand")
+            .clone()
+            .render_long_help()
+            .to_string();
+        assert!(
+            help.contains("update --version"),
+            "install help names the update alias: {help}"
+        );
+    }
     #[cfg(unix)]
     #[test]
     fn non_utf8_cwd_is_accepted_and_non_utf8_prompt_is_a_usage_error() {

@@ -73,6 +73,7 @@ fn process_identity(command: Option<&Command>, is_interactive: bool) -> Option<P
             | Command::Export(_)
             | Command::Trace(_)
             | Command::Update { .. }
+            | Command::Install { .. }
             | Command::Version { .. }
             | Command::Completions { .. }
             | Command::Worktree(_)
@@ -114,6 +115,7 @@ fn command_needs_pre_sandbox_policy_heal(command: Option<&Command>) -> bool {
             | Command::Export(_)
             | Command::Trace(_)
             | Command::Update { .. }
+            | Command::Install { .. }
             | Command::Version { .. }
             | Command::Completions { .. }
             | Command::DiskUsage(_)
@@ -2382,7 +2384,9 @@ async fn async_main(mut args: PagerArgs) -> Result<()> {
         }
     }
     match update_under_sandbox(
-        matches!(args.command, Some(Command::Update { .. })),
+        args.command
+            .as_ref()
+            .is_some_and(|command| command.to_update_request().is_some()),
         xai_grok_sandbox::is_inside_bwrap(),
     ) {
         UpdateUnderSandbox::Apply => {
@@ -2401,7 +2405,10 @@ async fn async_main(mut args: PagerArgs) -> Result<()> {
             std::process::exit(1);
         }
     }
-    if !matches!(args.command, Some(Command::Update { .. }))
+    if !args
+        .command
+        .as_ref()
+        .is_some_and(|command| command.to_update_request().is_some())
         && xai_grok_sandbox::is_inside_bwrap()
         && should_check_for_updates(args.no_auto_update)
     {
@@ -2554,27 +2561,20 @@ async fn async_main(mut args: PagerArgs) -> Result<()> {
                 .mode;
                 return xai_grok_pager::memory_cmd::run(memory_args, mode);
             }
-            Command::Update {
-                check,
-                json,
-                force_reinstall,
-                version,
-                alpha,
-                stable,
-                enterprise,
-                trigger,
-                auto,
-            } => {
+            command @ (Command::Update { .. } | Command::Install { .. }) => {
                 init_tracing_simple("cli");
-                let channel_switch = get_channel_switch(alpha, stable, enterprise);
+                let req = command
+                    .to_update_request()
+                    .expect("update and install both carry an update request");
+                let channel_switch = get_channel_switch(req.alpha, req.stable, req.enterprise);
                 {
                     let _otel_guard = xai_grok_telemetry::otel_layer::otel_guard();
-                    let trigger = resolve_update_trigger(trigger.as_deref(), auto);
+                    let trigger = resolve_update_trigger(req.trigger.as_deref(), req.auto);
                     return run_update_command(
-                        check,
-                        json,
-                        force_reinstall,
-                        version,
+                        req.check,
+                        req.json,
+                        req.force_reinstall,
+                        req.version,
                         channel_switch,
                         trigger,
                         &update_config,
