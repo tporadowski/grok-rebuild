@@ -56,6 +56,10 @@ Never decompile the official `grok` binary and never paste recovered pseudocode 
 
 Append new entries as `D-019`, `D-020`, and so on. Do not renumber.
 
+### D-382 — headless lists MCP servers without waiting for connections
+
+`v98-p01`. A headless session (`startupHints.non_interactive`) uses progressive MCP init: the first prompt lists servers that are still connecting and does not wait for their handshakes. `MCP_INIT_STRATEGY` still overrides that. A session that names delivery tools still waits for MCP initialization before the first prompt. Interactive sessions stay progressive.
+
 ### D-381 — `grok update` names an unreachable update server
 
 `v98-x04`. When `grok update` cannot reach the update server, stderr is `Error: Couldn't reach the Grok CLI update server. Check your internet connection and try again.` `grok update --check` prints that sentence after `Update check failed:` and exits 0. `--check --json` puts the same sentence in `error`. An HTTP status from the server still names that status. A pinned `grok update --version` that fails during download still reports the download error.
@@ -1682,7 +1686,7 @@ Refresh these numbers at the end of a session.
 
 Catalog rows: 1287. Pending: 264. Skipped: 10. Done: 790. Already: 124. Deferred: 99.
 
-**Next:** `v98-p01`.
+**Next:** `v99-f03`.
 
 ## Waves
 
@@ -3024,7 +3028,7 @@ id | status | wave | kind | flag | covered | note
 - v88-p02 | done | W15 | Performance |  |  | **Inline and minimal mode** startup no longer delays the first frame on terminals that answer the cursor question slowly.
 - v92-p01 | deferred | W15 | Performance |  |  | **grok** no longer watches every directory when only tracking the current git branch.
 - v95-p01 | done | W15 | Performance |  |  | **Resuming large sessions** is faster because replayed Markdown blocks render only on first draw.
-- v98-p01 | pending | W15 | Performance |  |  | **Headless mode** now starts faster by listing MCP servers without waiting for connections.
+- v98-p01 | done | W15 | Performance |  |  | **Headless mode** now starts faster by listing MCP servers without waiting for connections.
 - v99-p01 | pending | W15 | Performance |  |  | **Image attachment checks** are now faster for messages with multiple images.
 - v99-p02 | deferred | W15 | Performance |  |  | **Cloud sends** (`&`, `grok cloud send`) now upload far less data by asking the server what it already has.
 - v106-p01 | pending | W15 | Performance |  |  | **Repeated searches** of session contents are faster for sessions you have not opened.

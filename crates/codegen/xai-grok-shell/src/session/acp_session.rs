@@ -783,7 +783,8 @@ pub(crate) struct SessionActor {
     pub(crate) mcp_state: Arc<TokioMutex<McpState>>,
     /// MCP initialization strategy. `Cell`: per-attachment policy.
     /// A resident `session/load` carrying explicit `startupHints` re-applies the attaching client's strategy (`UpdateAttachPolicy`).
-    /// So a headless client attaching to an actor spawned by an interactive one still gets Blocking MCP init on its turns (and vice versa).
+    /// A headless attach lists servers that are still connecting and does not wait for their handshakes.
+    /// Delivery tools keep the full MCP wait. An interactive attach stays progressive.
     pub(crate) mcp_strategy: std::cell::Cell<McpInitStrategy>,
     /// Actor-based chat state handle; manages conversation, tokens, timing, and persistence.
     /// Also stores credentials (api_key, optional extra access key, client_version) opaquely.

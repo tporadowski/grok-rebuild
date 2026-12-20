@@ -27,6 +27,45 @@ async fn prepare(a: &SessionActor, id: &str, tool: &str) -> Result<PreparedToolC
         .expect("prepare")
 }
 
+/// A headless session (`startupHints.non_interactive`) resolves progressive MCP init.
+/// The first prompt's tool prep lists a server that is still connecting and does not wait for its handshake.
+/// `MCP_INIT_STRATEGY` still overrides the default; this test does not set it.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn headless_tool_prep_lists_servers_without_waiting_for_connections() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let hints = crate::session::StartupHints {
+                non_interactive: true,
+                ..Default::default()
+            };
+            let strategy = hints.resolve_mcp_strategy();
+            assert_eq!(
+                strategy,
+                McpInitStrategy::Progressive,
+                "headless defaults to progressive MCP init"
+            );
+            let a = pending_linear_actor(strategy).await;
+            assert!(
+                !a.mcp_state.lock().await.is_initialized(),
+                "the linear server is still connecting"
+            );
+            let ((_defs, mcp_wait_ms), elapsed) = timed(a.prepare_tool_definitions_timed()).await;
+            assert!(
+                elapsed < ms(50),
+                "headless tool prep must not wait for the handshake, took {elapsed:?}"
+            );
+            assert!(
+                mcp_wait_ms < 50,
+                "mcp_wait_ms must stay under the grace, got {mcp_wait_ms}"
+            );
+            assert!(
+                !a.mcp_state.lock().await.is_initialized(),
+                "listing does not finish the handshake"
+            );
+        })
+        .await;
+}
+
 #[tokio::test(flavor = "current_thread", start_paused = true)]
 async fn first_prompt_proceeds_at_grace_expiry_not_the_slowest_server() {
     tokio::task::LocalSet::new().run_until(grace_body()).await;

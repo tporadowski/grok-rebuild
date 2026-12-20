@@ -56,15 +56,15 @@ async fn apply_attach_policy_tracks_the_current_attachment() {
             assert!(actor.delivery_tools.borrow().is_empty());
             assert!(!actor.attach_non_interactive.get());
 
-            // Headless attachment re-applies Blocking and its delivery tools, and the OAuth-interactivity flag follows the attachment
-            // A headless re-attach must not run interactive browser OAuth on the MCP re-init
+            // Headless attachment uses progressive listing and records its delivery tools.
+            // The OAuth-interactivity flag follows the attachment: a headless re-attach must not run interactive browser OAuth.
             actor.apply_attach_policy(&crate::session::StartupHints {
                 non_interactive: true,
                 delivery_tools: vec!["srv__post".to_string()],
                 ..Default::default()
             });
             if !env_override {
-                assert_eq!(actor.mcp_strategy.get(), McpInitStrategy::Blocking);
+                assert_eq!(actor.mcp_strategy.get(), McpInitStrategy::Progressive);
             }
             assert_eq!(
                 *actor.delivery_tools.borrow(),

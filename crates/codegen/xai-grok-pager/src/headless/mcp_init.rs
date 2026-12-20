@@ -1,5 +1,6 @@
 //! One bounded `x.ai/mcp/list` snapshot for Messages `init.mcp_servers`.
-//! The shell's Blocking startup grace runs later on the prompt; this must not add a second wait.
+//! Neither this snapshot nor the first headless prompt waits for MCP connections.
+//! A session that names delivery tools still waits for MCP initialization before that prompt.
 
 use std::path::Path;
 use std::time::Duration;

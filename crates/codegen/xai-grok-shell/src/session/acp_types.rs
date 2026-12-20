@@ -640,11 +640,13 @@ pub struct StartupHints {
 
 impl StartupHints {
     /// Shared by the spawn path and the resident re-attach path so both resolve identically.
+    /// `MCP_INIT_STRATEGY` wins when it is non-empty. Otherwise interactive and headless
+    /// sessions both list MCP servers as they connect. Delivery tools still take the full
+    /// initialization wait; that wait is not this strategy.
     pub(crate) fn resolve_mcp_strategy(&self) -> xai_grok_telemetry::enums::McpInitStrategy {
         use xai_grok_telemetry::enums::McpInitStrategy;
         match std::env::var("MCP_INIT_STRATEGY") {
             Ok(v) if !v.trim().is_empty() => McpInitStrategy::from(v),
-            _ if self.non_interactive => McpInitStrategy::Blocking,
             _ => McpInitStrategy::Progressive,
         }
     }
@@ -676,6 +678,34 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(subagent.take_mcp_reroot_traceparent(), None);
+    }
+
+    /// Headless and interactive sessions both default to progressive MCP init.
+    /// A non-empty `MCP_INIT_STRATEGY` still overrides both. This test does not set it.
+    #[test]
+    fn headless_mcp_strategy_defaults_to_progressive() {
+        let headless = StartupHints {
+            non_interactive: true,
+            ..Default::default()
+        };
+        let interactive = StartupHints::default();
+        let env_override =
+            std::env::var("MCP_INIT_STRATEGY").is_ok_and(|v| !v.trim().is_empty());
+        if env_override {
+            assert_eq!(
+                headless.resolve_mcp_strategy(),
+                interactive.resolve_mcp_strategy()
+            );
+            return;
+        }
+        assert_eq!(
+            headless.resolve_mcp_strategy(),
+            xai_grok_telemetry::enums::McpInitStrategy::Progressive
+        );
+        assert_eq!(
+            interactive.resolve_mcp_strategy(),
+            xai_grok_telemetry::enums::McpInitStrategy::Progressive
+        );
     }
 
     #[test]
