@@ -1,5 +1,37 @@
 # Changelog
 
+# 1.0.97 — 2026-11-30
+
+## Features
+
+- **Session pickers** now indicate which sessions are already open.
+- **`grok --sandbox enabled`** now starts the workspace sandbox.
+- **Auto theme** now respects more terminal and editor environment variables for light/dark detection.
+- **Headless runs** can write a newline-delimited JSON event stream with `--output-format stream-json`.
+- **`NODE_EXTRA_CA_CERTS`** is now used to trust extra CA certificates for HTTPS and MCP connections.
+- **`grok plugin marketplace add --git-ref`** pins a source to a branch, tag, or commit.
+- **`grok plugin marketplace add`** lists the source's plugins and refuses a source that has none.
+- **Shell integration** can start without the welcome card and exit once a turn has finished.
+- **`--system-prompt`** now accepts a file path and uses its contents as the prompt.
+- **`--resume=-1`** now resumes the most recent session.
+- **The Tasks pane** now shows nested subagents indented under their parent.
+- **`grok install <version>`** now works as an alias for `grok update --version <version>`.
+
+## Bug Fixes
+
+- **The dashboard** lists the session a `/fork` came from after you quit and reopen.
+- **`grok plugin marketplace`** list, remove, and update print one-line results, and a failed update exits 1.
+- **Long option labels** on the sign-in screen now wrap onto a second line.
+- **`grok -p --show-thinking`** now fails with a clear error instead of silently ignoring the flag.
+- **The dashboard** scrolls by the lines the wheel or trackpad sends.
+- **`grok plugin marketplace update`** now accepts a git URL or path as well as a name.
+- **Session picker** open badges appear only when Enter switches to that session's tab.
+- **grok update** now explains how to fix the error when npm is missing from PATH.
+- **grok update** now refuses a download if the binary reports the wrong version.
+- **Automatic updates** no longer get permanently stuck after downloading a build that reports the wrong version.
+- **`--output-format stream-json`** includes workflow agent output again.
+
+
 # 1.0.96 — 2026-11-30
 
 ## Bug Fixes
