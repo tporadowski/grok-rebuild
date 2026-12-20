@@ -964,6 +964,95 @@ fn vanished_steer_confirms_the_point_before_it() {
     }
 }
 
+/// `/rewind` lists a steer index after that row is gone. The highlight starts on the
+/// nearest older point that is still on screen, not on the vanished steer.
+#[test]
+fn rewind_picker_skips_a_point_whose_steer_row_is_gone() {
+    let mut app = test_app_with_agent();
+    let id = AgentId(0);
+    let alpha_idx = {
+        let agent = app.agents.get_mut(&id).unwrap();
+        let alpha = agent.scrollback.push_block(user_block("alpha", Some(0)));
+        let steer = agent
+            .scrollback
+            .push_block(interjection_block("please also add tests", Some(1)));
+        agent.scrollback.prepare_layout(80, 40);
+        assert!(agent.scrollback.remove_entry(steer));
+        agent.scrollback.index_of_id(alpha).unwrap()
+    };
+
+    let effects = dispatch(Action::RewindShowPicker, &mut app);
+    assert!(matches!(
+        effects.first(),
+        Some(Effect::FetchRewindPoints { .. })
+    ));
+    dispatch(
+        Action::TaskComplete(TaskResult::RewindPointsLoaded {
+            agent_id: id,
+            points: vec![
+                rewind_point_preview(0, "alpha"),
+                rewind_point_preview(1, "please also add tests"),
+            ],
+        }),
+        &mut app,
+    );
+
+    let state = agent_ref(&app, id).rewind_state.as_ref().unwrap();
+    match &state.phase {
+        crate::views::rewind::RewindPhase::Picker { points, selected } => {
+            assert_eq!(points.len(), 2, "the vanished point stays in the list");
+            assert_eq!(
+                points.get(*selected).map(|point| point.prompt_index),
+                Some(0),
+                "the highlight is the point still on screen"
+            );
+        }
+        other => panic!("expected the picker off the vanished steer, got {other:?}"),
+    }
+    assert_eq!(state.anchor_entry_idx, alpha_idx);
+}
+
+/// A steer that is still on screen stays the newest highlight.
+#[test]
+fn rewind_picker_keeps_a_steer_that_is_still_on_screen() {
+    let mut app = test_app_with_agent();
+    let id = AgentId(0);
+    let steer_idx = {
+        let agent = app.agents.get_mut(&id).unwrap();
+        agent.scrollback.push_block(user_block("alpha", Some(0)));
+        let steer = agent
+            .scrollback
+            .push_block(interjection_block("please also add tests", Some(1)));
+        agent.scrollback.prepare_layout(80, 40);
+        agent.scrollback.index_of_id(steer).unwrap()
+    };
+
+    dispatch(Action::RewindShowPicker, &mut app);
+    dispatch(
+        Action::TaskComplete(TaskResult::RewindPointsLoaded {
+            agent_id: id,
+            points: vec![
+                rewind_point_preview(0, "alpha"),
+                rewind_point_preview(1, "please also add tests"),
+            ],
+        }),
+        &mut app,
+    );
+
+    let state = agent_ref(&app, id).rewind_state.as_ref().unwrap();
+    match &state.phase {
+        crate::views::rewind::RewindPhase::Picker { points, selected } => {
+            assert_eq!(*selected, 0);
+            assert_eq!(
+                points.get(*selected).map(|point| point.prompt_index),
+                Some(1)
+            );
+        }
+        other => panic!("expected the picker on the steer that is still there, got {other:?}"),
+    }
+    assert_eq!(state.anchor_entry_idx, steer_idx);
+}
+
 /// Every remaining point is later than the vanished steer, so the picker opens on the closest one.
 #[test]
 fn vanished_steer_with_only_later_points_opens_the_closest() {

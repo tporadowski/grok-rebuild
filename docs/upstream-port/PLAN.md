@@ -56,6 +56,10 @@ Never decompile the official `grok` binary and never paste recovered pseudocode 
 
 Append new entries as `D-019`, `D-020`, and so on. Do not renumber.
 
+### D-428 — Rewind starts past a steer point whose row is gone
+
+`v102-x07`. `/rewind` opens the picker on the newest listed point. A steer takes the next prompt index, and that index stays on the steer row. After that row is removed, the shell can still list the index. The highlight moves to the nearest older point whose row is still in the transcript. The vanished point stays in the list. A newest point that still has a row stays the highlight, including a steer that is still there. A transcript with no prompt indices stays on the newest point. A later steer that is still listed when the steers above it disappear together stays `v102-x14`.
+
 ### D-427 — A steer or Send Now has no literal mark to keep
 
 `v102-x06`. A prompt given back unsent from a steer or Send Now is `rewind_in_flight_prompt` in `dispatch/turn.rs`, or the `SendPromptNowFailed` requeue in `dispatch/task_result.rs`. Those paths put the text, chips, and images back. `InFlightPrompt`, `QueuedPrompt`, and `StashedPrompt` store those fields. The send path's `literal` argument skips slash parsing for that one call. Plan revise and a chip click pass it. A steer and Send Now do not, and the value is not stored on the composer. Composer modes are Normal, Bash (`! `), and Remember (`# `). The pager has no typed `\` in front of `/`. Official 1.0.102's keyboard and slash pages do not describe this mark. An unmarked `/compact` or `/help` on Send Now still runs as a command (`v54-x14`). The same mark on a refused send or a model switch that does not fit stays `v103-x11`. Keeping literal and run-alone options on any unsent restore stays `v100-x01` (D-408).
@@ -1950,7 +1954,7 @@ Refresh these numbers at the end of a session.
 
 Catalog rows: 1287. Pending: 216. Skipped: 10. Done: 824. Already: 132. Deferred: 105.
 
-**Next:** `v102-x07`.
+**Next:** `v102-x08`.
 
 ## Waves
 
@@ -2903,7 +2907,7 @@ id | status | wave | kind | flag | covered | note
 - v102-x03 | done | W2 | Bug Fixes |  |  | **`/context` in Grok Build 2.0** updates its turn count after a rewind even when that rewind's turn start was not shown.
 - v102-x04 | deferred | W2 | Bug Fixes |  |  | **A failed start in Grok Build 2.0** no longer repeats the same system error twice.
 - v102-x06 | deferred | W2 | Bug Fixes |  |  | **A prompt given back unsent in Grok Build 2.0** from a steer or Send Now keeps its literal mark, so the next send does not treat it as a command.
-- v102-x07 | pending | W2 | Bug Fixes |  |  | **`/rewind` in Grok Build 2.0** no longer preselects the point that moved into a steer row that disappeared.
+- v102-x07 | done | W2 | Bug Fixes |  |  | **`/rewind` in Grok Build 2.0** no longer preselects the point that moved into a steer row that disappeared.
 - v102-x08 | pending | W2 | Bug Fixes |  |  | **`/context` in Grok Build 2.0** no longer counts a prompt that an exit left unfinished.
 - v102-x11 | pending | W2 | Bug Fixes |  |  | **A `/compact` during a turn in Grok Build 2.0** still shows its rows after a reconnect.
 - v102-x12 | pending | W2 | Bug Fixes |  |  | **On Windows, a failed start of Grok Build 2.0** stops as soon as it cannot read the service, instead of waiting out the startup deadline.

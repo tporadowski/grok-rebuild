@@ -448,6 +448,51 @@ fn closest_later_row(sorted: &[RewindPointInfo], desired: usize) -> Option<usize
         .map(|(index, _)| index)
 }
 
+fn scrollback_has_prompt_index(scrollback: &ScrollbackState, prompt_index: usize) -> bool {
+    (0..scrollback.len()).any(|idx| {
+        scrollback.get(idx).is_some_and(|entry| {
+            matches!(
+                &entry.block,
+                RenderBlock::UserPrompt(block) if block.prompt_index == Some(prompt_index)
+            )
+        })
+    })
+}
+
+/// Highlight for a newest-first picker.
+/// `/rewind` starts on the newest point. A listed point whose row is gone — its
+/// index lived on a steer that was removed — yields to the nearest older point
+/// that still has a row. A point that is still on screen stays put, and so does
+/// the newest point when the transcript has no prompt indices at all.
+fn initial_picker_row(
+    sorted: &[RewindPointInfo],
+    desired: Option<usize>,
+    scrollback: &ScrollbackState,
+) -> usize {
+    let start = desired
+        .and_then(|desired| closest_later_row(sorted, desired))
+        .unwrap_or(0);
+    let Some(start_point) = sorted.get(start) else {
+        return 0;
+    };
+    if scrollback_has_prompt_index(scrollback, start_point.prompt_index) {
+        return start;
+    }
+    let any_on_screen = sorted
+        .iter()
+        .any(|point| scrollback_has_prompt_index(scrollback, point.prompt_index));
+    if !any_on_screen {
+        return start;
+    }
+    sorted
+        .iter()
+        .enumerate()
+        .skip(start + 1)
+        .find(|(_, point)| scrollback_has_prompt_index(scrollback, point.prompt_index))
+        .map(|(index, _)| index)
+        .unwrap_or(start)
+}
+
 pub(super) fn handle_rewind_points_loaded(
     app: &mut AppView,
     agent_id: AgentId,
@@ -496,10 +541,9 @@ pub(super) fn handle_rewind_points_loaded(
 
     let mut sorted = points;
     sorted.sort_by(|a, b| b.prompt_index.cmp(&a.prompt_index));
-    // No earlier point remains. Open on the closest later point instead of confirming one.
-    let initial_selected = desired_target
-        .and_then(|desired| closest_later_row(&sorted, desired))
-        .unwrap_or(0);
+    // No earlier point remains, so this opens the picker instead of confirming one.
+    // A listed point whose steer row is gone is not the highlight.
+    let initial_selected = initial_picker_row(&sorted, desired_target, &agent.scrollback);
     let draft = stashed.or_else(|| stash_prompt(&mut agent.prompt));
     let initial_anchor = sorted
         .get(initial_selected)
