@@ -56,6 +56,10 @@ Never decompile the official `grok` binary and never paste recovered pseudocode 
 
 Append new entries as `D-019`, `D-020`, and so on. Do not renumber.
 
+### D-422 — A vanished steer confirms the point before it
+
+`v101-x07`. `/rewind` keeps an exact steer index when that point is still listed. When the index is gone, it confirms the greatest remaining point before that index. When every remaining point is later, the picker opens on the closest of those instead of confirming one. Removing the selected steer leaves the highlight on the enclosing user prompt, so the next prompt does not become the rewind target. Picker preselect in Grok Build 2.0 stays `v102-x07` and `v102-x14`.
+
 ### D-421 — Exit 127 says the shell could not start the command
 
 `v101-x03`. Session refresh and the per-model auth helper both parse the command through `parse_token_output`. A command the shell runs that exits 127 reports that the shell could not find or start the command, and the status stays in that error. A direct spawn the process cannot launch reports `command failed to start`.
@@ -1922,7 +1926,7 @@ Refresh these numbers at the end of a session.
 
 Catalog rows: 1287. Pending: 227. Skipped: 10. Done: 815. Already: 131. Deferred: 104.
 
-**Next:** `v101-x07`.
+**Next:** `v102-x02`.
 
 ## Waves
 
@@ -3101,7 +3105,7 @@ id | status | wave | kind | flag | covered | note
 - v100-x07 | done | W14 | Bug Fixes |  |  | **Send Now** on a queued row says the row is still waiting when Send Now is unavailable, rather than saying the row already left the queue.
 - v101-f01 | done | W14 | Features |  |  | **`.cursor/rules/*.mdc` files** load by their frontmatter (`alwaysApply`, `globs`, and `description`).
 - v101-x03 | done | W14 | Bug Fixes |  |  | **A failed start with exit status 127** explains that the shell could not find or start the command.
-- v101-x07 | pending | W14 | Bug Fixes |  |  | **`/rewind`** no longer selects the wrong point when a steer row disappears during turn cancellation.
+- v101-x07 | done | W14 | Bug Fixes |  |  | **`/rewind`** no longer selects the wrong point when a steer row disappears during turn cancellation.
 - v102-f01 | pending | W14 | Features |  |  | **Plugin install failures** explain when git is missing, and that you should install git and restart Grok.
 - v102-x13 | pending | W14 | Bug Fixes |  |  | **Cursor CLI chat lookup** treats a symlink under a chat id as no chat.
 - v102-x15 | pending | W14 | Bug Fixes |  |  | **The installer** prints one short line on success. Download progress, warnings, and errors still print.

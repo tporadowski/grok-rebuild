@@ -848,6 +848,31 @@ impl ScrollbackState {
         let Some(removed_index) = self.entries.get_index_of(&id) else {
             return false;
         };
+        // A selected steer keeps the enclosing prompt. The row that slides into the hole can be
+        // the next user prompt, and a later `/rewind` would treat that prompt as the target.
+        let selected_steer_anchor = if self.selected == Some(removed_index)
+            && self.get(removed_index).is_some_and(|entry| {
+                matches!(
+                    &entry.block,
+                    RenderBlock::UserPrompt(block) if block.is_interjection
+                )
+            }) {
+            Some(
+                (0..removed_index)
+                    .rev()
+                    .find(|&idx| {
+                        self.get(idx).is_some_and(|entry| {
+                            matches!(
+                                &entry.block,
+                                RenderBlock::UserPrompt(block) if !block.is_interjection
+                            )
+                        })
+                    })
+                    .or_else(|| removed_index.checked_sub(1)),
+            )
+        } else {
+            None
+        };
         // Anchor the viewport top before the removal shifts indices, then re-point it at the survivor if this removal deleted its entry
         self.arm_structural_scroll_anchor();
         self.entries.shift_remove(&id);
@@ -859,7 +884,10 @@ impl ScrollbackState {
         self.expanded_groups.remove(&id);
         // A row above the selection shifted every later index down. Follow the same entry.
         // Removing the selected row itself leaves the index on whatever slid into its place, then clamps.
-        if let Some(sel) = self.selected {
+        // Removing the selected steer returns the highlight to the enclosing user prompt.
+        if let Some(anchor) = selected_steer_anchor {
+            self.selected = anchor;
+        } else if let Some(sel) = self.selected {
             if sel > removed_index {
                 self.selected = Some(sel - 1);
             } else if sel >= self.entries.len() {

@@ -913,6 +913,216 @@ fn rewind_from_selected_steer_opens_confirm_on_that_steer() {
     );
 }
 
+/// A vanished steer index confirms the greatest remaining point before it, not a later prompt.
+#[test]
+fn vanished_steer_confirms_the_point_before_it() {
+    let mut app = test_app_with_agent();
+    let id = AgentId(0);
+    {
+        let agent = app.agents.get_mut(&id).unwrap();
+        agent.scrollback.push_block(user_block("alpha", Some(0)));
+        agent.scrollback.push_block(user_block("mid", Some(1)));
+        agent
+            .scrollback
+            .push_block(interjection_block("please also add tests", Some(2)));
+        agent.scrollback.push_block(user_block("later", Some(4)));
+        agent.scrollback.prepare_layout(80, 40);
+        agent.scrollback.set_selected(Some(2));
+    }
+
+    let effects = dispatch(Action::Rewind, &mut app);
+    assert!(matches!(
+        effects.first(),
+        Some(Effect::FetchRewindPoints { .. })
+    ));
+    let effects = dispatch(
+        Action::TaskComplete(TaskResult::RewindPointsLoaded {
+            agent_id: id,
+            points: vec![
+                rewind_point_preview(0, "alpha"),
+                rewind_point_preview(1, "mid"),
+                rewind_point_preview(4, "later"),
+            ],
+        }),
+        &mut app,
+    );
+    assert!(
+        effects.is_empty(),
+        "confirm waits for Yes/No, got {effects:?}"
+    );
+
+    match agent_ref(&app, id).rewind_state.as_ref().unwrap().phase {
+        crate::views::rewind::RewindPhase::Confirm {
+            target_prompt_index,
+            ref prompt_preview,
+            ..
+        } => {
+            assert_eq!(target_prompt_index, 1);
+            assert_eq!(prompt_preview.as_deref(), Some("mid"));
+        }
+        ref other => panic!("expected confirm on the earlier point, got {other:?}"),
+    }
+}
+
+/// Every remaining point is later than the vanished steer, so the picker opens on the closest one.
+#[test]
+fn vanished_steer_with_only_later_points_opens_the_closest() {
+    let mut app = test_app_with_agent();
+    let id = AgentId(0);
+    let closest_idx = {
+        let agent = app.agents.get_mut(&id).unwrap();
+        agent
+            .scrollback
+            .push_block(interjection_block("please also add tests", Some(1)));
+        let closest = agent.scrollback.push_block(user_block("next", Some(3)));
+        agent.scrollback.push_block(user_block("after", Some(5)));
+        agent.scrollback.prepare_layout(80, 40);
+        agent.scrollback.set_selected(Some(0));
+        agent.scrollback.index_of_id(closest).unwrap()
+    };
+
+    let effects = dispatch(Action::Rewind, &mut app);
+    assert!(matches!(
+        effects.first(),
+        Some(Effect::FetchRewindPoints { .. })
+    ));
+    dispatch(
+        Action::TaskComplete(TaskResult::RewindPointsLoaded {
+            agent_id: id,
+            points: vec![
+                rewind_point_preview(5, "after"),
+                rewind_point_preview(3, "next"),
+            ],
+        }),
+        &mut app,
+    );
+
+    let state = agent_ref(&app, id).rewind_state.as_ref().unwrap();
+    match &state.phase {
+        crate::views::rewind::RewindPhase::Picker { points, selected } => {
+            assert_eq!(*selected, 1);
+            assert_eq!(
+                points.get(*selected).map(|point| point.prompt_index),
+                Some(3)
+            );
+        }
+        other => panic!("expected the picker on the closest later point, got {other:?}"),
+    }
+    assert_eq!(state.anchor_entry_idx, closest_idx);
+}
+
+/// Removing the selected steer leaves the highlight on the enclosing prompt.
+/// The next prompt must not become the `/rewind` target.
+#[test]
+fn removing_the_selected_steer_rewinds_the_enclosing_prompt() {
+    let mut app = test_app_with_agent();
+    let id = AgentId(0);
+    let (steer_id, alpha_idx) = {
+        let agent = app.agents.get_mut(&id).unwrap();
+        let alpha = agent.scrollback.push_block(user_block("alpha", Some(0)));
+        agent
+            .scrollback
+            .push_block(interjection_block("earlier steer", Some(1)));
+        let steer = agent
+            .scrollback
+            .push_block(interjection_block("please also add tests", Some(2)));
+        agent.scrollback.push_block(user_block("bravo", Some(3)));
+        agent.scrollback.prepare_layout(80, 40);
+        let alpha_idx = agent.scrollback.index_of_id(alpha).unwrap();
+        let steer_idx = agent.scrollback.index_of_id(steer).unwrap();
+        agent.scrollback.set_selected(Some(steer_idx));
+        (steer, alpha_idx)
+    };
+
+    assert!(
+        app.agents
+            .get_mut(&id)
+            .unwrap()
+            .scrollback
+            .remove_entry(steer_id)
+    );
+    assert_eq!(
+        agent_ref(&app, id).scrollback.selected(),
+        Some(alpha_idx),
+        "the highlight stays on the enclosing prompt"
+    );
+
+    let effects = dispatch(Action::Rewind, &mut app);
+    assert!(matches!(
+        effects.first(),
+        Some(Effect::FetchRewindPoints { .. })
+    ));
+    let effects = dispatch(
+        Action::TaskComplete(TaskResult::RewindPointsLoaded {
+            agent_id: id,
+            points: vec![
+                rewind_point_preview(0, "alpha"),
+                rewind_point_preview(3, "bravo"),
+            ],
+        }),
+        &mut app,
+    );
+    assert!(
+        effects.is_empty(),
+        "confirm waits for Yes/No, got {effects:?}"
+    );
+    match agent_ref(&app, id).rewind_state.as_ref().unwrap().phase {
+        crate::views::rewind::RewindPhase::Confirm {
+            target_prompt_index,
+            ..
+        } => assert_eq!(target_prompt_index, 0),
+        ref other => panic!("expected confirm on the enclosing prompt, got {other:?}"),
+    }
+}
+
+/// A selected steer at the top has no enclosing prompt, so the highlight clears.
+#[test]
+fn removing_a_leading_selected_steer_clears_the_highlight() {
+    let mut app = test_app_with_agent();
+    let id = AgentId(0);
+    let steer = {
+        let agent = app.agents.get_mut(&id).unwrap();
+        let steer = agent
+            .scrollback
+            .push_block(interjection_block("please also add tests", Some(0)));
+        agent.scrollback.push_block(user_block("bravo", Some(1)));
+        agent.scrollback.set_selected(Some(0));
+        steer
+    };
+
+    assert!(
+        app.agents
+            .get_mut(&id)
+            .unwrap()
+            .scrollback
+            .remove_entry(steer)
+    );
+    assert_eq!(agent_ref(&app, id).scrollback.selected(), None);
+}
+
+/// Removing a selected prompt still leaves the highlight on the row that slides into its place.
+#[test]
+fn removing_the_selected_prompt_keeps_the_row_that_slides_in() {
+    let mut app = test_app_with_agent();
+    let id = AgentId(0);
+    let prompt = {
+        let agent = app.agents.get_mut(&id).unwrap();
+        let prompt = agent.scrollback.push_block(user_block("alpha", Some(0)));
+        agent.scrollback.push_block(user_block("bravo", Some(1)));
+        agent.scrollback.set_selected(Some(0));
+        prompt
+    };
+
+    assert!(
+        app.agents
+            .get_mut(&id)
+            .unwrap()
+            .scrollback
+            .remove_entry(prompt)
+    );
+    assert_eq!(agent_ref(&app, id).scrollback.selected(), Some(0));
+}
+
 /// Legacy meta-less scrollbacks: the positional count inside `shell_prompt_index_at` must also exclude interjections.
 #[test]
 fn shell_prompt_index_at_counting_fallback_skips_interjections() {

@@ -7,7 +7,7 @@ use crate::app::app_view::{ActiveView, AppView};
 use crate::scrollback::block::RenderBlock;
 use crate::scrollback::state::ScrollbackState;
 use crate::views::prompt_widget::{PromptWidget, StashedPrompt};
-use crate::views::rewind::{RewindPhase, RewindState};
+use crate::views::rewind::{RewindPhase, RewindPointInfo, RewindState};
 
 /// Positional counting skips every interjection, including an indexed steer.
 /// That steer is a rewind target through its own `prompt_index` (`shell_prompt_index_at`), not through this count.
@@ -426,6 +426,28 @@ pub(super) fn dispatch_rewind_success(
 
 // TaskResult handlers.
 
+/// Exact match wins. A vanished index resolves to the greatest point still before it.
+/// A later prompt is not a stand-in for the missing row.
+fn point_for_desired(points: &[RewindPointInfo], desired: usize) -> Option<&RewindPointInfo> {
+    if let Some(exact) = points.iter().find(|point| point.prompt_index == desired) {
+        return Some(exact);
+    }
+    points
+        .iter()
+        .filter(|point| point.prompt_index < desired)
+        .max_by_key(|point| point.prompt_index)
+}
+
+/// Index of the nearest point still after `desired` in a newest-first list.
+fn closest_later_row(sorted: &[RewindPointInfo], desired: usize) -> Option<usize> {
+    sorted
+        .iter()
+        .enumerate()
+        .filter(|(_, point)| point.prompt_index > desired)
+        .min_by_key(|(_, point)| point.prompt_index)
+        .map(|(index, _)| index)
+}
+
 pub(super) fn handle_rewind_points_loaded(
     app: &mut AppView,
     agent_id: AgentId,
@@ -451,46 +473,45 @@ pub(super) fn handle_rewind_points_loaded(
         return vec![];
     }
 
-    if let Some(dt) = desired_target {
-        let resolved = points
-            .iter()
-            .find(|p| p.prompt_index == dt)
-            .or_else(|| points.iter().max_by_key(|p| p.prompt_index))
-            .cloned();
-
-        if let Some(point) = resolved {
-            let target = point.prompt_index;
-            let preview = point.prompt_preview.clone();
-            let anchor = find_user_prompt_entry_for_shell_index(&agent.scrollback, target);
-            let draft = stashed.or_else(|| stash_prompt(&mut agent.prompt));
-            if let Some(entry_idx) = anchor {
-                agent.scrollback.set_selected(Some(entry_idx));
-            }
-            return begin_rewind(
-                agent,
-                agent_id,
-                target,
-                anchor.unwrap_or(0),
-                draft,
-                preview,
-                confirm,
-            );
+    if let Some(dt) = desired_target
+        && let Some(point) = point_for_desired(&points, dt).cloned()
+    {
+        let target = point.prompt_index;
+        let preview = point.prompt_preview.clone();
+        let anchor = find_user_prompt_entry_for_shell_index(&agent.scrollback, target);
+        let draft = stashed.or_else(|| stash_prompt(&mut agent.prompt));
+        if let Some(entry_idx) = anchor {
+            agent.scrollback.set_selected(Some(entry_idx));
         }
+        return begin_rewind(
+            agent,
+            agent_id,
+            target,
+            anchor.unwrap_or(0),
+            draft,
+            preview,
+            confirm,
+        );
     }
 
     let mut sorted = points;
     sorted.sort_by(|a, b| b.prompt_index.cmp(&a.prompt_index));
+    // No earlier point remains. Open on the closest later point instead of confirming one.
+    let initial_selected = desired_target
+        .and_then(|desired| closest_later_row(&sorted, desired))
+        .unwrap_or(0);
     let draft = stashed.or_else(|| stash_prompt(&mut agent.prompt));
     let initial_anchor = sorted
-        .first()
-        .map(|p| {
-            find_user_prompt_entry_for_shell_index(&agent.scrollback, p.prompt_index).unwrap_or(0)
+        .get(initial_selected)
+        .map(|point| {
+            find_user_prompt_entry_for_shell_index(&agent.scrollback, point.prompt_index)
+                .unwrap_or(0)
         })
         .unwrap_or(0);
     agent.rewind_state = Some(RewindState {
         phase: RewindPhase::Picker {
             points: sorted,
-            selected: 0,
+            selected: initial_selected,
         },
         anchor_entry_idx: initial_anchor,
         stashed_draft: draft,
