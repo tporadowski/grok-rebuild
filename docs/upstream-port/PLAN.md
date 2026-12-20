@@ -56,6 +56,10 @@ Never decompile the official `grok` binary and never paste recovered pseudocode 
 
 Append new entries as `D-019`, `D-020`, and so on. Do not renumber.
 
+### D-376 — marketplace list JSON adds gitUrl, gitRef, and scope
+
+`v98-f01`. `grok plugin marketplace list --format json` prints the same document as `--json`. Passing both flags exits 2. `--format` accepts `text` or `json`; any other value, including `JSON`, exits 2. Text output is unchanged. Each JSON object keeps `name`, `kind`, and `source`. A git source also has `gitUrl`. `gitRef` is present when `branch` is set: a `refs/heads/` or `refs/tags/` prefix is removed when the rest is not empty, and every other branch value is copied as stored, including an empty string. `scope` is `local` on every row. An empty list is `[]`.
+
 ### D-375 — Package version 1.0.97
 
 The package version and the embedded changelog now include 1.0.97. `/release-notes` still prepends CDN `# ` sections whose headings are absent from that file. Every 1.0.97 row is terminal. The next pending row is `v98-f01`.
@@ -1658,7 +1662,7 @@ Refresh these numbers at the end of a session.
 
 Catalog rows: 1287. Pending: 264. Skipped: 10. Done: 790. Already: 124. Deferred: 99.
 
-**Next:** `v98-f01`.
+**Next:** `v98-f02`.
 
 ## Waves
 
@@ -2588,7 +2592,7 @@ id | status | wave | kind | flag | covered | note
 - v97-f07 | done | W2 | Features |  |  | **`grok plugin marketplace add`** lists the source's plugins and refuses a source that has none.
 - v97-x02 | done | W2 | Bug Fixes |  |  | **`grok plugin marketplace`** list, remove, and update print one-line results, and a failed update exits 1.
 - v97-x06 | done | W2 | Bug Fixes |  |  | **`grok plugin marketplace update`** now accepts a git URL or path as well as a name.
-- v98-f01 | pending | W2 | Features |  |  | **grok plugin marketplace list --format json** now works and includes gitUrl, gitRef and scope.
+- v98-f01 | done | W2 | Features |  |  | **grok plugin marketplace list --format json** now works and includes gitUrl, gitRef and scope.
 - v98-f02 | pending | W2 | Features |  |  | **Repeated flags** are now accepted; switches turn on, single-value flags keep the last value, and tool lists join.
 - v98-x05 | pending | W2 | Bug Fixes |  |  | **grok ls** and session search now clean titles and snippets consistently.
 - v98-x06 | pending | W2 | Bug Fixes |  |  | **grok plugin marketplace add** no longer suggests --force for a pinned commit the remote answers with a different one.

@@ -25,7 +25,7 @@ grok plugin marketplace add https://gitlab.com/acme/plugins.git  # any git host,
 grok plugin marketplace add ./my-marketplace                     # a local folder
 ```
 
-List, refresh, and remove sources with `grok plugin marketplace list`, `grok plugin marketplace update [<name>]`, and `grok plugin marketplace remove <url>`.
+List, refresh, and remove sources with `grok plugin marketplace list`, `grok plugin marketplace update [<name>]`, and `grok plugin marketplace remove <url>`. `grok plugin marketplace list --format json` (the same document as `--json`) adds `gitUrl`, `gitRef`, and `scope` to each source.
 
 You can also declare sources in config so they are always present.
 

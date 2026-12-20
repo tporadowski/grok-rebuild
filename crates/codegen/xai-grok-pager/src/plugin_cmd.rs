@@ -48,12 +48,17 @@ enum PluginEntry {
     },
 }
 
-/// Typed entry for `grok plugin marketplace list --json`.
+/// Typed entry for `grok plugin marketplace list --json` and `--format json`.
 #[derive(Serialize)]
 struct MarketplaceSourceEntry {
     name: String,
     kind: String,
     source: MarketplaceSourceDetail,
+    #[serde(rename = "gitUrl", skip_serializing_if = "Option::is_none")]
+    git_url: Option<String>,
+    #[serde(rename = "gitRef", skip_serializing_if = "Option::is_none")]
+    git_ref: Option<String>,
+    scope: &'static str,
 }
 
 #[derive(Serialize)]
@@ -163,13 +168,24 @@ pub struct MarketplaceArgs {
     pub command: MarketplaceCommand,
 }
 
+/// `grok plugin marketplace list --format`.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, clap::ValueEnum)]
+enum MarketplaceListFormat {
+    #[default]
+    Text,
+    Json,
+}
+
 #[derive(Debug, Subcommand, Clone)]
 pub enum MarketplaceCommand {
     /// List configured marketplace sources and their plugins
     List {
         /// Emit machine-readable JSON output.
-        #[arg(long)]
+        #[arg(long, conflicts_with = "format")]
         json: bool,
+        /// Output format; `json` is the same as `--json`
+        #[arg(long, value_enum, default_value_t = MarketplaceListFormat::Text)]
+        format: MarketplaceListFormat,
     },
     /// Add a marketplace source (git URL, GitHub shorthand, or local path)
     Add {
@@ -810,7 +826,9 @@ async fn run_marketplace(cmd: MarketplaceCommand) -> Result<()> {
     let sources = xai_grok_shell::plugin::load_filtered_marketplace_sources();
 
     match cmd {
-        MarketplaceCommand::List { json } => marketplace_list(&sources, json),
+        MarketplaceCommand::List { json, format } => {
+            marketplace_list(&sources, json || format == MarketplaceListFormat::Json)
+        }
         MarketplaceCommand::Add { url, force, git_ref } => {
             marketplace_add(&url, force, git_ref.as_deref())
         }
@@ -847,16 +865,38 @@ fn render_marketplace_list(
                         MarketplaceSourceDetail::Local { path: path.clone() }
                     }
                 };
+                let (git_url, git_ref) = match &s.kind {
+                    SourceKind::Git { url, branch } => (
+                        Some(url.clone()),
+                        branch.as_deref().map(marketplace_git_ref_display),
+                    ),
+                    SourceKind::Local { .. } => (None, None),
+                };
                 MarketplaceSourceEntry {
                     name: s.name.clone(),
                     kind: detail.kind().to_string(),
                     source: detail,
+                    git_url,
+                    git_ref,
+                    scope: "local",
                 }
             })
             .collect();
         return Ok(format!("{}\n", serde_json::to_string_pretty(&entries)?));
     }
     Ok(marketplace_list_text(sources))
+}
+
+/// `gitRef` drops one `refs/heads/` or `refs/tags/` prefix when the rest is not empty.
+fn marketplace_git_ref_display(branch: &str) -> String {
+    for prefix in ["refs/heads/", "refs/tags/"] {
+        if let Some(rest) = branch.strip_prefix(prefix) {
+            if !rest.is_empty() {
+                return rest.to_string();
+            }
+        }
+    }
+    branch.to_string()
 }
 
 /// Plain `marketplace list`: names padded to the longest, then `local`, then the identity.
@@ -1428,6 +1468,141 @@ mod tests {
     }
 
     #[test]
+    fn marketplace_list_json_adds_git_url_ref_and_scope() {
+        let sources = [
+            MarketplaceSource {
+                name: "heads".into(),
+                kind: SourceKind::Git {
+                    url: "https://github.com/example/heads.git".into(),
+                    branch: Some("refs/heads/feature/foo".into()),
+                },
+            },
+            MarketplaceSource {
+                name: "tags".into(),
+                kind: SourceKind::Git {
+                    url: "https://github.com/example/tags.git".into(),
+                    branch: Some("refs/tags/v1.2.3".into()),
+                },
+            },
+            MarketplaceSource {
+                name: "sha".into(),
+                kind: SourceKind::Git {
+                    url: "https://github.com/example/sha.git".into(),
+                    branch: Some("0123456789abcdef0123456789abcdef01234567".into()),
+                },
+            },
+            MarketplaceSource {
+                name: "empty".into(),
+                kind: SourceKind::Git {
+                    url: "https://github.com/example/empty.git".into(),
+                    branch: Some(String::new()),
+                },
+            },
+            MarketplaceSource {
+                name: "bare-prefix".into(),
+                kind: SourceKind::Git {
+                    url: "https://github.com/example/h.git".into(),
+                    branch: Some("refs/heads/".into()),
+                },
+            },
+            MarketplaceSource {
+                name: "remotes".into(),
+                kind: SourceKind::Git {
+                    url: "https://github.com/example/r.git".into(),
+                    branch: Some("refs/remotes/origin/main".into()),
+                },
+            },
+            MarketplaceSource {
+                name: "double".into(),
+                kind: SourceKind::Git {
+                    url: "https://github.com/example/d.git".into(),
+                    branch: Some("refs/heads/refs/tags/v1".into()),
+                },
+            },
+        ];
+        let json = render_marketplace_list(&sources, false).unwrap();
+        assert!(json.contains("heads"), "{json}");
+        assert!(!json.contains("gitUrl"), "{json}");
+        let json = render_marketplace_list(&sources, true).unwrap();
+        assert!(json.contains("\"gitRef\": \"feature/foo\""), "{json}");
+        assert!(json.contains("\"gitRef\": \"v1.2.3\""), "{json}");
+        assert!(
+            json.contains("\"gitRef\": \"0123456789abcdef0123456789abcdef01234567\""),
+            "{json}"
+        );
+        assert!(json.contains("\"gitRef\": \"\""), "{json}");
+        assert!(json.contains("\"gitRef\": \"refs/heads/\""), "{json}");
+        assert!(
+            json.contains("\"gitRef\": \"refs/remotes/origin/main\""),
+            "{json}"
+        );
+        assert!(json.contains("\"gitRef\": \"refs/tags/v1\""), "{json}");
+        assert_eq!(json.matches("\"scope\": \"local\"").count(), 7, "{json}");
+    }
+
+    #[test]
+    fn marketplace_list_format_matches_json_and_rejects_both() {
+        use clap::Parser;
+        #[derive(Parser)]
+        struct Wrap {
+            #[command(subcommand)]
+            command: PluginCommand,
+        }
+        let parse = |args: &[&str]| {
+            let mut all = vec!["grok"];
+            all.extend_from_slice(args);
+            Wrap::try_parse_from(all).map(|wrap| wrap.command)
+        };
+        let PluginCommand::Marketplace(mp) =
+            parse(&["marketplace", "list", "--format", "json"]).expect("format json")
+        else {
+            panic!("expected marketplace");
+        };
+        let MarketplaceCommand::List { json, format } = mp.command else {
+            panic!("expected list");
+        };
+        assert!(!json);
+        assert_eq!(format, MarketplaceListFormat::Json);
+
+        let PluginCommand::Marketplace(mp) =
+            parse(&["marketplace", "list", "--json"]).expect("--json")
+        else {
+            panic!("expected marketplace");
+        };
+        let MarketplaceCommand::List { json, format } = mp.command else {
+            panic!("expected list");
+        };
+        assert!(json);
+        assert_eq!(format, MarketplaceListFormat::Text);
+
+        let PluginCommand::Marketplace(mp) =
+            parse(&["marketplace", "list", "--format", "text"]).expect("format text")
+        else {
+            panic!("expected marketplace");
+        };
+        let MarketplaceCommand::List { json, format } = mp.command else {
+            panic!("expected list");
+        };
+        assert!(!json);
+        assert_eq!(format, MarketplaceListFormat::Text);
+
+        let both = parse(&["marketplace", "list", "--json", "--format", "json"]).unwrap_err();
+        assert_eq!(
+            both.kind(),
+            clap::error::ErrorKind::ArgumentConflict,
+            "{both}"
+        );
+        let yaml = parse(&["marketplace", "list", "--format", "yaml"]).unwrap_err();
+        assert_eq!(yaml.kind(), clap::error::ErrorKind::InvalidValue, "{yaml}");
+        let upper = parse(&["marketplace", "list", "--format", "JSON"]).unwrap_err();
+        assert_eq!(
+            upper.kind(),
+            clap::error::ErrorKind::InvalidValue,
+            "{upper}"
+        );
+    }
+
+    #[test]
     fn marketplace_add_git_ref_parses_and_rejects_a_local_path() {
         use clap::Parser;
         #[derive(Parser)]
@@ -1910,7 +2085,8 @@ gitrepo  local   file:///tmp/gitrepo
     \"kind\": \"local\",
     \"source\": {
       \"path\": \"/tmp/with-mp\"
-    }
+    },
+    \"scope\": \"local\"
   },
   {
     \"name\": \"gitrepo\",
@@ -1918,11 +2094,14 @@ gitrepo  local   file:///tmp/gitrepo
     \"source\": {
       \"url\": \"file:///tmp/gitrepo\",
       \"branch\": null
-    }
+    },
+    \"gitUrl\": \"file:///tmp/gitrepo\",
+    \"scope\": \"local\"
   }
 ]
 "
         );
+        assert_eq!(render_marketplace_list(&[], true).unwrap(), "[]\n");
 
         let root = tempfile::tempdir().unwrap();
         let plugins = root.path().join("with-mp");
