@@ -144,6 +144,8 @@ struct HeadlessEmitter {
     worktree_path: Option<String>,
     /// Reducer for the streaming formats; `None` for `plain`/`json`.
     reducer: Option<Box<dyn Reducer>>,
+    /// True once `begin_session` has run. `stream-json` failures before that stay on stderr.
+    session_begun: bool,
     /// Set when the prompt is sent; `result.duration_ms` on the terminal line is measured from it.
     prompt_started: Option<Instant>,
     out: std::io::Stdout,
@@ -167,6 +169,7 @@ impl HeadlessEmitter {
             usage: None,
             worktree_path: None,
             reducer: reducer_for(format),
+            session_begun: false,
             prompt_started: None,
             out: std::io::stdout(),
             output_closed: false,
@@ -223,6 +226,7 @@ impl HeadlessEmitter {
     }
     /// Emit the reducer preamble once the session context is known.
     fn begin_session(&mut self, ctx: SessionContext) {
+        self.session_begun = true;
         let Some(reducer) = self.reducer.as_mut() else {
             return;
         };
@@ -238,7 +242,7 @@ impl HeadlessEmitter {
     /// Render an `x.ai/*` lifecycle notification for the active format.
     fn on_lifecycle(&mut self, event: Lifecycle) {
         match self.format {
-            OutputFormat::Plain => eprint_line(&event.plain_message()),
+            OutputFormat::Plain | OutputFormat::StreamJson => eprint_line(&event.plain_message()),
             OutputFormat::Json => {}
             OutputFormat::StreamingJson | OutputFormat::StreamingMessagesJson => {
                 self.reduce_and_emit(StreamEvent::Lifecycle(event));
@@ -352,14 +356,14 @@ impl HeadlessEmitter {
                 self.text_buffer.push_str(text);
                 self.reduce_and_emit(StreamEvent::AgentMessage(text.to_string()));
             }
-            OutputFormat::StreamingJson => {
+            OutputFormat::StreamingJson | OutputFormat::StreamJson => {
                 self.reduce_and_emit(StreamEvent::AgentMessage(text.to_string()));
             }
         }
     }
     fn on_thought_chunk(&mut self, text: &str) {
         match self.format {
-            OutputFormat::Plain => {}
+            OutputFormat::Plain | OutputFormat::StreamJson => {}
             OutputFormat::Json => {
                 self.thought_buffer.push_str(text);
             }
@@ -441,8 +445,18 @@ impl HeadlessEmitter {
     /// A failure whose record is already on stdout.
     /// JSON formats keep the exit status and do not add a second `Error:` line on stderr.
     /// Plain mode still returns `err` so the process can print it.
+    /// Plain, and `stream-json` before the session opens, still print `Error:` on stderr.
+    fn reports_failure_on_stderr(&self) -> bool {
+        match self.format {
+            OutputFormat::Plain => true,
+            OutputFormat::StreamJson => !self.session_begun,
+            OutputFormat::Json
+            | OutputFormat::StreamingJson
+            | OutputFormat::StreamingMessagesJson => false,
+        }
+    }
     fn outcome_error(&self, err: anyhow::Error) -> anyhow::Error {
-        if self.format == OutputFormat::Plain {
+        if self.reports_failure_on_stderr() {
             err
         } else {
             let _ = err;
@@ -480,7 +494,9 @@ impl HeadlessEmitter {
             OutputFormat::Json => {
                 vec![self.build_json_result(stop_reason, session_id, request_id)]
             }
-            OutputFormat::StreamingJson | OutputFormat::StreamingMessagesJson => {
+            OutputFormat::StreamingJson
+            | OutputFormat::StreamingMessagesJson
+            | OutputFormat::StreamJson => {
                 let usage = self.usage.clone();
                 let structured_output = self.resolved_structured_output();
                 let result_text = self.text_buffer.clone();
@@ -516,7 +532,9 @@ impl HeadlessEmitter {
                 rendered.push('\n');
                 let _ = self.write_out(rendered.as_bytes(), false);
             }
-            OutputFormat::StreamingJson | OutputFormat::StreamingMessagesJson => {
+            OutputFormat::StreamingJson
+            | OutputFormat::StreamingMessagesJson
+            | OutputFormat::StreamJson => {
                 self.emit_lines(lines.to_vec());
             }
         }
@@ -536,7 +554,9 @@ impl HeadlessEmitter {
         match self.format {
             OutputFormat::Plain => eprint_line("Max turns reached"),
             OutputFormat::Json => {}
-            OutputFormat::StreamingJson | OutputFormat::StreamingMessagesJson => {
+            OutputFormat::StreamingJson
+            | OutputFormat::StreamingMessagesJson
+            | OutputFormat::StreamJson => {
                 let lines = self.reducer.as_mut().map(|reducer| reducer.max_turns());
                 if let Some(lines) = lines {
                     self.emit_lines(lines);
@@ -551,7 +571,12 @@ impl HeadlessEmitter {
             OutputFormat::Json => {
                 self.emit_line(&self.json_error(message));
             }
-            OutputFormat::StreamingJson | OutputFormat::StreamingMessagesJson => {
+            OutputFormat::StreamingJson
+            | OutputFormat::StreamingMessagesJson
+            | OutputFormat::StreamJson => {
+                if self.format == OutputFormat::StreamJson && !self.session_begun {
+                    return;
+                }
                 let usage = self.usage.clone();
                 let duration_ms = self.duration_ms();
                 let lines = self.reducer.as_mut().map(|reducer| {
@@ -1496,6 +1521,11 @@ pub async fn run_single_turn(
             include_partial_messages: options.include_partial_messages,
             api_key_auth: is_api_key_auth,
             context_window: session_models.get_context_window(),
+            user_texts: prompt
+                .as_ref()
+                .map(HeadlessPrompt::echoed_text_blocks)
+                .unwrap_or_default(),
+            cli_permission_mode: options.permission_mode_flag.clone(),
         });
     }
     let effort_unresolved = |token: &str| {

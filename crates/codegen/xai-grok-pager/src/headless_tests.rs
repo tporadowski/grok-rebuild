@@ -237,6 +237,8 @@ fn post_open_error_carries_real_session_context() {
         include_partial_messages: false,
         api_key_auth: true,
         context_window: None,
+        user_texts: Vec::new(),
+        cli_permission_mode: None,
     });
     let post_lines = post.error("boom", None, 0, None);
     let post_result = post_lines
@@ -989,6 +991,32 @@ fn turn_limit_json_reports_max_turn_requests_without_a_repeated_error_prefix() {
     assert!(!super::failure_already_reported(&plain_failure));
     assert_eq!(plain_failure.to_string(), "max turns reached");
 
+    let stream_json = HeadlessEmitter::new(OutputFormat::StreamJson, false);
+    let before_open = stream_json.outcome_error(anyhow::anyhow!("Not signed in"));
+    assert!(
+        !super::failure_already_reported(&before_open),
+        "stream-json still prints Error: before the session opens"
+    );
+    assert_eq!(before_open.to_string(), "Not signed in");
+    let mut stream_json = HeadlessEmitter::new(OutputFormat::StreamJson, false);
+    stream_json.begin_session(super::reducer::SessionContext {
+        session_id: "sess-1".into(),
+        model: Some("grok-4.7".into()),
+        cwd: "/repo".into(),
+        permission_mode: None,
+        mcp_servers: Vec::new(),
+        include_partial_messages: false,
+        api_key_auth: false,
+        context_window: None,
+        user_texts: vec!["pong".into()],
+        cli_permission_mode: None,
+    });
+    let after_open = stream_json.outcome_error(anyhow::anyhow!("Couldn't set model"));
+    assert!(
+        super::failure_already_reported(&after_open),
+        "an open stream-json session reports the failure on the stream"
+    );
+
     let mut messages = super::reducer::reducer_for(OutputFormat::StreamingMessagesJson)
         .expect("messages reducer");
     let _ = messages.begin(super::reducer::SessionContext {
@@ -1000,6 +1028,8 @@ fn turn_limit_json_reports_max_turn_requests_without_a_repeated_error_prefix() {
         include_partial_messages: false,
         api_key_auth: false,
         context_window: None,
+        user_texts: Vec::new(),
+        cli_permission_mode: None,
     });
     let _ = messages.reduce(super::reducer::StreamEvent::AgentMessage(
         "working".into(),
@@ -1339,6 +1369,8 @@ fn headless_mcp_image_results_reach_streaming_and_json() {
         include_partial_messages: false,
         api_key_auth: false,
         context_window: None,
+        user_texts: Vec::new(),
+        cli_permission_mode: None,
     });
     // The first content line carries `init`. The tool result stays buffered until finish.
     let _ = messages.reduce(event);
@@ -1394,6 +1426,8 @@ fn headless_mcp_image_results_reach_streaming_and_json() {
         include_partial_messages: false,
         api_key_auth: false,
         context_window: None,
+        user_texts: Vec::new(),
+        cli_permission_mode: None,
     });
     let _ = messages.reduce(text_event);
     let finished = messages.finish(&super::reducer::TurnEnd {

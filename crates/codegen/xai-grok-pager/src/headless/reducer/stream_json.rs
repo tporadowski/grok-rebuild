@@ -1,0 +1,704 @@
+//! The `stream-json` reducer.
+//!
+//! One NDJSON object per line: `system`/`init`, the echoed user prompt, assistant
+//! text, `tool_call` started/completed, and a terminal `result`. This is not the
+//! ACP `streaming-json` stream and not `streaming-messages-json`.
+
+use std::collections::HashMap;
+
+use agent_client_protocol as proto;
+use serde_json::{Map, Value, json};
+use xai_grok_shell::extensions::notification::PromptUsage;
+
+use super::{
+    Reducer, SessionContext, StreamEvent, ToolCallEvent, ToolCallUpdateEvent, TurnEnd,
+};
+
+/// `stream-json`: the compact headless event stream.
+pub(super) struct StreamJsonReducer {
+    begun: bool,
+    session_id: String,
+    model: Option<String>,
+    cwd: String,
+    /// `--permission-mode` as typed. Absent stays `default`, including when yolo is on.
+    permission_mode: Option<String>,
+    api_key_auth: bool,
+    user_texts: Vec<String>,
+    pending_text: String,
+    /// Assistant texts joined with nothing between them. That is the `result` string.
+    result_text: String,
+    open_tools: HashMap<String, OpenTool>,
+    max_turns_hit: bool,
+}
+
+struct OpenTool {
+    name: String,
+    arguments: String,
+    started_at: u64,
+    finished: bool,
+}
+
+impl StreamJsonReducer {
+    pub(super) fn new() -> Self {
+        Self {
+            begun: false,
+            session_id: String::new(),
+            model: None,
+            cwd: String::new(),
+            permission_mode: None,
+            api_key_auth: false,
+            user_texts: Vec::new(),
+            pending_text: String::new(),
+            result_text: String::new(),
+            open_tools: HashMap::new(),
+            max_turns_hit: false,
+        }
+    }
+
+    fn init_line(&self) -> Value {
+        let mut line = Map::new();
+        line.insert("type".into(), json!("system"));
+        line.insert("subtype".into(), json!("init"));
+        line.insert(
+            "apiKeySource".into(),
+            json!(if self.api_key_auth { "user" } else { "login" }),
+        );
+        line.insert("cwd".into(), json!(self.cwd));
+        line.insert("session_id".into(), json!(self.session_id));
+        if let Some(model) = &self.model {
+            line.insert("model".into(), json!(model));
+        }
+        line.insert(
+            "permissionMode".into(),
+            json!(stream_permission_mode(self.permission_mode.as_deref())),
+        );
+        Value::Object(line)
+    }
+
+    fn user_line(&self) -> Value {
+        let content: Vec<Value> = self
+            .user_texts
+            .iter()
+            .map(|text| json!({"type": "text", "text": text}))
+            .collect();
+        json!({
+            "type": "user",
+            "message": {"role": "user", "content": content},
+            "session_id": self.session_id,
+        })
+    }
+
+    /// Flush buffered assistant text. `timestamp_ms` is set only when a tool call
+    /// is what closed the message, and it is that tool's start time.
+    fn flush_assistant(&mut self, timestamp_ms: Option<u64>) -> Option<Value> {
+        let text = std::mem::take(&mut self.pending_text);
+        if text.is_empty() {
+            return None;
+        }
+        self.result_text.push_str(&text);
+        let mut line = Map::new();
+        line.insert("type".into(), json!("assistant"));
+        line.insert(
+            "message".into(),
+            json!({
+                "role": "assistant",
+                "content": [{"type": "text", "text": text}],
+            }),
+        );
+        line.insert("session_id".into(), json!(self.session_id));
+        if let Some(stamp) = timestamp_ms {
+            line.insert("timestamp_ms".into(), json!(stamp));
+        }
+        Some(Value::Object(line))
+    }
+
+    fn tool_line(
+        &self,
+        subtype: &str,
+        call_id: &str,
+        name: &str,
+        arguments: &str,
+        result: Option<&Value>,
+        started_at: u64,
+        completed_at: Option<u64>,
+    ) -> Value {
+        let mut function = Map::new();
+        function.insert("name".into(), json!(name));
+        function.insert("arguments".into(), json!(arguments));
+        if let Some(result) = result {
+            function.insert("result".into(), result.clone());
+        }
+        let mut tool_call = Map::new();
+        tool_call.insert("function".into(), Value::Object(function));
+        tool_call.insert("startedAtMs".into(), json!(started_at.to_string()));
+        if let Some(done) = completed_at {
+            tool_call.insert("completedAtMs".into(), json!(done.to_string()));
+        }
+        json!({
+            "type": "tool_call",
+            "subtype": subtype,
+            "call_id": call_id,
+            "tool_call": tool_call,
+            "session_id": self.session_id,
+            "timestamp_ms": completed_at.unwrap_or(started_at),
+        })
+    }
+
+    fn on_tool_call(&mut self, tc: ToolCallEvent) -> Vec<Value> {
+        let now = now_ms();
+        let mut out = Vec::new();
+        if let Some(line) = self.flush_assistant(Some(now)) {
+            out.push(line);
+        }
+        let arguments = arguments_json(&tc.raw_input);
+        out.push(self.tool_line(
+            "started",
+            &tc.tool_call_id,
+            &tc.tool_name,
+            &arguments,
+            None,
+            now,
+            None,
+        ));
+        self.open_tools.insert(
+            tc.tool_call_id,
+            OpenTool {
+                name: tc.tool_name,
+                arguments,
+                started_at: now,
+                finished: false,
+            },
+        );
+        out
+    }
+
+    fn on_tool_update(&mut self, update: ToolCallUpdateEvent) -> Vec<Value> {
+        let Some(subtype) = terminal_subtype(update.status) else {
+            return Vec::new();
+        };
+        let now = now_ms();
+        let known = self
+            .open_tools
+            .get(&update.tool_call_id)
+            .map(|tool| {
+                (
+                    tool.finished,
+                    tool.name.clone(),
+                    tool.arguments.clone(),
+                    tool.started_at,
+                )
+            });
+        if known.as_ref().is_some_and(|(finished, ..)| *finished) {
+            return Vec::new();
+        }
+        let (name, arguments, started_at) = match known {
+            Some((_, name, arguments, started_at)) => (name, arguments, started_at),
+            None => ("tool".to_string(), "{}".to_string(), now),
+        };
+        if let Some(tool) = self.open_tools.get_mut(&update.tool_call_id) {
+            tool.finished = true;
+        }
+        let result = tool_result(&update.raw_output, &update.content);
+        vec![self.tool_line(
+            subtype,
+            &update.tool_call_id,
+            &name,
+            &arguments,
+            Some(&result),
+            started_at,
+            Some(now),
+        )]
+    }
+
+    fn terminal_kind(&self, stop_reason: &str) -> (&'static str, bool) {
+        if self.max_turns_hit {
+            ("error_max_turns", true)
+        } else if stop_reason == "cancelled" || stop_reason == "refusal" {
+            ("error_during_execution", true)
+        } else {
+            ("success", false)
+        }
+    }
+
+    fn result_line(
+        &self,
+        subtype: &str,
+        is_error: bool,
+        duration_ms: u64,
+        usage: Option<&Value>,
+        request_id: &str,
+        error_message: Option<&str>,
+    ) -> Value {
+        let mut line = Map::new();
+        line.insert("type".into(), json!("result"));
+        line.insert("subtype".into(), json!(subtype));
+        line.insert("duration_ms".into(), json!(duration_ms));
+        line.insert(
+            "duration_api_ms".into(),
+            json!(duration_api_ms(usage, duration_ms)),
+        );
+        line.insert("is_error".into(), json!(is_error));
+        line.insert("result".into(), json!(self.result_text));
+        line.insert("session_id".into(), json!(self.session_id));
+        if !request_id.is_empty() {
+            line.insert("request_id".into(), json!(request_id));
+        }
+        if let Some(usage) = stream_usage(usage) {
+            line.insert("usage".into(), usage);
+        }
+        if let Some(message) = error_message {
+            line.insert("errors".into(), json!([message]));
+        }
+        Value::Object(line)
+    }
+}
+
+impl Reducer for StreamJsonReducer {
+    fn begin(&mut self, ctx: SessionContext) -> Vec<Value> {
+        self.begun = true;
+        self.session_id = ctx.session_id;
+        self.model = ctx.model;
+        self.cwd = ctx.cwd;
+        self.permission_mode = ctx.cli_permission_mode;
+        self.api_key_auth = ctx.api_key_auth;
+        self.user_texts = ctx.user_texts;
+        let mut lines = vec![self.init_line()];
+        if !self.user_texts.is_empty() {
+            lines.push(self.user_line());
+        }
+        lines
+    }
+
+    fn reduce(&mut self, event: StreamEvent) -> Vec<Value> {
+        match event {
+            StreamEvent::AgentMessage(text) => {
+                self.pending_text.push_str(&text);
+                Vec::new()
+            }
+            StreamEvent::ToolCall(tc) => self.on_tool_call(tc),
+            StreamEvent::ToolCallUpdate(update) => self.on_tool_update(update),
+            StreamEvent::AgentThought(_)
+            | StreamEvent::Plan(_)
+            | StreamEvent::AvailableCommands { .. }
+            | StreamEvent::Lifecycle(_)
+            | StreamEvent::ResponseStarted { .. }
+            | StreamEvent::ReasoningCompleted { .. }
+            | StreamEvent::ResponseCompleted { .. }
+            | StreamEvent::TurnUsage { .. } => Vec::new(),
+        }
+    }
+
+    fn max_turns(&mut self) -> Vec<Value> {
+        self.max_turns_hit = true;
+        Vec::new()
+    }
+
+    fn finish(&mut self, end: &TurnEnd<'_>) -> Vec<Value> {
+        let mut out = Vec::new();
+        if let Some(line) = self.flush_assistant(None) {
+            out.push(line);
+        }
+        let (subtype, is_error) = self.terminal_kind(end.stop_reason);
+        let mut line = self.result_line(
+            subtype,
+            is_error,
+            end.duration_ms,
+            end.usage,
+            end.request_id,
+            None,
+        );
+        if !is_error {
+            super::attach_structured_output(&mut line, end.structured_output.clone());
+        }
+        out.push(line);
+        out
+    }
+
+    fn error(
+        &mut self,
+        message: &str,
+        usage: Option<&Value>,
+        duration_ms: u64,
+        _stop_reason: Option<&str>,
+    ) -> Vec<Value> {
+        // A failure before the session opens is stderr only. Official `stream-json`
+        // writes no stdout line for "not signed in" or a missing resume target.
+        if !self.begun {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        if let Some(line) = self.flush_assistant(None) {
+            out.push(line);
+        }
+        out.push(self.result_line(
+            "error_during_execution",
+            true,
+            duration_ms,
+            usage,
+            "",
+            Some(message),
+        ));
+        out
+    }
+}
+
+fn stream_permission_mode(mode: Option<&str>) -> &'static str {
+    match mode {
+        Some("default") => "default",
+        Some("acceptEdits") => "acceptEdits",
+        Some("auto") => "auto",
+        Some("dontAsk") => "dontAsk",
+        Some("bypassPermissions") => "bypassPermissions",
+        Some("plan") => "plan",
+        _ => "default",
+    }
+}
+
+fn arguments_json(raw_input: &Value) -> String {
+    match raw_input {
+        Value::Null => "{}".to_string(),
+        Value::String(text) => text.clone(),
+        other => serde_json::to_string(other).unwrap_or_else(|_| "{}".to_string()),
+    }
+}
+
+fn tool_result(raw_output: &Value, content: &Value) -> Value {
+    if raw_output.is_null() { content.clone() } else { raw_output.clone() }
+}
+
+fn terminal_subtype(status: Option<proto::ToolCallStatus>) -> Option<&'static str> {
+    match status {
+        Some(proto::ToolCallStatus::Completed) => Some("completed"),
+        Some(proto::ToolCallStatus::Failed) => Some("failed"),
+        _ => None,
+    }
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX))
+        .unwrap_or(0)
+}
+
+fn duration_api_ms(usage: Option<&Value>, duration_ms: u64) -> u64 {
+    let api = usage
+        .and_then(|value| serde_json::from_value::<PromptUsage>(value.clone()).ok())
+        .map(|parsed| parsed.totals.api_duration_ms)
+        .unwrap_or(0);
+    if api > 0 { api } else { duration_ms }
+}
+
+/// CamelCase `result.usage`. `inputTokens` is the uncached prompt portion.
+/// `cacheWriteTokens` is cache creation. Absent usage is omitted, not zero-filled.
+fn stream_usage(usage: Option<&Value>) -> Option<Value> {
+    let parsed = serde_json::from_value::<PromptUsage>(usage?.clone()).ok()?;
+    let totals = &parsed.totals;
+    let no_tokens = totals.model_calls == 0
+        && totals.input_tokens == 0
+        && totals.output_tokens == 0
+        && totals.cached_read_tokens == 0
+        && totals.cache_creation_tokens == 0
+        && parsed.model_usage.is_empty();
+    if parsed.usage_is_incomplete && no_tokens {
+        return None;
+    }
+    let input = totals
+        .input_tokens
+        .saturating_sub(totals.cached_read_tokens)
+        .saturating_sub(totals.cache_creation_tokens);
+    Some(json!({
+        "inputTokens": input,
+        "outputTokens": totals.output_tokens,
+        "cacheReadTokens": totals.cached_read_tokens,
+        "cacheWriteTokens": totals.cache_creation_tokens,
+        "reasoningTokens": totals.reasoning_tokens,
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{Reducer, SessionContext, StreamEvent, TurnEnd, reducer_for};
+    use super::*;
+    use crate::headless::OutputFormat;
+    use agent_client_protocol as proto;
+
+    fn context(user_texts: Vec<String>, cli_permission_mode: Option<String>, api_key: bool) -> SessionContext {
+        SessionContext {
+            session_id: "sess-1".into(),
+            model: Some("grok-4.7".into()),
+            cwd: "/repo".into(),
+            permission_mode: Some("bypassPermissions".into()),
+            mcp_servers: Vec::new(),
+            include_partial_messages: false,
+            api_key_auth: api_key,
+            context_window: None,
+            user_texts,
+            cli_permission_mode,
+        }
+    }
+
+    fn opened() -> Box<dyn Reducer> {
+        let mut reducer = reducer_for(OutputFormat::StreamJson).expect("stream-json reducer");
+        let _ = reducer.begin(context(vec!["Reply with the single word pong.".into()], None, false));
+        reducer
+    }
+
+    fn tool_call(name: &str, raw_input: Value) -> StreamEvent {
+        StreamEvent::ToolCall(super::super::ToolCallEvent {
+            tool_call_id: "call-1".into(),
+            title: name.into(),
+            tool_kind: Some("read".into()),
+            status: Some(proto::ToolCallStatus::InProgress),
+            tool_name: name.into(),
+            raw_input,
+            content: json!([]),
+            locations: json!([]),
+            backend_web_search: false,
+        })
+    }
+
+    fn tool_update(status: proto::ToolCallStatus, raw_output: Value) -> StreamEvent {
+        StreamEvent::ToolCallUpdate(super::super::ToolCallUpdateEvent {
+            tool_call_id: "call-1".into(),
+            status: Some(status),
+            content: json!([]),
+            raw_output,
+            locations: json!([]),
+        })
+    }
+
+    fn usage() -> Value {
+        json!({
+            "inputTokens": 100,
+            "outputTokens": 10,
+            "cachedReadTokens": 40,
+            "cacheCreationTokens": 5,
+            "reasoningTokens": 3,
+            "apiDurationMs": 80,
+            "totalTokens": 155,
+        })
+    }
+
+    #[test]
+    fn stream_json_writes_init_user_assistant_tool_and_result() {
+        use clap::ValueEnum;
+        let parsed = OutputFormat::from_str("stream-json", true).expect("clap name");
+        assert_eq!(parsed, OutputFormat::StreamJson);
+        assert!(reducer_for(OutputFormat::Plain).is_none());
+
+        let mut reducer = reducer_for(OutputFormat::StreamJson).expect("reducer");
+        let opened = reducer.begin(context(
+            vec!["Read note.txt".into()],
+            None,
+            false,
+        ));
+        let init = opened.first().expect("init");
+        assert_eq!(init["type"], "system");
+        assert_eq!(init["subtype"], "init");
+        assert_eq!(init["apiKeySource"], "login");
+        assert_eq!(init["cwd"], "/repo");
+        assert_eq!(init["session_id"], "sess-1");
+        assert_eq!(init["model"], "grok-4.7");
+        assert_eq!(
+            init["permissionMode"], "default",
+            "yolo's effective mode is not the stream-json permissionMode: {init}"
+        );
+        assert!(init.get("uuid").is_none(), "init has no uuid: {init}");
+        assert!(init.get("tools").is_none(), "init has no tools: {init}");
+        assert!(init.get("mcp_servers").is_none(), "{init}");
+        assert!(init.get("skills").is_none(), "{init}");
+        assert!(init.get("slash_commands").is_none(), "{init}");
+
+        let user = opened.get(1).expect("user echo");
+        assert_eq!(user["type"], "user");
+        assert_eq!(user["session_id"], "sess-1");
+        assert_eq!(user["message"]["role"], "user");
+        assert_eq!(user["message"]["content"][0]["type"], "text");
+        assert_eq!(user["message"]["content"][0]["text"], "Read note.txt");
+
+        assert!(
+            reducer
+                .reduce(StreamEvent::AgentMessage("I'll read `note.txt`.".into()))
+                .is_empty()
+        );
+        assert!(
+            reducer
+                .reduce(StreamEvent::AgentThought("hidden".into()))
+                .is_empty(),
+            "thoughts are not stream-json lines"
+        );
+        let started = reducer.reduce(tool_call(
+            "read_file",
+            json!({"target_file": "note.txt"}),
+        ));
+        assert_eq!(started.len(), 2, "assistant text flushes before the tool: {started:?}");
+        let assistant = &started[0];
+        assert_eq!(assistant["type"], "assistant");
+        assert_eq!(assistant["message"]["content"][0]["text"], "I'll read `note.txt`.");
+        assert!(assistant.get("uuid").is_none(), "{assistant}");
+        assert!(assistant["message"].get("id").is_none(), "{assistant}");
+        assert!(assistant["message"].get("model").is_none(), "{assistant}");
+        let stamp = assistant["timestamp_ms"].as_u64().expect("tool-boundary stamp");
+        let call = &started[1];
+        assert_eq!(call["type"], "tool_call");
+        assert_eq!(call["subtype"], "started");
+        assert_eq!(call["call_id"], "call-1");
+        assert_eq!(call["tool_call"]["function"]["name"], "read_file");
+        assert_eq!(
+            call["tool_call"]["function"]["arguments"],
+            "{\"target_file\":\"note.txt\"}"
+        );
+        assert!(call["tool_call"]["function"].get("result").is_none());
+        assert_eq!(call["tool_call"]["startedAtMs"], stamp.to_string());
+        assert_eq!(call["timestamp_ms"], stamp);
+        assert_ne!(call["tool_call"]["function"]["name"], "readToolCall");
+
+        let payload = json!({"success": {"type": "ReadFile", "FileContent": {"raw_output": "hello\n"}}});
+        let completed = reducer.reduce(tool_update(proto::ToolCallStatus::Completed, payload.clone()));
+        let done = completed.first().expect("completed tool");
+        assert_eq!(done["subtype"], "completed");
+        assert_eq!(done["call_id"], "call-1");
+        assert_eq!(done["tool_call"]["function"]["name"], "read_file");
+        assert_eq!(
+            done["tool_call"]["function"]["arguments"],
+            "{\"target_file\":\"note.txt\"}"
+        );
+        assert_eq!(done["tool_call"]["function"]["result"], payload);
+        let completed_at = done["tool_call"]["completedAtMs"]
+            .as_str()
+            .expect("completedAtMs string");
+        assert_eq!(done["timestamp_ms"], completed_at.parse::<u64>().unwrap());
+        assert!(
+            reducer
+                .reduce(tool_update(proto::ToolCallStatus::Completed, json!("again")))
+                .is_empty(),
+            "a second completion does not repeat the line"
+        );
+
+        assert!(
+            reducer
+                .reduce(StreamEvent::AgentMessage("```\nhello\n```".into()))
+                .is_empty()
+        );
+        let usage = usage();
+        let finished = reducer.finish(&TurnEnd {
+            stop_reason: "end_turn",
+            session_id: "sess-1",
+            request_id: "req-1",
+            usage: Some(&usage),
+            structured_output: Some(Ok(json!({"ok": true}))),
+            result_text: "ignored",
+            duration_ms: 90,
+        });
+        let final_text = finished.first().expect("final assistant");
+        assert_eq!(final_text["type"], "assistant");
+        assert_eq!(final_text["message"]["content"][0]["text"], "```\nhello\n```");
+        assert!(
+            final_text.get("timestamp_ms").is_none(),
+            "the closing assistant line has no timestamp: {final_text}"
+        );
+        let result = finished.get(1).expect("result");
+        assert_eq!(result["type"], "result");
+        assert_eq!(result["subtype"], "success");
+        assert_eq!(result["is_error"], false);
+        assert_eq!(result["duration_ms"], 90);
+        assert_eq!(result["duration_api_ms"], 80);
+        assert_eq!(
+            result["result"], "I'll read `note.txt`.```\nhello\n```",
+            "assistant texts join with no separator, and thoughts stay out"
+        );
+        assert_eq!(result["session_id"], "sess-1");
+        assert_eq!(result["request_id"], "req-1");
+        assert_eq!(result["usage"]["inputTokens"], 55);
+        assert_eq!(result["usage"]["outputTokens"], 10);
+        assert_eq!(result["usage"]["cacheReadTokens"], 40);
+        assert_eq!(result["usage"]["cacheWriteTokens"], 5);
+        assert_eq!(result["usage"]["reasoningTokens"], 3);
+        assert!(result["usage"].get("input_tokens").is_none());
+        assert!(result.get("uuid").is_none(), "{result}");
+        assert!(result.get("num_turns").is_none(), "{result}");
+        assert!(result.get("stop_reason").is_none(), "{result}");
+        assert!(result.get("modelUsage").is_none(), "{result}");
+        assert!(result.get("errors").is_none(), "{result}");
+        assert_eq!(result["structuredOutput"], json!({"ok": true}));
+    }
+
+    #[test]
+    fn stream_json_permission_and_api_key_follow_the_flag() {
+        let mut reducer = reducer_for(OutputFormat::StreamJson).expect("reducer");
+        let lines = reducer.begin(context(
+            vec!["one".into(), "two".into()],
+            Some("auto".into()),
+            true,
+        ));
+        let init = lines.first().expect("init");
+        assert_eq!(init["permissionMode"], "auto");
+        assert_eq!(init["apiKeySource"], "user");
+        let user = lines.get(1).expect("user");
+        assert_eq!(user["message"]["content"][0]["text"], "one");
+        assert_eq!(user["message"]["content"][1]["text"], "two");
+
+        let mut unknown = reducer_for(OutputFormat::StreamJson).expect("reducer");
+        let lines = unknown.begin(context(Vec::new(), Some("nope".into()), false));
+        assert_eq!(lines.len(), 1, "no prompt means no user line");
+        assert_eq!(lines[0]["permissionMode"], "default");
+    }
+
+    #[test]
+    fn stream_json_error_before_open_writes_nothing_and_max_turns_is_a_result() {
+        let mut reducer = reducer_for(OutputFormat::StreamJson).expect("reducer");
+        assert!(
+            reducer.error("Not signed in", None, 0, None).is_empty(),
+            "pre-session failures stay off stdout"
+        );
+
+        let mut reducer = opened();
+        reducer.reduce(StreamEvent::AgentMessage("partial".into()));
+        let lines = reducer.error("Couldn't set model", None, 12, None);
+        let assistant = lines.first().expect("flushed text");
+        assert_eq!(assistant["message"]["content"][0]["text"], "partial");
+        let result = lines.get(1).expect("error result");
+        assert_eq!(result["subtype"], "error_during_execution");
+        assert_eq!(result["is_error"], true);
+        assert_eq!(result["result"], "partial");
+        assert_eq!(result["errors"][0], "Couldn't set model");
+        assert_eq!(result["duration_ms"], 12);
+        assert_eq!(result["duration_api_ms"], 12);
+        assert!(result.get("request_id").is_none(), "{result}");
+        assert!(result.get("uuid").is_none(), "{result}");
+
+        let mut reducer = opened();
+        assert!(reducer.max_turns().is_empty());
+        reducer.reduce(StreamEvent::AgentMessage("stopped".into()));
+        let lines = reducer.finish(&TurnEnd {
+            stop_reason: "max_turn_requests",
+            session_id: "sess-1",
+            request_id: "req-9",
+            usage: None,
+            structured_output: None,
+            result_text: "",
+            duration_ms: 4,
+        });
+        let result = lines.last().expect("max-turns result");
+        assert_eq!(result["subtype"], "error_max_turns");
+        assert_eq!(result["is_error"], true);
+        assert_eq!(result["result"], "stopped");
+        assert!(result.get("usage").is_none(), "{result}");
+        assert!(result.get("structuredOutput").is_none(), "{result}");
+    }
+
+    #[test]
+    fn stream_json_failed_tool_is_not_completed() {
+        let mut reducer = opened();
+        let _ = reducer.reduce(tool_call("bash", json!({"command": "false"})));
+        let lines = reducer.reduce(tool_update(
+            proto::ToolCallStatus::Failed,
+            json!({"error": "exit 1"}),
+        ));
+        let failed = lines.first().expect("failed tool");
+        assert_eq!(failed["subtype"], "failed");
+        assert_eq!(failed["tool_call"]["function"]["name"], "bash");
+        assert_eq!(failed["tool_call"]["function"]["result"]["error"], "exit 1");
+    }
+}

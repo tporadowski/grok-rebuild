@@ -27,7 +27,7 @@ Grok processes the prompt, runs any necessary tools, and prints the result to st
 | `-r, --resume <ID_OR_TITLE>` | Resume an existing session by ID, or by title for the current directory, ignoring letter case (a sole manually renamed match wins among duplicates; remaining duplicates error with their IDs; UUID-shaped values always take the ID path; scripts should prefer IDs) |
 | `-c, --continue`        | Continue the most recent session in current directory  |
 | `--cwd <PATH>`          | Set working directory                                 |
-| `--output-format <FMT>` | Output format: `plain`, `json`, `streaming-json`, `streaming-messages-json` |
+| `--output-format <FMT>` | Output format: `plain`, `json`, `streaming-json`, `streaming-messages-json`, `stream-json` |
 | `--include-partial-messages` | Emit raw `stream_event` deltas. Only affects `--output-format streaming-messages-json`; ignored (with a warning) otherwise. |
 | `--yolo`                | Auto-approve all tool executions                      |
 | `--rules <TEXT>`        | Custom rules for the system prompt                    |
@@ -116,7 +116,7 @@ grok -p "Build the project" --allow "Bash"
 
 ## Output Formats
 
-Headless mode supports four output formats, selected with `--output-format`.
+Headless mode supports five output formats, selected with `--output-format`.
 
 ### plain (default)
 
@@ -248,6 +248,38 @@ Per-response `message_id`/`stopReason`/`signature` are populated on the Messages
 API backend; other backends report what they carry.
 
 Grok may also emit `max_turns_reached` and `auto_compact_*` events; treat the list as non-exhaustive and switch on `type`.
+
+### stream-json
+
+Newline-delimited JSON for a headless run. This is a separate format from `streaming-json` (ACP session updates) and from `streaming-messages-json` (Messages API messages). Switch on `type`.
+
+The stream opens with `system`/`init`, echoes the prompt as a `user` message, then writes assistant text and tool calls as they finish, and closes with `result`:
+
+```json
+{"type":"system","subtype":"init","apiKeySource":"login","cwd":"/repo","session_id":"abc123","model":"grok-4.7","permissionMode":"default"}
+{"type":"user","message":{"role":"user","content":[{"type":"text","text":"Reply with the single word pong."}]},"session_id":"abc123"}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"pong"}]},"session_id":"abc123"}
+{"type":"result","subtype":"success","duration_ms":1234,"duration_api_ms":1234,"is_error":false,"result":"pong","session_id":"abc123","request_id":"req-1","usage":{"inputTokens":100,"outputTokens":1,"cacheReadTokens":0,"cacheWriteTokens":0,"reasoningTokens":0}}
+```
+
+A tool call is two lines. `arguments` is a JSON string. `startedAtMs` and `completedAtMs` are decimal strings. `timestamp_ms` is a number. The assistant text that led into the tool carries the same `timestamp_ms` as the start line. The assistant text after the tool does not. `result` is those assistant texts joined with nothing added between them.
+
+```json
+{"type":"tool_call","subtype":"started","call_id":"call_1","tool_call":{"function":{"name":"read_file","arguments":"{\"target_file\":\"note.txt\"}"},"startedAtMs":"1700000000000"},"session_id":"abc123","timestamp_ms":1700000000000}
+{"type":"tool_call","subtype":"completed","call_id":"call_1","tool_call":{"function":{"name":"read_file","arguments":"{\"target_file\":\"note.txt\"}","result":{"success":true}},"startedAtMs":"1700000000000","completedAtMs":"1700000000007"},"session_id":"abc123","timestamp_ms":1700000000007}
+```
+
+`function.name` is the tool's own name (`read_file`, `bash`). `function.result` is that tool's raw result. A failed tool uses `subtype` `failed`.
+
+- `apiKeySource` is `login` for a signed-in account and `user` for an API key.
+- `permissionMode` is the `--permission-mode` value (`default`, `acceptEdits`, `auto`, `dontAsk`, `bypassPermissions`, `plan`). An unknown value and a run with no flag both report `default`. `--yolo` and `--always-approve` do not change this field.
+- `usage.inputTokens` is uncached prompt tokens. `cacheReadTokens` is cache hits. `cacheWriteTokens` is cache creation. `reasoningTokens` counts reasoning. There is no separate thought line.
+- `duration_api_ms` is the ledger's API time when that time is non-zero, and `duration_ms` otherwise.
+- `--json-schema` adds `structuredOutput` on a successful `result`, the same way as the other JSON formats.
+- A failure before the session opens (not signed in, a `--resume` target that does not exist) prints `Error:` on stderr and writes nothing to stdout.
+- After the session opens, a failure or the turn limit still closes the stream. The `result` line has `is_error` true, `subtype` `error_during_execution` or `error_max_turns`, and `errors` when there is a message. Stderr does not print that failure a second time.
+- `--include-partial-messages` does not change this format.
+- Init does not list tools, MCP servers, skills, or a uuid.
 
 ### streaming-messages-json
 

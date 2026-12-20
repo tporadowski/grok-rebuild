@@ -10,6 +10,7 @@ use crate::headless::OutputFormat;
 
 mod acp;
 mod messages;
+mod stream_json;
 
 use self::acp::AcpReducer;
 use self::messages::MessagesReducer;
@@ -392,6 +393,10 @@ pub(crate) struct SessionContext {
     pub api_key_auth: bool,
     /// The current model's total context window in tokens, when known.
     pub context_window: Option<u64>,
+    /// Text blocks of the headless prompt. `stream-json` echoes them as the user line.
+    pub user_texts: Vec<String>,
+    /// `--permission-mode` as typed. `stream-json` does not substitute yolo for a missing flag.
+    pub cli_permission_mode: Option<String>,
 }
 
 pub(crate) struct TurnEnd<'a> {
@@ -441,6 +446,7 @@ pub(crate) fn reducer_for(format: OutputFormat) -> Option<Box<dyn Reducer>> {
     match format {
         OutputFormat::StreamingJson => Some(Box::new(AcpReducer)),
         OutputFormat::StreamingMessagesJson => Some(Box::new(MessagesReducer::new())),
+        OutputFormat::StreamJson => Some(Box::new(stream_json::StreamJsonReducer::new())),
         OutputFormat::Plain | OutputFormat::Json => None,
     }
 }

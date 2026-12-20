@@ -262,6 +262,7 @@ Output formats:
 | `plain` | (default) | Human-readable text |
 | `json` | `--output-format json` | Single JSON object with `text`, `stopReason`, `sessionId`, and `requestId` |
 | `streaming-json` | `--output-format streaming-json` | NDJSON event stream for real-time processing |
+| `stream-json` | `--output-format stream-json` | Compact NDJSON events: init, the prompt, assistant text, tool calls, and a result |
 
 Example CI/CD usage:
 

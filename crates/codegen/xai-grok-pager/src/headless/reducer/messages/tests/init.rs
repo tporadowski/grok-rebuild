@@ -94,6 +94,8 @@ fn messages_init_maps_permission_mode_and_api_key_source() {
         include_partial_messages: false,
         api_key_auth: false,
         context_window: None,
+        user_texts: Vec::new(),
+        cli_permission_mode: None,
     });
     let out = r.reduce(StreamEvent::AgentMessage("hi".into()));
     let Some(init) = out.first() else {

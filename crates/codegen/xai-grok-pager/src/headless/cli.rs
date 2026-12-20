@@ -16,6 +16,9 @@ pub enum OutputFormat {
     /// NDJSON in the Anthropic Messages API wire format.
     #[value(name = "streaming-messages-json")]
     StreamingMessagesJson,
+    /// Compact NDJSON event stream: init, the user prompt, assistant text, tool calls, and a result.
+    #[value(name = "stream-json")]
+    StreamJson,
 }
 
 pub fn parse_json_schema(input: &str) -> anyhow::Result<serde_json::Value> {
@@ -116,6 +119,20 @@ impl HeadlessPrompt {
     fn from_json(json_str: &str) -> anyhow::Result<Self> {
         let blocks = parse_prompt_json(without_leading_bom(json_str))?;
         Ok(Self::Blocks(blocks))
+    }
+
+    /// Text blocks echoed on the `stream-json` user line. Image blocks are not text.
+    pub(crate) fn echoed_text_blocks(&self) -> Vec<String> {
+        match self {
+            Self::Text(text) => vec![text.clone()],
+            Self::Blocks(blocks) => blocks
+                .iter()
+                .filter_map(|block| match block {
+                    acp::ContentBlock::Text(text) => Some(text.text.clone()),
+                    _ => None,
+                })
+                .collect(),
+        }
     }
 
     pub fn into_content_blocks(self) -> Vec<acp::ContentBlock> {
@@ -712,6 +729,29 @@ mod tests {
         .unwrap();
         let from_file = HeadlessPrompt::from_file(&path).expect("json file with a mark parses");
         assert_eq!(block_text(from_file), "from file");
+    }
+
+    #[test]
+    fn stream_json_echoes_prompt_text() {
+        let text = HeadlessPrompt::from_args(Some("Reply with the single word pong."), None, None)
+            .unwrap()
+            .expect("prompt");
+        assert_eq!(
+            text.echoed_text_blocks(),
+            vec!["Reply with the single word pong.".to_string()]
+        );
+
+        let json = HeadlessPrompt::from_args(
+            None,
+            Some(r#"[{"type":"text","text":"one"},{"type":"text","text":"two"}]"#),
+            None,
+        )
+        .unwrap()
+        .expect("blocks");
+        assert_eq!(
+            json.echoed_text_blocks(),
+            vec!["one".to_string(), "two".to_string()]
+        );
     }
 }
 

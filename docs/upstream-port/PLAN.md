@@ -1644,7 +1644,7 @@ Refresh these numbers at the end of a session.
 
 Catalog rows: 1287. Pending: 287. Skipped: 10. Done: 769. Already: 122. Deferred: 99.
 
-**Next:** `v97-f04`.
+**Next:** `v97-x04`.
 
 ## Waves
 
@@ -2434,7 +2434,7 @@ id | status | wave | kind | flag | covered | note
 - v92-x02 | done | W11 | Bug Fixes |  |  | **Headless runs** (`grok -p`) now stop after 5 minutes of no model output instead of hanging indefinitely.
 - v94-f01 | done | W11 | Features |  |  | **--image** flag lets headless prompts (`-p`, `--prompt-file`, etc.) attach image files.
 - v94-x08 | already | W11 | Bug Fixes |  |  | **Turn token count** now includes tokens from tool calls and their results.
-- v97-f04 | pending | W11 | Features |  |  | **Headless runs** can write a newline-delimited JSON event stream with `--output-format stream-json`.
+- v97-f04 | done | W11 | Features |  |  | **Headless runs** can write a newline-delimited JSON event stream with `--output-format stream-json`.
 - v97-x04 | pending | W11 | Bug Fixes |  |  | **`grok -p --show-thinking`** now fails with a clear error instead of silently ignoring the flag.
 - v97-x11 | pending | W11 | Bug Fixes |  |  | **`--output-format stream-json`** includes workflow agent output again.
 - v98-x02 | pending | W11 | Bug Fixes |  |  | **--stream-partial-output** now refuses early in text/json headless runs with a clear error.
