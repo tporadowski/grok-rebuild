@@ -56,6 +56,10 @@ Never decompile the official `grok` binary and never paste recovered pseudocode 
 
 Append new entries as `D-019`, `D-020`, and so on. Do not renumber.
 
+### D-377 — a mismatched pinned commit does not suggest `--force`
+
+`v98-x06`. When `grok plugin marketplace add --git-ref <full sha>` checks out a different commit than that pin, stderr is `Fetching plugins from <url>...` and `Not adding "<url>": the git repository there gave commit <got> when asked for <wanted>.` That line does not suggest `--force`, and the source is not written. A missing commit, and a fetch that fails, still suggest `--force`. An empty tree fetched at the pinned commit still suggests `--force`.
+
 ### D-376 — marketplace list JSON adds gitUrl, gitRef, and scope
 
 `v98-f01`. `grok plugin marketplace list --format json` prints the same document as `--json`. Passing both flags exits 2. `--format` accepts `text` or `json`; any other value, including `JSON`, exits 2. Text output is unchanged. Each JSON object keeps `name`, `kind`, and `source`. A git source also has `gitUrl`. `gitRef` is present when `branch` is set: a `refs/heads/` or `refs/tags/` prefix is removed when the rest is not empty, and every other branch value is copied as stored, including an empty string. `scope` is `local` on every row. An empty list is `[]`.
@@ -1662,7 +1666,7 @@ Refresh these numbers at the end of a session.
 
 Catalog rows: 1287. Pending: 264. Skipped: 10. Done: 790. Already: 124. Deferred: 99.
 
-**Next:** `v98-x06`.
+**Next:** `v98-x02`.
 
 ## Waves
 
@@ -2595,7 +2599,7 @@ id | status | wave | kind | flag | covered | note
 - v98-f01 | done | W2 | Features |  |  | **grok plugin marketplace list --format json** now works and includes gitUrl, gitRef and scope.
 - v98-f02 | done | W2 | Features |  |  | **Repeated flags** are now accepted; switches turn on, single-value flags keep the last value, and tool lists join.
 - v98-x05 | done | W2 | Bug Fixes |  |  | **grok ls** and session search now clean titles and snippets consistently.
-- v98-x06 | pending | W2 | Bug Fixes |  |  | **grok plugin marketplace add** no longer suggests --force for a pinned commit the remote answers with a different one.
+- v98-x06 | done | W2 | Bug Fixes |  |  | **grok plugin marketplace add** no longer suggests --force for a pinned commit the remote answers with a different one.
 - v99-f03 | pending | W2 | Features |  |  | **`grok about`** now shows version, account and system details in text or JSON.
 - v99-f04 | pending | W2 | Features |  |  | **`grok generate-rule`** now helps create project or user rule files interactively.
 - v99-f05 | pending | W2 | Features |  |  | **--api-key** and **--auth-token** flags now work the same as their environment-variable counterparts.

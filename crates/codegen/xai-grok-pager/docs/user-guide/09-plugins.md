@@ -237,6 +237,8 @@ grok plugin marketplace add my-org/my-org-plugins   # GitHub shorthand, a git UR
 grok plugin install gdrive --trust
 ```
 
+`grok plugin marketplace add --git-ref <commit>` refuses when that repository checks out a different commit. The refusal names the commit it received and does not suggest `--force`.
+
 To install it for everyone automatically instead of person by person, see [Distribute across an organization](#distribute-across-an-organization).
 
 ---

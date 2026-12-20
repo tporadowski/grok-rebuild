@@ -1090,6 +1090,11 @@ fn marketplace_add_report(
                 ) {
                     Ok(path) => path,
                     Err(e) => {
+                        if xai_grok_plugin_marketplace::git::is_pinned_commit_mismatch(&e) {
+                            return Err(format!(
+                                "{stderr}\nNot adding \"{git_url}\": {e}"
+                            ));
+                        }
                         return Err(format!(
                             "{stderr}\n{e}\nNot adding \"{git_url}\": the git repository there could not be fetched. Re-run with --force to add it anyway (e.g. a host only reachable on VPN)."
                         ));
@@ -1892,6 +1897,81 @@ mod tests {
             forced_git.contains(&format!("git = \"{missing_url}\"")),
             "{forced_git}"
         );
+    }
+
+    #[test]
+    fn marketplace_add_refuses_a_pin_the_remote_checked_out_as_another_commit() {
+        let root = tempfile::tempdir().expect("temp dir");
+        let repo = root.path().join("repo");
+        std::fs::create_dir_all(repo.join("plugins/one")).unwrap();
+        std::fs::write(repo.join("plugins/one/keep"), "k").unwrap();
+        git_ok(&repo, &["init", "-b", "main"]);
+        git_ok(&repo, &["config", "user.email", "test@example.com"]);
+        git_ok(&repo, &["config", "user.name", "Test User"]);
+        git_ok(&repo, &["add", "plugins"]);
+        git_ok(&repo, &["commit", "-m", "init"]);
+        git_ok(&repo, &["tag", "-a", "v1", "-m", "ann"]);
+        let commit = git_stdout(&repo, &["rev-parse", "HEAD"]);
+        let tag = git_stdout(&repo, &["rev-parse", "v1"]);
+        assert_ne!(commit, tag);
+        let url = format!("file://{}", repo.display());
+        let cache = root.path().join("cache");
+
+        let mismatch_home = root.path().join("mismatch-home");
+        std::fs::create_dir_all(&mismatch_home).unwrap();
+        let mismatch = marketplace_add_report(
+            &mismatch_home,
+            &cache,
+            &[],
+            &url,
+            false,
+            Some(&tag),
+        )
+        .unwrap_err();
+        assert_eq!(
+            mismatch,
+            format!(
+                "Fetching plugins from {url}...\nNot adding \"{url}\": the git repository there gave commit {commit} when asked for {tag}."
+            )
+        );
+        assert!(!mismatch.contains("--force"), "{mismatch}");
+        assert!(
+            !mismatch_home
+                .join(xai_grok_config::USER_CONFIG_FILENAME)
+                .exists()
+        );
+
+        let ok_home = root.path().join("ok-home");
+        std::fs::create_dir_all(&ok_home).unwrap();
+        let added = marketplace_add_report(&ok_home, &cache, &[], &url, false, Some(&commit))
+            .expect("the pinned commit itself is added");
+        assert!(added.stdout.contains("✓ Added marketplace"), "{added:?}");
+        assert!(!added.stderr.contains("gave commit"), "{}", added.stderr);
+
+        let bad = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        let bad_home = root.path().join("bad-home");
+        std::fs::create_dir_all(&bad_home).unwrap();
+        let missing = marketplace_add_report(&bad_home, &cache, &[], &url, false, Some(bad))
+            .unwrap_err();
+        assert!(missing.contains("--force"), "{missing}");
+        assert!(!missing.contains("gave commit"), "{missing}");
+    }
+
+    fn git_stdout(dir: &Path, args: &[&str]) -> String {
+        let out = std::process::Command::new("git")
+            .args(args)
+            .current_dir(dir)
+            .output()
+            .unwrap_or_else(|e| panic!("git {args:?}: {e}"));
+        assert!(
+            out.status.success(),
+            "git {args:?} failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8(out.stdout)
+            .expect("git stdout")
+            .trim()
+            .to_string()
     }
 
     fn git_ok(dir: &Path, args: &[&str]) {

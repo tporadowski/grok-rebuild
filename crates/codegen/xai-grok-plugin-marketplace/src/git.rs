@@ -104,16 +104,66 @@ fn sync_cache_locked(
     let branch = branch
         .map(xai_grok_agent::plugins::git_install::validate_git_ref)
         .transpose()?;
+    let pinned = branch.filter(|name| {
+        xai_grok_agent::plugins::git_install::is_full_commit_sha(name)
+    });
     if cache_dir.join(".git").exists() {
-        if mode == SyncMode::UseTtl && is_cache_fresh(cache_dir) {
+        // A fresh cache still has to be read again when its commit is not the pin.
+        let pin_matches = match pinned {
+            Some(sha) => checked_out_commit(cache_dir)
+                .ok()
+                .is_some_and(|got| got.eq_ignore_ascii_case(sha)),
+            None => true,
+        };
+        if mode == SyncMode::UseTtl && is_cache_fresh(cache_dir) && pin_matches {
             return Ok(());
         }
         fetch_reset_cached_repo(cache_dir, branch).or_else(|e| {
             tracing::warn!(error = %e, "git fetch/reset failed, re-cloning marketplace cache");
             reclone_repo(url, branch, cache_dir)
-        })
+        })?;
     } else {
-        clone_repo(url, branch, cache_dir)
+        clone_repo(url, branch, cache_dir)?;
+    }
+    if let Some(sha) = pinned {
+        let got = checked_out_commit(cache_dir)?;
+        if !got.eq_ignore_ascii_case(sha) {
+            return Err(pinned_commit_mismatch_error(&got, sha));
+        }
+    }
+    Ok(())
+}
+
+/// The remote answered, and the checkout is not the commit `--git-ref` named.
+/// Callers must not suggest `--force` for this; a failed fetch still may.
+pub fn pinned_commit_mismatch_error(got: &str, wanted: &str) -> String {
+    format!("the git repository there gave commit {got} when asked for {wanted}.")
+}
+
+pub fn is_pinned_commit_mismatch(error: &str) -> bool {
+    let Some(rest) = error.strip_prefix("the git repository there gave commit ") else {
+        return false;
+    };
+    let Some((got, asked)) = rest.split_once(" when asked for ") else {
+        return false;
+    };
+    !got.is_empty() && asked.ends_with('.') && asked.len() > 1
+}
+
+fn checked_out_commit(repo_dir: &Path) -> Result<String, String> {
+    let mut cmd = git_command();
+    cmd.current_dir(repo_dir).args(["rev-parse", "HEAD"]);
+    let output = cmd
+        .output()
+        .map_err(|err| format!("git rev-parse failed: {err}"))?;
+    if !output.status.success() {
+        return Err(git_failure_message("rev-parse", &output.stderr));
+    }
+    let sha = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    if sha.is_empty() {
+        Err("git rev-parse failed: empty HEAD".to_string())
+    } else {
+        Ok(sha)
     }
 }
 
