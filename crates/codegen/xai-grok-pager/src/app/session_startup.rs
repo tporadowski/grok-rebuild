@@ -239,9 +239,58 @@ pub struct SessionStartupFlags<'a> {
     /// True when `--worktree` is set (any label, including empty default).
     pub has_worktree: bool,
 }
-/// `--resume` with no value, and `--resume=-1`, both name the most recent session.
+/// `--resume=-N` counts back through the current directory. `-1` and `-0` are the newest.
+/// A value that is not a minus sign plus digits is a session id or title.
+/// A digit string that does not fit in `u64` is still an index, past the end of any local list.
+pub fn parse_resume_recent_index(value: &str) -> Option<u64> {
+    let digits = value.strip_prefix('-')?;
+    if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    Some(digits.parse::<u64>().unwrap_or(u64::MAX))
+}
+/// `--resume` with no value, and `--resume=-1` / `--resume=-0`, name the most recent session.
 pub fn resume_value_is_most_recent(value: &str) -> bool {
-    value.is_empty() || value == "-1"
+    value.is_empty() || parse_resume_recent_index(value).is_some_and(|index| index <= 1)
+}
+/// The session `--resume=-N` names in `cwd`, newest first.
+/// `index` is 1-based. `1` is the newest admissible session. A larger index clamps to the oldest.
+/// The admissible set is the same one `--resume=-1` uses for this launch (headless rows only when
+/// this is a headless launch). An empty directory is the `--continue` miss.
+pub(crate) fn nth_recent_cwd_session(
+    cwd: &str,
+    index: u64,
+    selection: RecentSessionSelection,
+) -> anyhow::Result<(String, Option<String>)> {
+    let mut summaries =
+        xai_grok_shell::session::persistence::local_summaries_for_cwd_sync(cwd, selection)
+            .map_err(|error| {
+                anyhow::anyhow!(
+                    "{}",
+                    xai_grok_shell::session::persistence::session_list_failure_message(&error)
+                )
+            })?;
+    summaries.retain(|summary| !summary.is_unused_optimistic_husk());
+    summaries.sort_by_cached_key(|summary| {
+        (
+            std::cmp::Reverse(summary.last_active_at.unwrap_or(summary.updated_at)),
+            summary.info.id.0.to_string(),
+        )
+    });
+    if summaries.is_empty() {
+        anyhow::bail!(continue_miss_message(false));
+    }
+    let len = summaries.len();
+    let pos = usize::try_from(index.saturating_sub(1))
+        .unwrap_or(usize::MAX)
+        .min(len - 1);
+    let Some(summary) = summaries.get(pos) else {
+        anyhow::bail!(continue_miss_message(false));
+    };
+    Ok((
+        summary.info.id.to_string(),
+        summary.sandbox_profile.clone(),
+    ))
 }
 /// Split a `--resume` value into an explicit id and the most-recent bit.
 /// An empty value and `-1` are that sentinel, not a session id or title.
@@ -1582,7 +1631,8 @@ mod tests {
             }
         );
     }
-    /// `--resume=-1` is the most-recent sentinel, including from `grok -p`. `-2` stays a session token.
+    /// `--resume=-1` is the most-recent sentinel, including from `grok -p`.
+    /// `-2` stays the raw token until pin resolves it to the second newest session.
     #[serial_test::serial(GROK_HOME)]
     #[tokio::test]
     async fn resume_minus_one_opens_the_newest_session() {
@@ -1608,6 +1658,17 @@ mod tests {
         let other = parse(&["grok", "--resume=-2"]);
         assert!(!other.resume_most_recent());
         assert_eq!(other.session_to_resume(), Some("-2"));
+        assert_eq!(parse_resume_recent_index("-2"), Some(2));
+        assert_eq!(parse_resume_recent_index("-01"), Some(1));
+        assert_eq!(parse_resume_recent_index("-0"), Some(0));
+        assert_eq!(parse_resume_recent_index("-0002"), Some(2));
+        assert!(parse_resume_recent_index("-2a").is_none());
+        assert!(parse(&["grok", "--resume=-0"]).resume_most_recent());
+        assert!(parse(&["grok", "--resume=-01"]).resume_most_recent());
+        assert_eq!(
+            parse(&["grok", "--resume=-01"]).session_to_resume(),
+            None
+        );
         assert!(
             parse(&["grok", "--resume", "--no-leader"])
                 .resume_most_recent(),
@@ -1702,6 +1763,163 @@ mod tests {
             MaterializedStartup::Resume { session_id, .. } => assert_eq!(session_id, newer),
             other => panic!("expected Resume, got {other:?}"),
         }
+    }
+    /// `--resume=-N` is the Nth newest session in this directory. Past the end clamps to the oldest.
+    #[serial_test::serial(GROK_HOME)]
+    #[test]
+    fn resume_minus_n_pins_the_nth_session_in_this_directory() {
+        let mut fx = crate::test_util::GrokHomeFixture::new();
+        let cwd = fx.cwd_str();
+        let other = format!("{cwd}-other");
+        fx.write_summary(
+            &cwd,
+            "id-new",
+            serde_json::json!({
+                "updated_at": "2026-08-01T00:00:00Z",
+                "last_active_at": "2026-08-01T00:00:00Z",
+                "generated_title": "newest",
+                "sandbox_profile": "off",
+            }),
+        );
+        fx.write_summary(
+            &cwd,
+            "id-mid",
+            serde_json::json!({
+                "updated_at": "2026-07-01T00:00:00Z",
+                "last_active_at": "2026-07-01T00:00:00Z",
+                "generated_title": "second",
+                "sandbox_profile": "workspace",
+            }),
+        );
+        fx.write_summary(
+            &cwd,
+            "id-old",
+            serde_json::json!({
+                "updated_at": "2026-06-01T00:00:00Z",
+                "last_active_at": "2026-06-01T00:00:00Z",
+                "generated_title": "-2",
+            }),
+        );
+        fx.write_summary(
+            &other,
+            "id-elsewhere",
+            serde_json::json!({
+                "updated_at": "2026-09-01T00:00:00Z",
+                "last_active_at": "2026-09-01T00:00:00Z",
+                "generated_title": "other-dir",
+            }),
+        );
+        fx.write_summary(
+            &cwd,
+            "id-headless",
+            serde_json::json!({
+                "updated_at": "2026-10-01T00:00:00Z",
+                "last_active_at": "2026-10-01T00:00:00Z",
+                "generated_title": "headless-newest",
+                "session_kind": "headless",
+            }),
+        );
+
+        let mut second = parse(&["grok", "--resume=-2"]);
+        second
+            .pin_local_resume_target_for_cwd(Some(&cwd))
+            .expect("index 2");
+        assert_eq!(second.resume_session.as_deref(), Some("id-mid"));
+        assert_eq!(
+            second.saved_resume_profile_for_cwd(Some(&cwd)).as_deref(),
+            Some("workspace")
+        );
+        assert!(
+            !second.resume_most_recent(),
+            "the pinned id is a normal resume"
+        );
+
+        let mut padded = parse(&["grok", "--resume=-0002"]);
+        padded
+            .pin_local_resume_target_for_cwd(Some(&cwd))
+            .expect("leading zeros are the same index");
+        assert_eq!(padded.resume_session.as_deref(), Some("id-mid"));
+
+        let mut past = parse(&["grok", "--resume=-100"]);
+        past.pin_local_resume_target_for_cwd(Some(&cwd))
+            .expect("past the end");
+        assert_eq!(
+            past.resume_session.as_deref(),
+            Some("id-old"),
+            "a title of -2 does not win over the oldest session"
+        );
+
+        let mut huge = parse(&["grok", "--resume=-999999999999999999999"]);
+        huge.pin_local_resume_target_for_cwd(Some(&cwd))
+            .expect("overflow still clamps");
+        assert_eq!(huge.resume_session.as_deref(), Some("id-old"));
+
+        let mut headless_second = parse(&["grok", "-p", "ping", "--resume=-2"]);
+        headless_second
+            .pin_local_resume_target_for_cwd(Some(&cwd))
+            .expect("headless launch counts the headless row");
+        assert_eq!(
+            headless_second.resume_session.as_deref(),
+            Some("id-new"),
+            "headless is newest, so -2 is the next interactive row"
+        );
+
+        let mut interactive_second = parse(&["grok", "--resume=-2"]);
+        interactive_second
+            .pin_local_resume_target_for_cwd(Some(&cwd))
+            .unwrap();
+        assert_eq!(interactive_second.resume_session.as_deref(), Some("id-mid"));
+
+        let mut fork = parse(&["grok", "--fork-session", "--resume=-2"]);
+        fork.pin_local_resume_target_for_cwd(Some(&cwd)).unwrap();
+        match fork.session_startup_intent().unwrap() {
+            SessionStartupIntent::ForkFrom {
+                source_session_id: Some(id),
+                most_recent_for_cwd: false,
+                ..
+            } => assert_eq!(id, "id-mid"),
+            other => panic!("expected a fork from the second session, got {other:?}"),
+        }
+
+        let mut tie = crate::test_util::GrokHomeFixture::new();
+        let tie_cwd = tie.cwd_str();
+        for (id, title) in [("id-z", "high-id"), ("id-a", "low-id")] {
+            tie.write_summary(
+                &tie_cwd,
+                id,
+                serde_json::json!({
+                    "updated_at": "2026-05-01T00:00:00Z",
+                    "last_active_at": "2026-05-01T00:00:00Z",
+                    "generated_title": title,
+                }),
+            );
+        }
+        let mut tie_second = parse(&["grok", "--resume=-2"]);
+        tie_second
+            .pin_local_resume_target_for_cwd(Some(&tie_cwd))
+            .expect("timestamp tie");
+        assert_eq!(
+            tie_second.resume_session.as_deref(),
+            Some("id-z"),
+            "equal timestamps keep the smaller id first, so -2 is the larger id"
+        );
+        let (newest, _) = nth_recent_cwd_session(
+            &tie_cwd,
+            1,
+            RecentSessionSelection::Interactive,
+        )
+        .expect("index 1");
+        assert_eq!(newest, "id-a");
+
+        let empty = crate::test_util::GrokHomeFixture::new();
+        let err = parse(&["grok", "--resume=-2"])
+            .pin_local_resume_target_for_cwd(Some(&empty.cwd_str()))
+            .expect_err("no sessions");
+        let message = err.to_string();
+        assert!(
+            message.contains("No session found for current directory"),
+            "{message}"
+        );
     }
     #[test]
     fn intent_continue() {

@@ -704,7 +704,7 @@ pub struct PagerArgs {
         conflicts_with_all = ["system_prompt", "system_prompt_file"]
     )]
     pub system_prompt_override: Option<String>,
-    /// Resume a session by ID or title, the most recent if omitted, or the most recent with `-1`.
+    /// Resume a session by ID or title, the most recent if omitted, or the Nth most recent in this directory with `-N`.
     /// Non-ID values match session titles for the current directory, ignoring letter case; UUID-shaped values always mean IDs.
     /// Among duplicate titles a sole renamed match wins; otherwise the resume fails as ambiguous.
     #[arg(
@@ -1607,6 +1607,21 @@ impl PagerArgs {
     /// Same as [`Self::pin_local_resume_target`] with an explicit cwd, so tests never mutate the process cwd.
     pub fn pin_local_resume_target_for_cwd(&mut self, cwd: Option<&str>) -> anyhow::Result<()> {
         if self.chat() {
+            return Ok(());
+        }
+        if let Some(raw) = self.resume_session.as_deref()
+            && let Some(index) =
+                crate::app::session_startup::parse_resume_recent_index(raw).filter(|index| *index > 1)
+        {
+            let cwd = cwd.ok_or_else(|| anyhow::anyhow!("Failed to get cwd"))?;
+            let (id, profile) = crate::app::session_startup::nth_recent_cwd_session(
+                cwd,
+                index,
+                self.local_resume_selection(),
+            )?;
+            self.resume_target_pinned = true;
+            self.pinned_resume_profile = Some(profile);
+            self.resume_session = Some(id);
             return Ok(());
         }
         let Some(target) = self.session_to_resume().map(str::to_owned) else {

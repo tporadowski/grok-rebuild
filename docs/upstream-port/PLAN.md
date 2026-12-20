@@ -56,6 +56,10 @@ Never decompile the official `grok` binary and never paste recovered pseudocode 
 
 Append new entries as `D-019`, `D-020`, and so on. Do not renumber.
 
+### D-391 — `--resume=-N` is an index into the current directory
+
+`v99-f06`. Official 1.0.99 `--resume=-N` (the `=` form) is a 1-based index into the same current-directory list `--resume=-1` already uses. Newest is first. Headless rows count only for a headless launch. Equal timestamps keep the smaller session id first. `-0` and `-01` are the newest. A number past the end, and a digit string that does not fit in `u64`, resumes the oldest admissible session. An empty directory prints the existing no-session message. A numeric index is not a title match, including a title that is literally `-2`. Official clap rejects the spaced form (`--resume -2`). This tree still accepts it, from `v97-f09`, and applies the same index once the value is parsed. Pin rewrites `N > 1` to that session id and its sandbox profile before the sandbox and before title resolution. `-1` stays on the existing most-recent path.
+
 ### D-390 — `workflow` is already a `--tools` name
 
 `v99-f01`. Official 1.0.98 and 1.0.99 both accept `workflow` in `--tools` and `--disallowed-tools`. `--tools workflow` sends `search_tool`, `use_tool`, and `workflow`. `--tools read_file,workflow` adds `read_file`. `--disallowed-tools workflow` sends the default set without `workflow`. `Workflow` is not that name. Top-level `--help` matches on both binaries. This tree already does that on the parent grok-build toolset: `grok_build_core_toolset_with` includes `WorkflowTool` (`GrokBuild:workflow`), and `listed_tools` matches the short name `workflow`. An allowlist keeps that tool plus the MCP meta-tools. A denylist removes it. Child sessions still omit the workflow tool.
@@ -1720,7 +1724,7 @@ Refresh these numbers at the end of a session.
 
 Catalog rows: 1287. Pending: 255. Skipped: 10. Done: 799. Already: 124. Deferred: 99.
 
-**Next:** `v99-f06`.
+**Next:** `v99-f02`.
 
 ## Waves
 
@@ -3014,7 +3018,7 @@ id | status | wave | kind | flag | covered | note
 - v97-x01 | done | W8 | Bug Fixes |  |  | **The dashboard** lists the session a `/fork` came from after you quit and reopen.
 - v97-x05 | done | W8 | Bug Fixes |  |  | **The dashboard** scrolls by the lines the wheel or trackpad sends.
 - v97-x07 | already | W8 | Bug Fixes |  |  | **Session picker** open badges appear only when Enter switches to that session's tab.
-- v99-f06 | pending | W8 | Features |  |  | **`--resume=-N`** now resumes the Nth most recent session in the current directory.
+- v99-f06 | done | W8 | Features |  |  | **`--resume=-N`** now resumes the Nth most recent session in the current directory.
 - v101-x10 | pending | W8 | Bug Fixes |  |  | **On the dashboard, `+ N more`** shows the next 8 rows. When every row is visible, the line reads `show fewer`.
 - v102-x09 | pending | W8 | Bug Fixes |  |  | **Closing the session picker in Grok Build 2.0** stops its search, so the next search is not held up by the closed one.
 - v104-x03 | pending | W8 | Bug Fixes |  |  | **Prompts queued behind a running turn in Grok Build 2.0** show again after the session list has stopped updating.
