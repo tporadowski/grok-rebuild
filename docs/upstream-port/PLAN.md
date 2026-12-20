@@ -56,6 +56,10 @@ Never decompile the official `grok` binary and never paste recovered pseudocode 
 
 Append new entries as `D-019`, `D-020`, and so on. Do not renumber.
 
+### D-426 — A failed start that repeats a system error
+
+`v102-x04`. The note is the first line of the failed-start series. Later lines name a Windows service read (`v102-x12`), the missing working folder when Node cannot be found (`v103-x05`), and the Node binary that cannot be run (`v104-x06`). That starter is `gateway_bridge::local_workspace_supervisor` (`start_own`). `local-workspace` is off in this build, and the module is not in the tree. The TUI start that does exist reports a timeout, a managed-requirements failure, or a session-create failure once. Adding a supervisor so it can stop repeating an error it does not print would invent it. Those later rows stay pending until their own turns.
+
 ### D-425 — `/context` turn count follows a rewind
 
 `v102-x03`. After a rewind, `/context` shows how many turns remain. That number is the rewind target, so the count still updates when the transcript never stored that turn's start. A preview that does not rewind leaves the count where it is, and a files-only rewind leaves it where it is. The next turn still counts. An unfinished prompt left by an exit stays `v102-x08`. Keeping the count across a reload that missed the rewind turn's start stays `v103-x09`.
@@ -1942,7 +1946,7 @@ Refresh these numbers at the end of a session.
 
 Catalog rows: 1287. Pending: 216. Skipped: 10. Done: 824. Already: 132. Deferred: 105.
 
-**Next:** `v102-x04`.
+**Next:** `v102-x06`.
 
 ## Waves
 
@@ -2893,7 +2897,7 @@ id | status | wave | kind | flag | covered | note
 - v101-x08 | deferred | W2 | Bug Fixes |  |  | **Forking a session with very large attachments in Grok Build 2.0** no longer fails in the UI while the fork is still created.
 - v102-x02 | done | W2 | Bug Fixes |  |  | **Send Now during a running goal in Grok Build 2.0** drops a recap that would leave that message out.
 - v102-x03 | done | W2 | Bug Fixes |  |  | **`/context` in Grok Build 2.0** updates its turn count after a rewind even when that rewind's turn start was not shown.
-- v102-x04 | pending | W2 | Bug Fixes |  |  | **A failed start in Grok Build 2.0** no longer repeats the same system error twice.
+- v102-x04 | deferred | W2 | Bug Fixes |  |  | **A failed start in Grok Build 2.0** no longer repeats the same system error twice.
 - v102-x06 | pending | W2 | Bug Fixes |  |  | **A prompt given back unsent in Grok Build 2.0** from a steer or Send Now keeps its literal mark, so the next send does not treat it as a command.
 - v102-x07 | pending | W2 | Bug Fixes |  |  | **`/rewind` in Grok Build 2.0** no longer preselects the point that moved into a steer row that disappeared.
 - v102-x08 | pending | W2 | Bug Fixes |  |  | **`/context` in Grok Build 2.0** no longer counts a prompt that an exit left unfinished.
