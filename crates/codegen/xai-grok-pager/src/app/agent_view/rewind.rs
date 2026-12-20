@@ -32,6 +32,48 @@ impl AgentView {
             self.scrollback.scroll_to_entry_center(idx);
         }
     }
+
+    /// The prompt a rewind that stayed open across a reconnect is holding.
+    fn held_rewind_prompt_index(state: &crate::views::rewind::RewindState) -> Option<usize> {
+        use crate::views::rewind::RewindPhase;
+        match &state.phase {
+            RewindPhase::Picker { points, selected } => {
+                points.get(*selected).map(|point| point.prompt_index)
+            }
+            RewindPhase::Confirm {
+                target_prompt_index,
+                ..
+            }
+            | RewindPhase::Executing {
+                target_prompt_index,
+            } => Some(*target_prompt_index),
+            RewindPhase::Loading | RewindPhase::CancelOffer { .. } | RewindPhase::Error { .. } => {
+                state.selected_prompt_index
+            }
+        }
+    }
+
+    /// After a reload swaps the transcript, point the open rewind at that prompt's new row.
+    /// Follow would otherwise highlight the last reply and leave this row off the page.
+    pub(super) fn rebind_held_rewind_after_reload(&mut self) {
+        let Some(prompt_index) = self
+            .rewind_state
+            .as_ref()
+            .and_then(Self::held_rewind_prompt_index)
+        else {
+            return;
+        };
+        let Some(entry_idx) = crate::app::dispatch::find_user_prompt_entry_for_shell_index(
+            &self.scrollback,
+            prompt_index,
+        ) else {
+            return;
+        };
+        if let Some(rw) = self.rewind_state.as_mut() {
+            rw.anchor_entry_idx = entry_idx;
+        }
+        self.scrollback.reveal_entry_on_next_layout(entry_idx);
+    }
     pub(super) fn rewind_dim_from_entry(&self) -> Option<usize> {
         let rw = self.rewind_state.as_ref()?;
         match &rw.phase {
@@ -322,6 +364,147 @@ mod sync_rewind_anchor_to_picker_tests {
             agent.rewind_state.as_ref().unwrap().anchor_entry_idx,
             alpha_idx,
             "fallback: selected=2 → alpha"
+        );
+    }
+
+    fn entry_on_page(sb: &ScrollbackState, idx: usize) -> bool {
+        let (scroll, vh, _) = sb.scroll_info();
+        let Some(vy) = sb.get_cached_virtual_y() else {
+            return false;
+        };
+        let Some(&entry_y) = vy.get(idx) else {
+            return false;
+        };
+        let height = sb.get_cached_entry_height(idx).unwrap_or(0) as usize;
+        if height == 0 {
+            return false;
+        }
+        let bottom = scroll.saturating_add(vh as usize);
+        entry_y < bottom && entry_y.saturating_add(height) > scroll
+    }
+
+    /// Replay a long transcript with prompt 0 in the middle, then lay it out on a short page.
+    /// Follow starts on, so a reload that forgets the held rewind highlights the last reply at the bottom.
+    fn replay_prompt_in_the_middle(agent: &mut AgentView) -> usize {
+        assert!(
+            agent.scrollback.is_follow_mode(),
+            "precondition: follow is on before the reconnect"
+        );
+        agent.begin_session_reload(1);
+        agent.mark_reload_replay_seen();
+        for i in 0..20 {
+            agent
+                .scrollback
+                .push_block(RenderBlock::agent_message(format!("above {i}")));
+        }
+        let prompt_id = agent
+            .scrollback
+            .push_block(user_block("held prompt", Some(0)));
+        agent
+            .scrollback
+            .push_block(RenderBlock::agent_message("the reply"));
+        for i in 0..20 {
+            agent
+                .scrollback
+                .push_block(RenderBlock::agent_message(format!("below {i}")));
+        }
+        assert!(agent.finish_session_reload(1, true));
+        agent.scrollback.prepare_layout(80, 8);
+        agent
+            .scrollback
+            .index_of_id(prompt_id)
+            .expect("replayed prompt")
+    }
+
+    fn install_held_picker(agent: &mut AgentView) {
+        use crate::views::rewind::{RewindPhase, RewindPointInfo, RewindState};
+        let point = |pi: usize, preview: &str| RewindPointInfo {
+            prompt_index: pi,
+            created_at: String::new(),
+            num_file_snapshots: 0,
+            has_file_changes: false,
+            prompt_preview: Some(preview.into()),
+        };
+        agent.rewind_state = Some(RewindState {
+            phase: RewindPhase::Picker {
+                points: vec![point(0, "held prompt"), point(1, "later")],
+                selected: 0,
+            },
+            anchor_entry_idx: 3,
+            stashed_draft: None,
+            selected_prompt_index: Some(0),
+        });
+    }
+
+    #[test]
+    fn held_picker_after_reconnect_keeps_its_prompt_on_the_page() {
+        let mut agent = make_agent();
+        install_held_picker(&mut agent);
+        let prompt_idx = replay_prompt_in_the_middle(&mut agent);
+        assert_eq!(agent.scrollback.selected(), Some(prompt_idx));
+        assert!(
+            entry_on_page(&agent.scrollback, prompt_idx),
+            "scroll {} hides the held prompt",
+            agent.scrollback.scroll_offset()
+        );
+        assert_eq!(
+            agent.rewind_state.as_ref().unwrap().anchor_entry_idx,
+            prompt_idx
+        );
+        assert!(!agent.scrollback.is_follow_mode());
+        match &agent.rewind_state.as_ref().unwrap().phase {
+            crate::views::rewind::RewindPhase::Picker { selected, .. } => {
+                assert_eq!(*selected, 0);
+            }
+            other => panic!("picker stayed open, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn held_confirm_after_reconnect_keeps_its_prompt_on_the_page() {
+        use crate::views::rewind::{RewindPhase, RewindState};
+        let mut agent = make_agent();
+        agent.rewind_state = Some(RewindState {
+            phase: RewindPhase::Confirm {
+                target_prompt_index: 0,
+                active_idx: 1,
+                prompt_preview: Some("held prompt".into()),
+            },
+            anchor_entry_idx: 3,
+            stashed_draft: None,
+            selected_prompt_index: Some(0),
+        });
+        let prompt_idx = replay_prompt_in_the_middle(&mut agent);
+        assert_eq!(agent.scrollback.selected(), Some(prompt_idx));
+        assert!(entry_on_page(&agent.scrollback, prompt_idx));
+        assert_eq!(
+            agent.rewind_state.as_ref().unwrap().anchor_entry_idx,
+            prompt_idx
+        );
+        assert!(!agent.scrollback.is_follow_mode());
+        match &agent.rewind_state.as_ref().unwrap().phase {
+            RewindPhase::Confirm { active_idx, .. } => assert_eq!(*active_idx, 1),
+            other => panic!("confirm stayed open, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn reconnect_without_a_rewind_still_follows_the_last_reply() {
+        let mut agent = make_agent();
+        let prompt_idx = replay_prompt_in_the_middle(&mut agent);
+        assert!(agent.scrollback.is_follow_mode());
+        let selected = agent.scrollback.selected().expect("follow selects a row");
+        let last_reply = (0..agent.scrollback.len()).rev().find(|&i| {
+            matches!(
+                agent.scrollback.entry(i).map(|entry| &entry.block),
+                Some(RenderBlock::AgentMessage(_))
+            )
+        });
+        assert_eq!(Some(selected), last_reply);
+        assert_ne!(selected, prompt_idx);
+        assert!(
+            !entry_on_page(&agent.scrollback, prompt_idx),
+            "follow stays at the bottom, so the middle prompt is off the page"
         );
     }
 }

@@ -970,6 +970,64 @@ impl ScrollbackState {
         self.bump_generation();
     }
 
+    /// Select `entry_idx` on the next layout and scroll it onto the page when it is not already there.
+    /// Follow is cleared now so the layout's bottom pin cannot hide the row before that scroll.
+    pub(crate) fn reveal_entry_on_next_layout(&mut self, entry_idx: usize) {
+        if entry_idx >= self.entries.len() {
+            return;
+        }
+        self.follow_mode = false;
+        self.follow_preserve_scroll = false;
+        self.set_selected(Some(entry_idx));
+        self.pending_entry_reveal = Some(entry_idx);
+    }
+
+    /// Apply [`Self::reveal_entry_on_next_layout`] once the viewport has a size.
+    /// A zero-size layout keeps the request. Follow has already run for this pass, so this scroll wins.
+    pub(super) fn consume_pending_entry_reveal(&mut self) {
+        let Some(idx) = self.pending_entry_reveal else {
+            return;
+        };
+        if self.viewport_height == 0 || self.last_width == 0 {
+            return;
+        }
+        if idx >= self.entries.len() {
+            self.pending_entry_reveal = None;
+            return;
+        }
+        self.pending_entry_reveal = None;
+        self.follow_mode = false;
+        self.follow_preserve_scroll = false;
+        self.set_selected(Some(idx));
+        if !self.entry_intersects_viewport(idx) {
+            self.scroll_to_entry_center(idx);
+        }
+    }
+
+    fn entry_intersects_viewport(&self, idx: usize) -> bool {
+        let Some(cache) = self.layout_cache.as_ref() else {
+            return false;
+        };
+        let Some(&entry_y) = cache.virtual_y.get(idx) else {
+            return false;
+        };
+        let height = cache
+            .entries
+            .get(idx)
+            .map(|info| info.height as usize)
+            .unwrap_or(0);
+        if height == 0 {
+            return false;
+        }
+        let range = self.visible_entry_range();
+        let Some(&base_y) = cache.virtual_y.get(range.start) else {
+            return false;
+        };
+        let top = base_y.saturating_add(self.scroll_offset);
+        let bottom = top.saturating_add(self.viewport_height as usize);
+        entry_y < bottom && entry_y.saturating_add(height) > top
+    }
+
     /// Select entry `entry_idx` and reveal the start of searchable line `line_in_entry`.
     /// Wrapped or tall entries thus land the line on screen instead of scrolling it past the viewport.
     pub fn reveal_entry_line(&mut self, entry_idx: usize, line_in_entry: usize) {

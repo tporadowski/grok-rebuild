@@ -165,6 +165,10 @@ pub struct ScrollbackState {
     /// Consumed by the next `prepare_layout`; see [`StructuralScrollAnchor`].
     structural_scroll_anchor: Option<StructuralScrollAnchor>,
 
+    /// One-shot entry the next layout selects and brings onto the page.
+    /// A held rewind arms this after a reconnect replaces the transcript.
+    pending_entry_reveal: Option<usize>,
+
     // Sticky modes. Display mode applied to thinking blocks when they finish running. Defaults to `Collapsed`
     // (auto-collapse on finish). Toggled by `expand_all_thinking()` (Ctrl+E) between `Expanded` and `Collapsed`.
     thinking_display_mode: DisplayMode,
@@ -271,6 +275,7 @@ impl ScrollbackState {
             last_width: 0,
             layout_cache: None,
             structural_scroll_anchor: None,
+            pending_entry_reveal: None,
             thinking_display_mode: DisplayMode::Collapsed,
             expand_all_collapse_streak: 0,
             expand_all_hint_pending: false,
@@ -1684,6 +1689,7 @@ impl ScrollbackState {
             }
             self.dirty_heights.clear();
             self.gaps_may_be_dirty = false;
+            self.consume_pending_entry_reveal();
             return true;
         }
 
@@ -1740,6 +1746,7 @@ impl ScrollbackState {
             // A scroll/content change may have brought estimated entries into view (e.g. streaming while scrolled up); measure them exactly.
             self.settle_visible_measurements(width, layout::SettlementFollowPolicy::Evaluate);
             self.run_pending_warm_above(width);
+            self.consume_pending_entry_reveal();
             return !changes.is_empty();
         }
 
@@ -1759,6 +1766,7 @@ impl ScrollbackState {
         // Scroll-up (no dirty heights) reveals estimated off-screen entries; this is the on-demand measurement path for plain scrolling
         self.settle_visible_measurements(width, layout::SettlementFollowPolicy::Evaluate);
         self.run_pending_warm_above(width);
+        self.consume_pending_entry_reveal();
         false
     }
 

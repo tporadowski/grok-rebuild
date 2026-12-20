@@ -1273,6 +1273,8 @@ impl AgentView {
         self.activity_started_at = None;
         self.last_activity = None;
         self.reset_follow_ups_for_reload();
+        // The open rewind names a prompt index. Rebind it on the transcript this reload kept.
+        self.rebind_held_rewind_after_reload();
         dropped_heavy
     }
     /// Effective turn elapsed time, excluding time spent in question views (accumulated pauses plus the currently open one, on both clocks).

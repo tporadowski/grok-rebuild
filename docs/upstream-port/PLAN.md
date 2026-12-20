@@ -56,6 +56,12 @@ Never decompile the official `grok` binary and never paste recovered pseudocode 
 
 Append new entries as `D-019`, `D-020`, and so on. Do not renumber.
 
+### D-416 — A held rewind stays on its row after reconnect
+
+`v101-x04`. A rewind that is already open stays open across a reconnect. It stores a prompt index. A full replay replaces the transcript, and follow then highlights the last reply and scrolls to the bottom. That leaves the rewind's row unselected, or off the page.
+
+When the reload window closes, the open rewind resolves its prompt index in the transcript that is now live. The next layout selects that row. When the row is off the page, the layout scrolls it into view. Follow is off for that layout so the bottom pin cannot hide the row. A row already on the page keeps its scroll offset. The picker cursor stays on the point the user had. Picker preselect when a steer row disappears stays `v101-x07`, `v102-x07`, and `v102-x14`.
+
 ### D-415 — A queued prompt opens on its own page
 
 `v101-x02`. When a queued prompt's turn starts and page-flip is on, the viewport top is that prompt. System notes directly above it, including a worktree-ready line and a model-switch result, stay in the transcript above the new page. The first prompt still keeps earlier rows when they fit on the opening page.
@@ -1886,7 +1892,7 @@ Refresh these numbers at the end of a session.
 
 Catalog rows: 1287. Pending: 227. Skipped: 10. Done: 815. Already: 131. Deferred: 104.
 
-**Next:** `v101-x04`.
+**Next:** `v101-x08`.
 
 ## Waves
 
@@ -2833,7 +2839,7 @@ id | status | wave | kind | flag | covered | note
 - v100-x06 | already | W2 | Bug Fixes |  |  | **Session content search** finds an unused fork after Grok restarts.
 - v101-x01 | done | W2 | Bug Fixes |  |  | **`/context` in Grok Build 2.0** lists the AGENTS.md and project rules files the session loaded.
 - v101-x02 | done | W2 | Bug Fixes |  |  | **A queued prompt in Grok Build 2.0** opens on its own page when its turn starts, with that prompt at the top.
-- v101-x04 | pending | W2 | Bug Fixes |  |  | **After a reconnect in Grok Build 2.0, a held rewind** no longer leaves the wrong row selected or off the page.
+- v101-x04 | done | W2 | Bug Fixes |  |  | **After a reconnect in Grok Build 2.0, a held rewind** no longer leaves the wrong row selected or off the page.
 - v101-x08 | pending | W2 | Bug Fixes |  |  | **Forking a session with very large attachments in Grok Build 2.0** no longer fails in the UI while the fork is still created.
 - v102-x02 | pending | W2 | Bug Fixes |  |  | **Send Now during a running goal in Grok Build 2.0** drops a recap that would leave that message out.
 - v102-x03 | pending | W2 | Bug Fixes |  |  | **`/context` in Grok Build 2.0** updates its turn count after a rewind even when that rewind's turn start was not shown.
