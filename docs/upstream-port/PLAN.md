@@ -56,6 +56,10 @@ Never decompile the official `grok` binary and never paste recovered pseudocode 
 
 Append new entries as `D-019`, `D-020`, and so on. Do not renumber.
 
+### D-373 — stream-json already includes a workflow child's agent text
+
+`v97-x11`. stream-json already appends every ACP agent-message chunk on the headless connection, including a workflow child's session, because children share the parent gateway and `handle_headless_acp_message` does not filter by session id. Official 1.0.97 probe of user workflow `ping`: the child session's `agent_message_chunk` is concatenated into the same assistant and result string as the parent reply, with no separator and no new event type. The workflow tool result stays the launch object (`type: Workflow`, run id). `log()` lines, `WorkflowUpdated`, and `SubagentFinished.output` are not extra lines. A slash `/workflow` launch still ends the host turn without waiting.
+
 ### D-372 — open badges follow Enter
 
 `v97-x07`. `v97-f01` already paints the word `open` only when Enter would switch to that session's tab. `OpenSessionRows::row_badge` in `crates/codegen/xai-grok-pager/src/views/session_picker.rs` uses the same `agent_tab_enter_would_focus` scan as `focus_if_session_already_open`. A loaded id in the other lane, a non-replaying placeholder, and a foreign row stay unmarked.
@@ -1644,7 +1648,7 @@ Refresh these numbers at the end of a session.
 
 Catalog rows: 1287. Pending: 287. Skipped: 10. Done: 769. Already: 122. Deferred: 99.
 
-**Next:** `v97-x11`.
+**Next:** `v97-f05`.
 
 ## Waves
 
@@ -2436,7 +2440,7 @@ id | status | wave | kind | flag | covered | note
 - v94-x08 | already | W11 | Bug Fixes |  |  | **Turn token count** now includes tokens from tool calls and their results.
 - v97-f04 | done | W11 | Features |  |  | **Headless runs** can write a newline-delimited JSON event stream with `--output-format stream-json`.
 - v97-x04 | done | W11 | Bug Fixes |  |  | **`grok -p --show-thinking`** now fails with a clear error instead of silently ignoring the flag.
-- v97-x11 | pending | W11 | Bug Fixes |  |  | **`--output-format stream-json`** includes workflow agent output again.
+- v97-x11 | already | W11 | Bug Fixes |  |  | **`--output-format stream-json`** includes workflow agent output again.
 - v98-x02 | pending | W11 | Bug Fixes |  |  | **--stream-partial-output** now refuses early in text/json headless runs with a clear error.
 - v100-f01 | pending | W11 | Features |  |  | **Headless `--output-format stream-json`** writes file reads as `readToolCall` and shell commands as `shellToolCall`, and writes shell output as text.
 - v104-x05 | pending | W11 | Bug Fixes |  |  | **`grok -p <prompt> -c`** in Grok Build 2.0 suggests `--fork-session` when that session is already open in another Grok.

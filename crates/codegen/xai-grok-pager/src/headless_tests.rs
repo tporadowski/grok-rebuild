@@ -1155,10 +1155,18 @@ fn successful_write_leaves_no_latched_error() {
 }
 
 fn push_headless_update(emitter: &mut super::HeadlessEmitter, update: acp::SessionUpdate) {
+    push_headless_update_from(emitter, "sess-1", update);
+}
+
+fn push_headless_update_from(
+    emitter: &mut super::HeadlessEmitter,
+    session_id: &str,
+    update: acp::SessionUpdate,
+) {
     let (tx, _rx) = tokio::sync::oneshot::channel();
     let msg = xai_acp_lib::AcpClientMessageBox::SessionNotification(xai_acp_lib::AcpArgsBox {
         request: Box::new(acp::SessionNotification::new(
-            acp::SessionId::new("sess-1"),
+            acp::SessionId::new(session_id),
             update,
         )),
         response_tx: tx,
@@ -1503,5 +1511,66 @@ fn headless_effort_warns_when_the_model_ignores_it_and_refuses_an_unknown_level(
     assert!(
         refused.contains("unknown effort level 'turbo'"),
         "{refused}"
+    );
+}
+
+/// A workflow child shares the headless ACP connection. Its agent text is
+/// concatenated into the same stream-json assistant and result strings.
+#[test]
+fn stream_json_keeps_agent_text_from_another_session() {
+    let mut emitter = HeadlessEmitter::new(OutputFormat::StreamJson, false);
+    emitter.begin_session(super::reducer::SessionContext {
+        session_id: "sess-parent".into(),
+        model: Some("grok-4.7".into()),
+        cwd: "/repo".into(),
+        permission_mode: None,
+        mcp_servers: Vec::new(),
+        include_partial_messages: false,
+        api_key_auth: false,
+        context_window: None,
+        user_texts: vec!["run ping".into()],
+        cli_permission_mode: None,
+    });
+    push_headless_update_from(
+        &mut emitter,
+        "sess-child",
+        assistant_text("WFAGENT-PONG-97"),
+    );
+    push_headless_update_from(
+        &mut emitter,
+        "sess-parent",
+        assistant_text("The ping workflow is running."),
+    );
+    assert!(
+        emitter.text_buffer.is_empty(),
+        "stream-json buffers assistant text in the reducer"
+    );
+
+    let lines = emitter.finish_turn("end_turn", "sess-parent", "req-1");
+    let assistant = lines
+        .iter()
+        .find(|line| line.get("type").and_then(|v| v.as_str()) == Some("assistant"))
+        .expect("one assistant line");
+    assert!(assistant.get("timestamp_ms").is_none());
+    assert_eq!(
+        assistant
+            .pointer("/message/content/0/text")
+            .and_then(|v| v.as_str()),
+        Some("WFAGENT-PONG-97The ping workflow is running.")
+    );
+    let result = lines
+        .iter()
+        .find(|line| line.get("type").and_then(|v| v.as_str()) == Some("result"))
+        .expect("result line");
+    assert_eq!(result.get("subtype").and_then(|v| v.as_str()), Some("success"));
+    assert_eq!(
+        result.get("result").and_then(|v| v.as_str()),
+        Some("WFAGENT-PONG-97The ping workflow is running.")
+    );
+    assert!(
+        lines
+            .iter()
+            .all(|line| line.get("type").and_then(|v| v.as_str()) != Some("workflow_agent")),
+        "workflow agent text stays inside assistant and result"
     );
 }
