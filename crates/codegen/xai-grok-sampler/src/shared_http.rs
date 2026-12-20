@@ -6,7 +6,7 @@
 //! Connections whose per-session runtime died are discarded by hyper's checkout ready-check, with the retry loop covering the rest.
 //!
 //! Wire behavior is pinned by the `shared_http_wire` and `shared_http_kill_switch` binaries.
-//! `GROK_EXTRA_CA_BUNDLE` adds extra CA roots to these clients and the mTLS clients.
+//! Extra CA roots (`GROK_EXTRA_CA_BUNDLE`, or `SSL_CERT_FILE` and `NODE_EXTRA_CA_CERTS` when that is unset) are added to these clients and the mTLS clients.
 
 use std::sync::OnceLock;
 use std::time::Duration;

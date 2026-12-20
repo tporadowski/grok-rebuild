@@ -170,22 +170,50 @@ fn native_trust_store_loads_once_across_many_builds() {
 }
 
 #[test]
-fn select_bundle_precedence() {
+fn selected_ca_files_precedence() {
     use std::ffi::OsString;
     let os = OsString::from;
     let p = std::path::PathBuf::from;
-    // Bundle wins; empty disables both; empty is treated as unset.
+    // A path in GROK_EXTRA_CA_BUNDLE is the only extra file.
     assert_eq!(
-        select_bundle(Some(os("/b")), Some(os("/s"))),
-        Some((ENV_GROK_EXTRA_CA_BUNDLE, p("/b")))
+        selected_ca_files(Some(os("/b")), Some(os("/s")), Some(os("/n"))),
+        vec![(ENV_GROK_EXTRA_CA_BUNDLE, p("/b"))]
     );
-    assert_eq!(select_bundle(Some(os("")), Some(os("/s"))), None);
+    // An empty GROK_EXTRA_CA_BUNDLE loads nothing, including SSL and NODE.
+    assert!(selected_ca_files(Some(os("")), Some(os("/s")), Some(os("/n"))).is_empty());
+    // Unset GROK loads both remaining files. An empty NODE is ignored.
     assert_eq!(
-        select_bundle(None, Some(os("/s"))),
-        Some((ENV_SSL_CERT_FILE, p("/s")))
+        selected_ca_files(None, Some(os("/s")), Some(os("/n"))),
+        vec![
+            (ENV_SSL_CERT_FILE, p("/s")),
+            (ENV_NODE_EXTRA_CA_CERTS, p("/n"))
+        ]
     );
-    assert_eq!(select_bundle(None, Some(os(""))), None);
-    assert_eq!(select_bundle(None, None), None);
+    assert_eq!(
+        selected_ca_files(None, Some(os("/s")), Some(os(""))),
+        vec![(ENV_SSL_CERT_FILE, p("/s"))]
+    );
+    assert_eq!(
+        selected_ca_files(None, None, Some(os("/n"))),
+        vec![(ENV_NODE_EXTRA_CA_CERTS, p("/n"))]
+    );
+    assert!(selected_ca_files(None, Some(os("")), None).is_empty());
+    assert!(selected_ca_files(None, None, None).is_empty());
+
+    let both = selected_ca_files(None, Some(os("/s")), Some(os("/n")));
+    assert_eq!(
+        bundle_env_label(&both),
+        Some("SSL_CERT_FILE and NODE_EXTRA_CA_CERTS")
+    );
+    assert_eq!(
+        bundle_env_label(&selected_ca_files(None, None, Some(os("/n")))),
+        Some(ENV_NODE_EXTRA_CA_CERTS)
+    );
+    assert_eq!(
+        bundle_env_label(&selected_ca_files(Some(os("/b")), None, Some(os("/n")))),
+        Some(ENV_GROK_EXTRA_CA_BUNDLE)
+    );
+    assert_eq!(bundle_env_label(&[]), None);
 }
 
 #[test]

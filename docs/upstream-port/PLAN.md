@@ -56,6 +56,10 @@ Never decompile the official `grok` binary and never paste recovered pseudocode 
 
 Append new entries as `D-019`, `D-020`, and so on. Do not renumber.
 
+### D-374 — `NODE_EXTRA_CA_CERTS` joins `SSL_CERT_FILE` unless a grok bundle is set
+
+`v97-f05`. Official 1.0.97 trusts a PEM from `NODE_EXTRA_CA_CERTS` on MCP HTTPS. A non-empty `SSL_CERT_FILE` is loaded as well, and an empty `NODE_EXTRA_CA_CERTS` does not turn that file off. A set `GROK_EXTRA_CA_BUNDLE` stays the only extra file: a path ignores both of the others, and an empty value loads no extra file. The same roots feed the shared HTTPS clients and MCP's HTTP client. A missing or unusable file is skipped.
+
 ### D-373 — stream-json already includes a workflow child's agent text
 
 `v97-x11`. stream-json already appends every ACP agent-message chunk on the headless connection, including a workflow child's session, because children share the parent gateway and `handle_headless_acp_message` does not filter by session id. Official 1.0.97 probe of user workflow `ping`: the child session's `agent_message_chunk` is concatenated into the same assistant and result string as the parent reply, with no separator and no new event type. The workflow tool result stays the launch object (`type: Workflow`, run id). `log()` lines, `WorkflowUpdated`, and `SubagentFinished.output` are not extra lines. A slash `/workflow` launch still ends the host turn without waiting.
@@ -1648,7 +1652,7 @@ Refresh these numbers at the end of a session.
 
 Catalog rows: 1287. Pending: 287. Skipped: 10. Done: 769. Already: 122. Deferred: 99.
 
-**Next:** `v97-f05`.
+**Next:** `v97-f11`.
 
 ## Waves
 
@@ -2469,7 +2473,7 @@ id | status | wave | kind | flag | covered | note
 - v94-f03 | done | W12 | Features |  |  | **New command** `grok mcp list-tools <name>` prints the tools (with argument names) offered by the named MCP server.
 - v94-f04 | done | W12 | Features |  |  | **New `grok mcp login <name>` command** lets you sign in to an MCP server in the browser.
 - v94-x10 | deferred | W12 | Bug Fixes |  |  | **MCP server sign-in** in the /mcps panel now reruns a configured headers helper when one is available, instead of always starting OAuth.
-- v97-f05 | pending | W12 | Features |  |  | **`NODE_EXTRA_CA_CERTS`** is now used to trust extra CA certificates for HTTPS and MCP connections.
+- v97-f05 | done | W12 | Features |  |  | **`NODE_EXTRA_CA_CERTS`** is now used to trust extra CA certificates for HTTPS and MCP connections.
 - v98-x01 | pending | W12 | Bug Fixes |  |  | **MCP sign-in URLs** are now easier to copy when running over SSH or inside tmux.
 - v99-x01 | pending | W12 | Bug Fixes |  |  | **MCP server sign-in** now works with servers that only support client metadata documents.
 - v100-x08 | pending | W12 | Bug Fixes |  |  | **MCP sign-in** continues when the saved credential store cannot be read.

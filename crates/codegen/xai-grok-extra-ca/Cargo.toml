@@ -3,7 +3,7 @@ license = "Apache-2.0"
 name = "xai-grok-extra-ca"
 version = "0.1.0"
 edition.workspace = true
-description = "TLS policy for the grok CLI: rustls backend pin, process crypto provider, shared root store, and opt-in GROK_EXTRA_CA_BUNDLE roots"
+description = "TLS policy for the grok CLI: rustls backend pin, process crypto provider, shared root store, and opt-in extra roots (GROK_EXTRA_CA_BUNDLE, else SSL_CERT_FILE and NODE_EXTRA_CA_CERTS)"
 
 [dependencies]
 base64 = { workspace = true }

@@ -1,4 +1,6 @@
-//! TLS policy for the grok CLI: OS roots, Mozilla roots, and opt-in extra roots from `GROK_EXTRA_CA_BUNDLE` (fallback: `SSL_CERT_FILE`).
+//! TLS policy for the grok CLI: OS roots, Mozilla roots, and opt-in extra roots.
+//! `GROK_EXTRA_CA_BUNDLE`, when set, is the only extra file (`SSL_CERT_FILE` and `NODE_EXTRA_CA_CERTS` are ignored, and an empty value loads none).
+//! When it is unset, non-empty `SSL_CERT_FILE` and `NODE_EXTRA_CA_CERTS` are both loaded.
 //! A bad bundle is logged and skipped, never failing client construction.
 //!
 //! Every client pins rustls: feature unification can otherwise select native-tls, whose untyped errors break the certificate classifier.
@@ -18,6 +20,12 @@ pub const MAX_EXTRA_CA_BUNDLE_BYTES: u64 = 1024 * 1024;
 pub const ENV_GROK_EXTRA_CA_BUNDLE: &str = "GROK_EXTRA_CA_BUNDLE";
 
 pub const ENV_SSL_CERT_FILE: &str = "SSL_CERT_FILE";
+
+/// Node's extra-CA file. Loaded with `SSL_CERT_FILE` when `GROK_EXTRA_CA_BUNDLE` is unset.
+pub const ENV_NODE_EXTRA_CA_CERTS: &str = "NODE_EXTRA_CA_CERTS";
+
+/// `configured_bundle_env` when both `SSL_CERT_FILE` and `NODE_EXTRA_CA_CERTS` are loaded.
+const SSL_AND_NODE_LABEL: &str = "SSL_CERT_FILE and NODE_EXTRA_CA_CERTS";
 
 /// ring on Windows ARM64: aws-lc-sys's jitterentropy is miscompiled for that target and overflows the stack on the first TLS handshake (xai-org/plugin-marketplace#426).
 const IS_RING_TARGET: bool = cfg!(all(windows, target_arch = "aarch64"));
@@ -202,39 +210,68 @@ struct BundleSnapshot {
 
 fn bundle_snapshot() -> &'static BundleSnapshot {
     static SNAPSHOT: OnceLock<BundleSnapshot> = OnceLock::new();
-    SNAPSHOT.get_or_init(|| match configured_ca_bundle() {
-        Some((source, path)) => BundleSnapshot {
-            source: Some(source),
-            ders: load_extra_root_ders(source, &path),
-        },
-        None => BundleSnapshot {
-            source: None,
-            ders: Vec::new(),
-        },
+    SNAPSHOT.get_or_init(|| {
+        let files = selected_ca_files(
+            std::env::var_os(ENV_GROK_EXTRA_CA_BUNDLE),
+            std::env::var_os(ENV_SSL_CERT_FILE),
+            std::env::var_os(ENV_NODE_EXTRA_CA_CERTS),
+        );
+        let mut ders = Vec::new();
+        for (source, path) in &files {
+            ders.extend(load_extra_root_ders(source, path));
+        }
+        BundleSnapshot {
+            source: bundle_env_label(&files),
+            ders,
+        }
     })
 }
 
-/// `GROK_EXTRA_CA_BUNDLE` wins over `SSL_CERT_FILE`; an empty value disables both, since `SSL_CERT_FILE` is often set process-wide (Nix, conda).
-fn configured_ca_bundle() -> Option<(&'static str, std::path::PathBuf)> {
-    select_bundle(
-        std::env::var_os(ENV_GROK_EXTRA_CA_BUNDLE),
-        std::env::var_os(ENV_SSL_CERT_FILE),
-    )
-}
-
-/// `GROK_EXTRA_CA_BUNDLE` wins over `SSL_CERT_FILE`; an empty value disables both, since `SSL_CERT_FILE` is often set process-wide (Nix, conda).
+/// Extra PEM files to load.
+/// A set `GROK_EXTRA_CA_BUNDLE` is the only file: an empty value loads nothing, because `SSL_CERT_FILE` is often set process-wide (Nix, conda).
+/// When that variable is unset, non-empty `SSL_CERT_FILE` and `NODE_EXTRA_CA_CERTS` are both loaded.
 /// Pure so precedence is unit-tested without touching the process environment.
-fn select_bundle(
+fn selected_ca_files(
     bundle: Option<std::ffi::OsString>,
     ssl: Option<std::ffi::OsString>,
-) -> Option<(&'static str, std::path::PathBuf)> {
+    node: Option<std::ffi::OsString>,
+) -> Vec<(&'static str, std::path::PathBuf)> {
     match bundle {
-        Some(p) if !p.is_empty() => Some((ENV_GROK_EXTRA_CA_BUNDLE, p.into())),
-        Some(_) => None,
-        None => match ssl {
-            Some(p) if !p.is_empty() => Some((ENV_SSL_CERT_FILE, p.into())),
-            _ => None,
-        },
+        Some(p) if !p.is_empty() => vec![(ENV_GROK_EXTRA_CA_BUNDLE, p.into())],
+        Some(_) => Vec::new(),
+        None => {
+            let mut files = Vec::new();
+            if let Some(p) = ssl.filter(|p| !p.is_empty()) {
+                files.push((ENV_SSL_CERT_FILE, p.into()));
+            }
+            if let Some(p) = node.filter(|p| !p.is_empty()) {
+                files.push((ENV_NODE_EXTRA_CA_CERTS, p.into()));
+            }
+            files
+        }
+    }
+}
+
+fn bundle_env_label(files: &[(&'static str, std::path::PathBuf)]) -> Option<&'static str> {
+    let mut grok = false;
+    let mut ssl = false;
+    let mut node = false;
+    for (name, _) in files {
+        match *name {
+            ENV_GROK_EXTRA_CA_BUNDLE => grok = true,
+            ENV_SSL_CERT_FILE => ssl = true,
+            ENV_NODE_EXTRA_CA_CERTS => node = true,
+            _ => {}
+        }
+    }
+    if grok {
+        return Some(ENV_GROK_EXTRA_CA_BUNDLE);
+    }
+    match (ssl, node) {
+        (true, true) => Some(SSL_AND_NODE_LABEL),
+        (true, false) => Some(ENV_SSL_CERT_FILE),
+        (false, true) => Some(ENV_NODE_EXTRA_CA_CERTS),
+        (false, false) => None,
     }
 }
 

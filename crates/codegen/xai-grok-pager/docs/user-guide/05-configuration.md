@@ -806,6 +806,16 @@ The key ones. See the README for the complete list.
 | `GROK_SANDBOX` | Sandbox profile (off, workspace, devbox, read-only, strict; or a custom profile name) |
 | `GROK_EXIT_TIMEOUT_SECS` | Seconds after a quit is requested before the process is force-exited if teardown hangs (default: 20, `0` disables; a hard exit follows 5s later) |
 
+### TLS
+
+Extra CA certificates for HTTPS and MCP. A missing or unusable file is skipped. The OS store and Mozilla roots stay in use.
+
+| Variable | Description |
+|----------|-------------|
+| `GROK_EXTRA_CA_BUNDLE` | PEM file of extra CA certificates. When this is set to a path, it is the only extra file. An empty value loads no extra file. |
+| `SSL_CERT_FILE` | PEM file of extra CA certificates, used when `GROK_EXTRA_CA_BUNDLE` is unset |
+| `NODE_EXTRA_CA_CERTS` | PEM file of extra CA certificates for HTTPS and MCP, used when `GROK_EXTRA_CA_BUNDLE` is unset. Combined with `SSL_CERT_FILE`. An empty value is ignored |
+
 ### Logging
 
 | Variable | Description |
