@@ -860,26 +860,91 @@ fn marketplace_list(
     Ok(())
 }
 
+/// Marker for a marketplace failure whose stderr was already written.
+/// The process wrapper must not prefix it with `Error:`.
+#[derive(Debug)]
+pub struct MarketplaceReportedFailure;
+
+impl std::fmt::Display for MarketplaceReportedFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("marketplace failure already reported")
+    }
+}
+
+impl std::error::Error for MarketplaceReportedFailure {}
+
+/// True when marketplace stderr was already printed.
+pub fn marketplace_failure_already_reported(err: &anyhow::Error) -> bool {
+    err.chain()
+        .any(|cause| cause.is::<MarketplaceReportedFailure>())
+}
+
+const MARKETPLACE_ADD_TIP: &str =
+    "Tip: use /plugins in interactive mode to install plugins from this marketplace.";
+
+#[derive(Debug)]
+struct MarketplaceAddReport {
+    /// Stderr written on success (the git fetch line). Empty for a local add or `--force`.
+    stderr: String,
+    stdout: String,
+}
+
 fn marketplace_add(url: &str, force: bool, git_ref: Option<&str>) -> Result<()> {
+    finish_marketplace_add(marketplace_add_report(
+        &xai_grok_config::grok_home(),
+        &xai_grok_plugin_marketplace::git::default_cache_root(),
+        &xai_grok_shell::plugin::load_marketplace_sources(),
+        url,
+        force,
+        git_ref,
+    ))
+}
+
+fn finish_marketplace_add(result: Result<MarketplaceAddReport, String>) -> Result<()> {
+    match result {
+        Ok(report) => {
+            if !report.stderr.is_empty() {
+                eprintln!("{}", report.stderr);
+            }
+            print!("{}", report.stdout);
+            Ok(())
+        }
+        Err(message) => {
+            eprintln!("{message}");
+            Err(anyhow::Error::new(MarketplaceReportedFailure))
+        }
+    }
+}
+
+/// Add a marketplace source under `grok_home`, reading plugins unless `force`.
+/// Errors are the stderr text, with no `Error:` prefix.
+fn marketplace_add_report(
+    grok_home: &Path,
+    cache_root: &Path,
+    existing: &[xai_grok_plugin_marketplace::MarketplaceSource],
+    url: &str,
+    force: bool,
+    git_ref: Option<&str>,
+) -> Result<MarketplaceAddReport, String> {
     use xai_grok_shell::plugin::MarketplaceAddInput;
 
     let url = url.trim();
     if url.is_empty() {
-        bail!("URL cannot be empty.");
+        return Err("URL cannot be empty.".to_string());
     }
 
     let cwd = std::env::current_dir().unwrap_or_default();
     let input = plugin::classify_marketplace_add_input(url, &cwd);
-    let git_ref = marketplace_git_ref_pin(&input, git_ref, force)?;
+    let git_ref = marketplace_git_ref_pin(&input, git_ref, force).map_err(|e| e.to_string())?;
 
     // Fail fast on missing local paths: otherwise a path input is stored as a git URL and only errors after network clone attempts
     if let MarketplaceAddInput::LocalPath(path) = &input
         && !path.is_dir()
     {
-        bail!(
+        return Err(format!(
             "Local marketplace path not found (or is not a directory): {}",
             path.display()
-        );
+        ));
     }
 
     let identity = match &input {
@@ -890,12 +955,11 @@ fn marketplace_add(url: &str, force: bool, git_ref: Option<&str>) -> Result<()> 
     let allowlist =
         &xai_grok_workspace::permission::resolution::managed_settings().marketplace_allowlist;
     if let Some(reason) = allowlist.add_block_reason(&identity) {
-        bail!("Marketplace source blocked: {reason}");
+        return Err(format!("Marketplace source blocked: {reason}"));
     }
 
     // Dedupe against the FULL unfiltered source list by canonical git-URL identity, mirroring the
     // shell modal twin; the locked add core below re-checks under the flock.
-    let existing = xai_grok_shell::plugin::load_marketplace_sources();
     let already_configured = match &input {
         MarketplaceAddInput::GitUrl(git_url) => {
             use xai_grok_workspace::permission::resolution::normalize_git_url;
@@ -910,17 +974,53 @@ fn marketplace_add(url: &str, force: bool, git_ref: Option<&str>) -> Result<()> 
             .any(|s| matches!(&s.kind, SourceKind::Local { path: p } if p == path)),
     };
     if already_configured {
-        bail!("Marketplace source already configured: {identity}");
+        return Err(format!("Marketplace source already configured: {identity}"));
     }
 
-    if !force && let MarketplaceAddInput::GitUrl(git_url) = &input {
-        xai_grok_plugin_marketplace::git::probe_git_remote(git_url).map_err(|e| {
-            anyhow::anyhow!(
-                "{e}\nNot adding \"{url}\": it doesn't look like a reachable git repository. \
-                 Re-run with --force to add it anyway (e.g. a host only reachable on VPN)."
-            )
-        })?;
-    }
+    let mut stderr = String::new();
+    let plugins = if force {
+        None
+    } else {
+        let root = match &input {
+            MarketplaceAddInput::LocalPath(path) => path.clone(),
+            MarketplaceAddInput::GitUrl(git_url) => {
+                stderr = format!("Fetching plugins from {git_url}...");
+                match xai_grok_plugin_marketplace::git::sync_source_cache(
+                    git_url,
+                    git_ref.as_deref(),
+                    cache_root,
+                ) {
+                    Ok(path) => path,
+                    Err(e) => {
+                        return Err(format!(
+                            "{stderr}\n{e}\nNot adding \"{git_url}\": the git repository there could not be fetched. Re-run with --force to add it anyway (e.g. a host only reachable on VPN)."
+                        ));
+                    }
+                }
+            }
+        };
+        let names: Vec<String> = xai_grok_plugin_marketplace::scan_marketplace(&root)
+            .entries
+            .into_iter()
+            .map(|entry| entry.name)
+            .collect();
+        if names.is_empty() {
+            let place = match &input {
+                MarketplaceAddInput::LocalPath(path) => path.display().to_string(),
+                MarketplaceAddInput::GitUrl(git_url) => git_url.clone(),
+            };
+            let mut message = String::new();
+            if !stderr.is_empty() {
+                message.push_str(&stderr);
+                message.push('\n');
+            }
+            message.push_str(&format!(
+                "No installable plugins found in {place}\nRe-run with --force to add it anyway."
+            ));
+            return Err(message);
+        }
+        Some(names)
+    };
 
     let is_official = matches!(&input, MarketplaceAddInput::GitUrl(u)
         if xai_grok_plugin_marketplace::is_official_source_url(u));
@@ -935,22 +1035,45 @@ fn marketplace_add(url: &str, force: bool, git_ref: Option<&str>) -> Result<()> 
 
     // Shared locked add core (same as the shell modal): init flock across the
     // read-modify-write, idempotent normalized dedup, atomic replace.
-    let grok_home = xai_grok_config::grok_home();
-    let _flock = xai_grok_shell::util::config::acquire_init_lock(&grok_home)?;
+    let _flock = xai_grok_shell::util::config::acquire_init_lock(grok_home)
+        .map_err(|e| format!("failed to lock config: {e}"))?;
     plugin::add_marketplace_source(
         &grok_home.join(xai_grok_config::USER_CONFIG_FILENAME),
         &name,
         &input,
         is_official,
         git_ref.as_deref(),
-    )?;
+    )
+    .map_err(|e| format!("failed to write config: {e}"))?;
 
-    if let Some(git_ref) = git_ref.as_deref() {
-        println!("Added marketplace source: {name} ({identity}@{git_ref})");
-    } else {
-        println!("Added marketplace source: {name} ({identity})");
+    Ok(MarketplaceAddReport {
+        stderr,
+        stdout: marketplace_added_stdout(&name, plugins.as_deref()),
+    })
+}
+
+fn marketplace_added_stdout(name: &str, plugins: Option<&[String]>) -> String {
+    let mut out = String::new();
+    match plugins {
+        Some(names) => {
+            let label = if names.len() == 1 {
+                "plugin"
+            } else {
+                "plugins"
+            };
+            out.push_str(&format!(
+                "✓ Added marketplace {name} ({} {label})\n",
+                names.len()
+            ));
+            for plugin_name in names {
+                out.push_str(&format!("  {plugin_name}\n"));
+            }
+        }
+        None => out.push_str(&format!("✓ Added marketplace {name}\n")),
     }
-    Ok(())
+    out.push_str(MARKETPLACE_ADD_TIP);
+    out.push('\n');
+    out
 }
 
 /// `--git-ref` pins a git source. A local path cannot take one, and a blank ref is refused.
@@ -1266,6 +1389,259 @@ mod tests {
         assert!(marketplace_git_ref_pin(&git, Some("  "), false).is_err());
         assert!(marketplace_git_ref_pin(&git, Some("--bad"), true).is_err());
         assert!(marketplace_git_ref_pin(&git, None, false).unwrap().is_none());
+    }
+
+    #[test]
+    fn marketplace_add_failure_is_not_prefixed_with_error() {
+        let err = finish_marketplace_add(Err(
+            "No installable plugins found in /tmp/empty\nRe-run with --force to add it anyway."
+                .to_string(),
+        ))
+        .unwrap_err();
+        assert!(marketplace_failure_already_reported(&err));
+        assert!(!marketplace_failure_already_reported(
+            &anyhow::anyhow!("URL cannot be empty.")
+        ));
+    }
+
+    /// `marketplace add` lists installable plugins, refuses an empty source without
+    /// writing config, and `--force` saves without reading.
+    #[test]
+    fn marketplace_add_lists_plugins_and_refuses_an_empty_source() {
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path().join("home");
+        let cache = root.path().join("cache");
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::create_dir_all(&cache).unwrap();
+
+        let with_mp = root.path().join("with-mp");
+        std::fs::create_dir_all(with_mp.join("plugins/alpha")).unwrap();
+        std::fs::create_dir_all(with_mp.join("plugins/beta")).unwrap();
+        std::fs::create_dir_all(with_mp.join("plugins/.hidden")).unwrap();
+        std::fs::write(with_mp.join("plugins/notdir"), "file").unwrap();
+        std::fs::write(with_mp.join("README"), "file").unwrap();
+
+        let added = marketplace_add_report(
+            &home,
+            &cache,
+            &[],
+            with_mp.to_str().unwrap(),
+            false,
+            None,
+        )
+        .expect("plugins present");
+        assert_eq!(added.stderr, "");
+        assert_eq!(
+            added.stdout,
+            "✓ Added marketplace with-mp (2 plugins)\n  alpha\n  beta\nTip: use /plugins in interactive mode to install plugins from this marketplace.\n"
+        );
+        let config_path = home.join(xai_grok_config::USER_CONFIG_FILENAME);
+        let config = std::fs::read_to_string(&config_path).unwrap();
+        assert!(config.contains("name = \"with-mp\""), "{config}");
+        assert!(
+            config.contains(&format!("path = \"{}\"", with_mp.display())),
+            "{config}"
+        );
+
+        let empty = root.path().join("empty-mp");
+        std::fs::create_dir_all(&empty).unwrap();
+        let before = std::fs::read_to_string(&config_path).unwrap();
+        let err = marketplace_add_report(&home, &cache, &[], empty.to_str().unwrap(), false, None)
+            .unwrap_err();
+        assert_eq!(
+            err,
+            format!(
+                "No installable plugins found in {}\nRe-run with --force to add it anyway.",
+                empty.display()
+            )
+        );
+        assert_eq!(std::fs::read_to_string(&config_path).unwrap(), before);
+
+        let forced = marketplace_add_report(&home, &cache, &[], empty.to_str().unwrap(), true, None)
+            .expect("force skips the read");
+        assert_eq!(forced.stderr, "");
+        assert_eq!(
+            forced.stdout,
+            "✓ Added marketplace empty-mp\nTip: use /plugins in interactive mode to install plugins from this marketplace.\n"
+        );
+        let forced_config = std::fs::read_to_string(&config_path).unwrap();
+        assert!(
+            forced_config.contains(&format!("path = \"{}\"", empty.display())),
+            "{forced_config}"
+        );
+
+        let named = root.path().join("named");
+        std::fs::create_dir_all(named.join("plugins/dirname")).unwrap();
+        std::fs::write(
+            named.join("plugins/dirname/plugin.json"),
+            r#"{"name":"from-manifest"}"#,
+        )
+        .unwrap();
+        let manifest = marketplace_add_report(
+            &home,
+            &cache,
+            &[],
+            named.to_str().unwrap(),
+            false,
+            None,
+        )
+        .expect("manifest name");
+        assert_eq!(
+            manifest.stdout,
+            "✓ Added marketplace named (1 plugin)\n  from-manifest\nTip: use /plugins in interactive mode to install plugins from this marketplace.\n"
+        );
+
+        let indexed = root.path().join("idx");
+        std::fs::create_dir_all(indexed.join("plugins/onlydir")).unwrap();
+        std::fs::create_dir_all(indexed.join("plugins/extra")).unwrap();
+        std::fs::create_dir_all(indexed.join(".grok-plugin")).unwrap();
+        std::fs::write(
+            indexed.join(".grok-plugin/marketplace.json"),
+            r#"{"name":"idx","plugins":[{"name":"indexed","source":"./plugins/onlydir"}]}"#,
+        )
+        .unwrap();
+        let index_add = marketplace_add_report(
+            &home,
+            &cache,
+            &[],
+            indexed.to_str().unwrap(),
+            false,
+            None,
+        )
+        .expect("index selects plugins");
+        assert_eq!(
+            index_add.stdout,
+            "✓ Added marketplace idx (1 plugin)\n  onlydir\nTip: use /plugins in interactive mode to install plugins from this marketplace.\n"
+        );
+
+        let existing = xai_grok_plugin_marketplace::MarketplaceSource {
+            name: "with-mp".into(),
+            kind: SourceKind::Local {
+                path: with_mp.clone(),
+            },
+        };
+        let dup = marketplace_add_report(
+            &home,
+            &cache,
+            &[existing],
+            with_mp.to_str().unwrap(),
+            false,
+            None,
+        )
+        .unwrap_err();
+        assert_eq!(
+            dup,
+            format!("Marketplace source already configured: {}", with_mp.display())
+        );
+
+        if std::process::Command::new("git")
+            .arg("--version")
+            .output()
+            .ok()
+            .filter(|out| out.status.success())
+            .is_none()
+        {
+            panic!("git is required to read a marketplace repository");
+        }
+
+        let gitrepo = root.path().join("gitrepo");
+        std::fs::create_dir_all(gitrepo.join("plugins/fromgit")).unwrap();
+        std::fs::write(gitrepo.join("plugins/fromgit/keep"), "keep").unwrap();
+        git_ok(&gitrepo, &["init", "-b", "main"]);
+        git_ok(&gitrepo, &["config", "user.email", "test@example.com"]);
+        git_ok(&gitrepo, &["config", "user.name", "Test User"]);
+        git_ok(&gitrepo, &["add", "plugins"]);
+        git_ok(&gitrepo, &["commit", "-m", "init"]);
+        let git_url = format!("file://{}", gitrepo.display());
+        let git_home = root.path().join("git-home");
+        std::fs::create_dir_all(&git_home).unwrap();
+        let git_add = marketplace_add_report(&git_home, &cache, &[], &git_url, false, None)
+            .expect("git marketplace");
+        assert_eq!(git_add.stderr, format!("Fetching plugins from {git_url}..."));
+        assert_eq!(
+            git_add.stdout,
+            "✓ Added marketplace gitrepo (1 plugin)\n  fromgit\nTip: use /plugins in interactive mode to install plugins from this marketplace.\n"
+        );
+        let git_config =
+            std::fs::read_to_string(git_home.join(xai_grok_config::USER_CONFIG_FILENAME)).unwrap();
+        assert!(git_config.contains(&format!("git = \"{git_url}\"")), "{git_config}");
+        assert!(!git_config.contains("branch"), "{git_config}");
+
+        let empty_git = root.path().join("emptygit");
+        std::fs::create_dir_all(&empty_git).unwrap();
+        std::fs::write(empty_git.join("README"), "x").unwrap();
+        git_ok(&empty_git, &["init", "-b", "main"]);
+        git_ok(&empty_git, &["config", "user.email", "test@example.com"]);
+        git_ok(&empty_git, &["config", "user.name", "Test User"]);
+        git_ok(&empty_git, &["add", "README"]);
+        git_ok(&empty_git, &["commit", "-m", "init"]);
+        let empty_url = format!("file://{}", empty_git.display());
+        let empty_before = git_config;
+        let empty_err =
+            marketplace_add_report(&git_home, &cache, &[], &empty_url, false, None).unwrap_err();
+        assert_eq!(
+            empty_err,
+            format!(
+                "Fetching plugins from {empty_url}...\nNo installable plugins found in {empty_url}\nRe-run with --force to add it anyway."
+            )
+        );
+        assert_eq!(
+            std::fs::read_to_string(git_home.join(xai_grok_config::USER_CONFIG_FILENAME)).unwrap(),
+            empty_before
+        );
+
+        let missing = root.path().join("no-such-repo");
+        let missing_url = format!("file://{}", missing.display());
+        let missing_err =
+            marketplace_add_report(&git_home, &cache, &[], &missing_url, false, None).unwrap_err();
+        assert!(
+            missing_err.starts_with(&format!(
+                "Fetching plugins from {missing_url}...\ngit clone failed:"
+            )),
+            "{missing_err}"
+        );
+        assert!(
+            missing_err.contains("does not appear to be a git repository"),
+            "{missing_err}"
+        );
+        assert!(
+            missing_err.ends_with(&format!(
+                "Not adding \"{missing_url}\": the git repository there could not be fetched. Re-run with --force to add it anyway (e.g. a host only reachable on VPN)."
+            )),
+            "{missing_err}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(git_home.join(xai_grok_config::USER_CONFIG_FILENAME)).unwrap(),
+            empty_before
+        );
+
+        let forced_missing =
+            marketplace_add_report(&git_home, &cache, &[], &missing_url, true, None)
+                .expect("force does not fetch");
+        assert_eq!(forced_missing.stderr, "");
+        assert_eq!(
+            forced_missing.stdout,
+            "✓ Added marketplace no-such-repo\nTip: use /plugins in interactive mode to install plugins from this marketplace.\n"
+        );
+        let forced_git =
+            std::fs::read_to_string(git_home.join(xai_grok_config::USER_CONFIG_FILENAME)).unwrap();
+        assert!(
+            forced_git.contains(&format!("git = \"{missing_url}\"")),
+            "{forced_git}"
+        );
+    }
+
+    fn git_ok(dir: &Path, args: &[&str]) {
+        let out = std::process::Command::new("git")
+            .args(args)
+            .current_dir(dir)
+            .output()
+            .unwrap_or_else(|e| panic!("git {args:?}: {e}"));
+        assert!(
+            out.status.success(),
+            "git {args:?} failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
     }
 
     #[test]

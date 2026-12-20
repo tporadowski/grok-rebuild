@@ -56,6 +56,10 @@ Never decompile the official `grok` binary and never paste recovered pseudocode 
 
 Append new entries as `D-019`, `D-020`, and so on. Do not renumber.
 
+### D-368 — marketplace add lists plugins before it saves
+
+`v97-f07`. `grok plugin marketplace add` reads the source unless `--force` is set. A local directory is scanned in place. A git URL prints `Fetching plugins from <url>...` and is cloned into the marketplace cache. The names are whatever `scan_marketplace` returns: an index selects the entries, otherwise each `plugins/<name>/` directory counts, and a manifest name replaces the directory name. Success prints `✓ Added marketplace <name> (N plugin|plugins)`, each name indented two spaces, then `Tip: use /plugins in interactive mode to install plugins from this marketplace.` An empty source is not written. Its stderr is `No installable plugins found in <path-or-url>` and `Re-run with --force to add it anyway.` A git read that cannot be fetched adds `git clone failed: …` and `Not adding "<url>": the git repository there could not be fetched. Re-run with --force to add it anyway (e.g. a host only reachable on VPN).` `--force` skips the read, writes the source, and prints the checkmark and tip with no count. These lines are the command's own stdout and stderr, with no `Error:` prefix.
+
 ### D-367 — `--git-ref` is stored on `branch`
 
 `v97-f06`. `grok plugin marketplace add --git-ref` writes the existing `branch` key. A branch or tag is resolved with `git ls-remote` to `refs/heads/…` or `refs/tags/…`. A full commit that exists in a local repository is stored as that sha; a missing name is refused. `--force` does not read the repository: a bare name is stored as `refs/heads/<name>`, and a `refs/…` value or a full sha is stored as given. A full commit is cloned without `--branch`, then fetched. `--git-ref` on a local path is an error. A blank ref or a ref that starts with `-` is an error.
@@ -1624,7 +1628,7 @@ Refresh these numbers at the end of a session.
 
 Catalog rows: 1287. Pending: 287. Skipped: 10. Done: 769. Already: 122. Deferred: 99.
 
-**Next:** `v97-f07`.
+**Next:** `v97-x02`.
 
 ## Waves
 
@@ -2551,7 +2555,7 @@ id | status | wave | kind | flag | covered | note
 - v91-f04 | done | W2 | Features |  |  | **-p** now accepts flags after it and joins any extra words into the prompt; bare -p reads from stdin.
 - v92-f01 | done | W2 | Features |  |  | **Positional prompts without -p** now run headless and print their reply when the process has no terminal for the TUI.
 - v97-f06 | done | W2 | Features |  |  | **`grok plugin marketplace add --git-ref`** pins a source to a branch, tag, or commit.
-- v97-f07 | pending | W2 | Features |  |  | **`grok plugin marketplace add`** lists the source's plugins and refuses a source that has none.
+- v97-f07 | done | W2 | Features |  |  | **`grok plugin marketplace add`** lists the source's plugins and refuses a source that has none.
 - v97-x02 | pending | W2 | Bug Fixes |  |  | **`grok plugin marketplace`** list, remove, and update print one-line results, and a failed update exits 1.
 - v97-x06 | pending | W2 | Bug Fixes |  |  | **`grok plugin marketplace update`** now accepts a git URL or path as well as a name.
 - v98-f01 | pending | W2 | Features |  |  | **grok plugin marketplace list --format json** now works and includes gitUrl, gitRef and scope.

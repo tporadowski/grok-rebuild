@@ -2256,7 +2256,9 @@ fn main() {
         finalize_span_profile();
         // A JSON resume, continue, or fork that failed before the session opened
         // already wrote its one error object.
-        if !xai_grok_pager::headless::failure_already_reported(&e) {
+        if !xai_grok_pager::headless::failure_already_reported(&e)
+            && !xai_grok_pager::plugin_cmd::marketplace_failure_already_reported(&e)
+        {
             let report = match e.downcast_ref::<xai_grok_pager::app::StartupFailure>() {
                 Some(startup) => startup.user_report(),
                 None => format!("Error: {e:#}"),
