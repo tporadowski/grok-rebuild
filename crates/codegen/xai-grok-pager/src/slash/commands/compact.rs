@@ -1,5 +1,7 @@
 //! `/compact` takes no arguments.
 //! `run` returns `CommandResult::QueueCommand` so the dispatch layer enqueues it as `QueueEntryKind::Command`.
+//! A second `/compact` while one is already queued is refused before that enqueue.
+//! The typed command stays in the composer.
 
 use crate::slash::command::{CommandExecCtx, CommandResult, SlashCommand, slash_meta};
 

@@ -1910,7 +1910,7 @@ Refresh these numbers at the end of a session.
 
 Catalog rows: 1287. Pending: 227. Skipped: 10. Done: 815. Already: 131. Deferred: 104.
 
-**Next:** `v101-x09`.
+**Next:** `v101-x06`.
 
 ## Waves
 
@@ -2950,7 +2950,7 @@ id | status | wave | kind | flag | covered | note
 - v99-f02 | done | W9 | Features |  |  | **Long messages waiting for a subagent** now appear in full in the queue.
 - v99-x12 | deferred | W9 | Bug Fixes |  |  | **Cancelled `&` sends** with queued messages no longer restore the send text to the prompt.
 - v100-x01 | deferred | W9 | Bug Fixes |  |  | **A prompt returned to the composer unsent** keeps its literal and run-alone options on the next send.
-- v101-x09 | pending | W9 | Bug Fixes |  |  | **`/compact` in Grok Build 2.0** is refused while a compaction is already queued, and the command returns to the composer.
+- v101-x09 | done | W9 | Bug Fixes |  |  | **`/compact` in Grok Build 2.0** is refused while a compaction is already queued, and the command returns to the composer.
 - v103-x06 | pending | W9 | Bug Fixes |  |  | **A second `/compact` in Grok Build 2.0** is refused when the first is still waiting after its turn has ended, and the command returns to the composer.
 - v106-x01 | pending | W9 | Bug Fixes |  |  | **Ctrl+]** switches to the next session on terminals that send the key as Ctrl+5.
 - v106-x02 | pending | W9 | Bug Fixes |  |  | **On Windows in VS Code or Cursor**, a terminal version reply no longer types itself into the prompt.

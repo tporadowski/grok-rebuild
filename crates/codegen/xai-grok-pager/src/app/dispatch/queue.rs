@@ -1367,6 +1367,7 @@ pub(super) fn dispatch_run_edited_queued_command(
     };
     // Resolve every command refusal before removing the row. The send path will surface the same
     // refusal after this gate keeps the original queued prompt and its attachments intact.
+    // A second `/compact` while another is already queued is one of those refusals.
     let screen_mode = app.screen_mode;
     let gate = {
         let Some(agent) = app.agents.get(&agent_id) else {
@@ -1377,6 +1378,7 @@ pub(super) fn dispatch_run_edited_queued_command(
         // Same text the send path parses: an image chip must not count as an argument here and
         // vanish there, or the row is kept and the command runs.
         let slash_input = submission.text_without_image_chips();
+        let compact_already_queued = super::turn::another_compact_is_queued(agent, Some(local_id));
         let command_refused =
             crate::slash::parse_invocation(slash_input.trim()).is_some_and(|invocation| {
                 registry
@@ -1392,6 +1394,9 @@ pub(super) fn dispatch_run_edited_queued_command(
                                     /* voice_owns_prompt */ false,
                                 )
                                 .is_some()
+                            || (compact_already_queued
+                                && command.name() == "compact"
+                                && invocation.args.trim().is_empty())
                     })
             });
         if command_refused {
@@ -1982,6 +1987,55 @@ mod tests {
             vec![
                 ("behind", QueueEntryKind::Prompt),
                 ("/compact", QueueEntryKind::Command),
+            ]
+        );
+    }
+
+    /// Editing a prompt into `/compact` while one is already queued keeps the prompt.
+    #[test]
+    fn edited_prompt_does_not_become_a_second_queued_compact() {
+        use crate::app::agent::QueueEntryKind;
+        let mut app = test_app_with_agent();
+        let id = AgentId(0);
+        app.agents.get_mut(&id).unwrap().session.state = AgentState::TurnRunning;
+        app.agents
+            .get_mut(&id)
+            .unwrap()
+            .session
+            .enqueue_command("/compact".into());
+        enqueue_local(&mut app, id, "keep this prompt");
+        let prompt_id = test_agent(&app, id)
+            .session
+            .pending_prompts
+            .iter()
+            .find(|row| row.text == "keep this prompt")
+            .map(|row| row.id)
+            .expect("prompt row");
+
+        let effects = run_edited_queued_command(&mut app, prompt_id, None, "/compact");
+
+        assert!(
+            effects.is_empty(),
+            "the second compact must not start, got {effects:?}"
+        );
+        assert_eq!(
+            test_agent(&app, id)
+                .toast
+                .as_ref()
+                .map(|(text, _)| text.as_str()),
+            Some(super::super::prompt::COMPACT_ALREADY_QUEUED_NOTICE)
+        );
+        let rows: Vec<(&str, QueueEntryKind)> = test_agent(&app, id)
+            .session
+            .pending_prompts
+            .iter()
+            .map(|row| (row.text.as_str(), row.kind))
+            .collect();
+        assert_eq!(
+            rows,
+            vec![
+                ("/compact", QueueEntryKind::Command),
+                ("keep this prompt", QueueEntryKind::Prompt),
             ]
         );
     }

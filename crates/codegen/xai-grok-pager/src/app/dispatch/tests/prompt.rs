@@ -3782,6 +3782,138 @@ fn slash_compact_enqueues_command() {
     assert!(agent_ref(&app, id).prompt.text().is_empty());
 }
 
+/// Enter on a typed line. Dispatch is separate so a refusal can leave the text in place.
+fn submit_typed_line(app: &mut AppView, id: AgentId, text: &str) -> Vec<Effect> {
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    {
+        let agent = app.agents.get_mut(&id).unwrap();
+        agent.prompt.set_text(text);
+    }
+    let outcome = app
+        .agents
+        .get_mut(&id)
+        .unwrap()
+        .handle_prompt_key_for_test(&KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    assert_eq!(
+        app.agents.get(&id).unwrap().prompt.text(),
+        text,
+        "Enter leaves the typed line in the composer until dispatch accepts it"
+    );
+    let crate::app::app_view::InputOutcome::Action(action) = outcome else {
+        panic!("Enter on {text:?} must submit, got {outcome:?}");
+    };
+    dispatch(action, app)
+}
+
+/// A second `/compact` while one is already waiting is refused, and the typed command stays.
+#[test]
+fn second_compact_while_one_is_queued_returns_to_the_composer() {
+    use crate::app::agent::QueueEntryKind;
+
+    let mut app = test_app_with_agent();
+    let id = AgentId(0);
+    dispatch(Action::SendPrompt("running".into()), &mut app);
+    assert!(agent_ref(&app, id).session.state.is_turn_running());
+
+    let queued = submit_typed_line(&mut app, id, "/COMPACT");
+    assert!(
+        queued
+            .iter()
+            .all(|effect| !matches!(effect, Effect::Compact { .. })),
+        "the first compact waits behind the running turn, got {queued:?}"
+    );
+    assert!(agent_ref(&app, id).prompt.text().is_empty());
+    let history_len = agent_ref(&app, id).session.prompt_history.len();
+    let rows: Vec<(&str, QueueEntryKind)> = agent_ref(&app, id)
+        .session
+        .pending_prompts
+        .iter()
+        .map(|row| (row.text.as_str(), row.kind))
+        .collect();
+    assert_eq!(rows, vec![("/compact", QueueEntryKind::Command)]);
+
+    let refused = submit_typed_line(&mut app, id, "/compact");
+    assert!(
+        refused.is_empty(),
+        "the second compact must not enqueue or start, got {refused:?}"
+    );
+    let agent = agent_ref(&app, id);
+    assert_eq!(agent.prompt.text(), "/compact");
+    assert_eq!(
+        agent.toast.as_ref().map(|(text, _)| text.as_str()),
+        Some(super::super::prompt::COMPACT_ALREADY_QUEUED_NOTICE)
+    );
+    assert_eq!(agent.session.prompt_history.len(), history_len);
+    let rows: Vec<(&str, QueueEntryKind)> = agent
+        .session
+        .pending_prompts
+        .iter()
+        .map(|row| (row.text.as_str(), row.kind))
+        .collect();
+    assert_eq!(rows, vec![("/compact", QueueEntryKind::Command)]);
+}
+
+/// Minimal mode has no toast, so the same refusal is a scrollback line and the composer keeps the command.
+#[test]
+fn second_compact_while_one_is_queued_is_a_scrollback_line_in_minimal_mode() {
+    let mut app = test_app_with_agent();
+    let id = AgentId(0);
+    app.screen_mode = crate::app::ScreenMode::Minimal;
+    dispatch(Action::SendPrompt("running".into()), &mut app);
+
+    let _ = submit_typed_line(&mut app, id, "/compact");
+    let refused = submit_typed_line(&mut app, id, "/compact");
+
+    assert!(refused.is_empty(), "got {refused:?}");
+    let agent = agent_ref(&app, id);
+    assert!(agent.toast.is_none());
+    assert_eq!(agent.prompt.text(), "/compact");
+    assert_eq!(
+        last_system_text(&app, id),
+        super::super::prompt::COMPACT_ALREADY_QUEUED_NOTICE
+    );
+    assert_eq!(agent.session.pending_prompts.len(), 1);
+}
+
+/// A compaction that is already running is not "queued". One `/compact` may still wait behind it.
+#[test]
+fn compact_behind_a_running_compaction_still_queues() {
+    use crate::app::agent::QueueEntryKind;
+
+    let mut app = test_app_with_agent();
+    let id = AgentId(0);
+
+    let started = submit_typed_line(&mut app, id, "/compact");
+    assert!(
+        matches!(started.first(), Some(Effect::Compact { .. })),
+        "an idle /compact starts, got {started:?}"
+    );
+    assert!(agent_ref(&app, id).session.state.is_compact_running());
+    assert!(agent_ref(&app, id).session.pending_prompts.is_empty());
+    assert!(agent_ref(&app, id).prompt.text().is_empty());
+
+    let queued = submit_typed_line(&mut app, id, "/compact");
+    assert!(
+        queued
+            .iter()
+            .all(|effect| !matches!(effect, Effect::Compact { .. })),
+        "the follower waits until the running compaction finishes, got {queued:?}"
+    );
+    let agent = agent_ref(&app, id);
+    assert!(agent.prompt.text().is_empty());
+    assert_ne!(
+        agent.toast.as_ref().map(|(text, _)| text.as_str()),
+        Some(super::super::prompt::COMPACT_ALREADY_QUEUED_NOTICE)
+    );
+    let rows: Vec<(&str, QueueEntryKind)> = agent
+        .session
+        .pending_prompts
+        .iter()
+        .map(|row| (row.text.as_str(), row.kind))
+        .collect();
+    assert_eq!(rows, vec![("/compact", QueueEntryKind::Command)]);
+}
+
 #[test]
 fn edit_prompt_direct_route_preserves_nonempty_draft_and_elements() {
     let mut app = test_app_with_agent();

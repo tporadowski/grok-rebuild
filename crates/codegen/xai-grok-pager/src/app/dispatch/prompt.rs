@@ -242,6 +242,9 @@ pub(super) fn dispatch_execute_plan(
 pub(in crate::app::dispatch) const LOAD_FAILED_NOTICE: &str =
     "This session didn't open. Open it again with /resume, or start a new one with /new.";
 
+/// A second `/compact` while one is already a local queue row.
+pub(super) const COMPACT_ALREADY_QUEUED_NOTICE: &str = "A compaction is already queued";
+
 /// A tab whose session never opened has nothing to send to, so its prompt or command would queue forever.
 fn refuse_if_load_failed(app: &mut AppView, id: AgentId) -> bool {
     let minimal = app.screen_mode.is_minimal();
@@ -776,6 +779,22 @@ pub(super) fn dispatch_send_prompt_submission(
                     });
                 } else {
                     app.show_toast(refusal);
+                }
+                return vec![];
+            }
+            // One queued compaction is enough. Leave the typed command in the composer.
+            let compact_already_queued = command.name() == "compact"
+                && invocation.args.trim().is_empty()
+                && super::turn::another_compact_is_queued(agent, None);
+            if compact_already_queued {
+                if app.screen_mode.is_minimal() {
+                    with_active_agent(app, |agent| {
+                        agent.scrollback.push_block(RenderBlock::system(
+                            COMPACT_ALREADY_QUEUED_NOTICE.to_owned(),
+                        ));
+                    });
+                } else {
+                    app.show_toast(COMPACT_ALREADY_QUEUED_NOTICE);
                 }
                 return vec![];
             }

@@ -272,10 +272,19 @@ pub(super) fn do_cancel_turn(
 }
 
 /// A local `/compact` row. Other commands (`/dream`, `/flush`) and prompts stay queued.
-fn queued_compact_command(entry: &crate::app::agent::QueuedPrompt) -> bool {
+pub(super) fn queued_compact_command(entry: &crate::app::agent::QueuedPrompt) -> bool {
     entry.kind == crate::app::agent::QueueEntryKind::Command
         && crate::slash::parse_invocation(&entry.text)
             .is_some_and(|invocation| invocation.token.eq_ignore_ascii_case("compact"))
+}
+
+/// A `/compact` row other than `except` is already waiting in the local queue.
+pub(super) fn another_compact_is_queued(agent: &AgentView, except: Option<u64>) -> bool {
+    agent
+        .session
+        .pending_prompts
+        .iter()
+        .any(|entry| except.is_none_or(|id| entry.id != id) && queued_compact_command(entry))
 }
 
 /// Ctrl+C cancels a `/compact` that was queued while another turn was running, so the drain does not start it next.
