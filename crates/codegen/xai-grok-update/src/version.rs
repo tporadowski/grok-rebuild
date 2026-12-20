@@ -33,6 +33,13 @@ pub(crate) const CLI_BASE_URL_PRIMARY: &str = "https://x.ai/cli";
 pub(crate) const CLI_BASE_URL_FALLBACK: &str =
     "https://storage.googleapis.com/grok-build-public-artifacts/cli";
 
+/// `grok update` when the channel pointer cannot be contacted. HTTP errors stay detailed.
+const UNREACHABLE_UPDATE_SERVER: &str = "Couldn't reach the Grok CLI update server. Check your internet connection and try again.";
+
+fn update_server_unreachable(err: &reqwest::Error) -> bool {
+    err.is_connect() || err.is_timeout()
+}
+
 /// CLI base URLs in preference order.
 /// Callers (channel-pointer fetch, binary download, in-app updater) try each in turn and stop at the first success.
 pub(crate) const CLI_BASE_URLS: &[&str] = &[CLI_BASE_URL_PRIMARY, CLI_BASE_URL_FALLBACK];
@@ -322,11 +329,15 @@ async fn fetch_gcs_channel_pointer(channel: &str, base_url: &str) -> Result<Stri
         let resp = match client.get(&url).send().await {
             Ok(r) => r,
             Err(e) => {
-                last_err = Some(anyhow::anyhow!(
-                    "GCS channel pointer fetch failed for {}: {:#}",
-                    url,
-                    e
-                ));
+                last_err = Some(if update_server_unreachable(&e) {
+                    anyhow::anyhow!(UNREACHABLE_UPDATE_SERVER)
+                } else {
+                    anyhow::anyhow!(
+                        "GCS channel pointer fetch failed for {}: {:#}",
+                        url,
+                        e
+                    )
+                });
                 continue;
             }
         };

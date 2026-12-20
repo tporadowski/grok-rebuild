@@ -46,7 +46,7 @@ Update to the latest version at any time:
 grok update
 ```
 
-If `grok update` cannot write its files, it says so and tells you to fix ownership or reinstall without sudo.
+If `grok update` cannot write its files, it says so and tells you to fix ownership or reinstall without sudo. If the update server cannot be reached, it tells you to check the internet connection and try again.
 
 Install one version with `grok install <version>`. That is `grok update --version <version>`.
 

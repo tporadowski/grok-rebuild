@@ -276,13 +276,9 @@ async fn gcs_pointer_connection_refused_is_retried_and_returns_error() {
     let err = fetch_gcs_version_from_base("stable", &url)
         .await
         .unwrap_err();
-    let msg = format!("{err:#}").to_lowercase();
-    assert!(
-        msg.contains("fetch failed")
-            || msg.contains("connection")
-            || msg.contains("error sending request")
-            || msg.contains("refused"),
-        "expected network error message, got: {msg}"
+    assert_eq!(
+        format!("{err:#}"),
+        "Couldn't reach the Grok CLI update server. Check your internet connection and try again."
     );
 }
 
