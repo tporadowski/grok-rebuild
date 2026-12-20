@@ -72,6 +72,7 @@ mod queue_edit;
 mod reader_thread;
 pub(crate) mod screen_mode_relaunch;
 mod session_load_barrier;
+pub mod shell_integration;
 mod startup_failure;
 mod startup_overlap;
 use reader_thread::ReaderThread;

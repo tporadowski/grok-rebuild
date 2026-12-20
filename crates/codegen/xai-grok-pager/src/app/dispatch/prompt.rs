@@ -1832,6 +1832,12 @@ pub(super) fn handle_prompt_response(
 
         let was_bash_turn = agent.bash_turn;
         finish_turn_view(agent, TurnEnd::Completed);
+        // After the turn view is idle: a shell hook exits once this frame is on screen.
+        // `/new` stamps `session_close` and that is not a turn end.
+        crate::app::shell_integration::mark_turn_end(
+            agent,
+            wire_cancel_trigger.as_deref() == Some("session_close"),
+        );
         // Worker threads go idle holding this turn's freed pages, and jemalloc on macOS has no decay thread to return them.
         // Here, not in `finish_turn_view`: that also runs on the animation tick, where purges must wait for the frame to draw.
         crate::memory_release::release_retained_memory("turn-end");

@@ -243,6 +243,10 @@ fn expired_watch_while_cancelling_forces_idle() {
         ),
         "no response is coming; the abort ends the turn"
     );
+    assert_eq!(
+        agent.shell_turn_end,
+        Some(crate::app::agent_view::ShellTurnEnd::Ended)
+    );
 }
 
 #[test]

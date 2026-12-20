@@ -56,6 +56,47 @@ fn viewer_finalize_idles_and_pushes_completed_marker() {
         last_session_event(&agent.scrollback),
         Some(SessionEvent::TurnCompleted { .. })
     ));
+    assert_eq!(
+        agent.shell_turn_end,
+        Some(crate::app::agent_view::ShellTurnEnd::Ended)
+    );
+}
+
+#[test]
+fn viewer_finalize_session_close_is_not_a_shell_turn_end() {
+    let mut agent = running_viewer("p-close");
+    let outcome = finalize_turn_from_terminal(
+        &mut agent,
+        "s1",
+        TerminalSignal {
+            prompt_id: Some("p-close"),
+            stop_reason: Some("cancelled"),
+            cancel_trigger: Some("session_close"),
+            ..Default::default()
+        },
+    );
+    assert!(matches!(outcome, TerminalApply::ViewerFinalized));
+    assert_eq!(
+        agent.shell_turn_end,
+        Some(crate::app::agent_view::ShellTurnEnd::SessionClose)
+    );
+}
+
+#[test]
+fn child_view_finalize_does_not_mark_a_shell_turn_end() {
+    let mut child = running_viewer("c1");
+    let finished = finalize_child_view_turn(
+        &mut child,
+        TerminalSignal {
+            prompt_id: Some("c1"),
+            stop_reason: Some("end_turn"),
+            ..Default::default()
+        },
+        None,
+    );
+    assert!(finished);
+    assert!(child.session.state.is_idle());
+    assert!(child.shell_turn_end.is_none());
 }
 
 #[test]

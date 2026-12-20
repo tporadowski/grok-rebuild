@@ -23,6 +23,9 @@ pub(crate) const MIN_CARD_WIDTH: u16 = 8;
 ///
 /// Called at the top of the minimal draw, before `commit_active`, so the card lands above the first conversation block in native scrollback.
 pub fn maybe_commit_welcome(app: &mut AppView, terminal: &mut PagerTerminal) {
+    if xai_grok_pager::app::shell_integration::suppress_welcome_card(app) {
+        return;
+    }
     if !minimal_api::minimal_welcome_pending(app) {
         return;
     }

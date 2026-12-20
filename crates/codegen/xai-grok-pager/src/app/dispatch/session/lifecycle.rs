@@ -373,6 +373,8 @@ pub(in crate::app::dispatch) fn dispatch_new_session_inner_with_id(
     model_id: Option<acp::ModelId>,
     stay_on_welcome: bool,
 ) -> (AgentId, Vec<Effect>) {
+    // `/new` is not a turn end. Drop an exit armed by the session being replaced.
+    crate::app::shell_integration::clear_exit(app);
     let (previous_session_id, effective_cwd, inherit_worktree, inherited_yolo) =
         match get_active_agent(app) {
             Some(a) => (
@@ -503,6 +505,7 @@ pub(in crate::app::dispatch) fn dispatch_new_session_inner_with_id(
 /// Exit the current session and return to the welcome screen.
 /// Minimal has no welcome chrome, so this then opens an empty session (same as startup).
 pub(in crate::app::dispatch) fn dispatch_exit_session(app: &mut AppView) -> Vec<Effect> {
+    crate::app::shell_integration::clear_exit(app);
     let mut effects =
         unregister_session_effect(get_active_agent(app).and_then(|a| a.session.session_id.clone()));
     show_welcome(app);

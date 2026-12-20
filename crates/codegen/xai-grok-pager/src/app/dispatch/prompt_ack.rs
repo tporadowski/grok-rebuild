@@ -163,6 +163,7 @@ fn fire_fail_safe(
         }
     };
     finish_turn_view(agent, TurnEnd::Aborted);
+    crate::app::shell_integration::mark_turn_end(agent, false);
     // The turn is gone locally; a resend record for it would only re-cancel a prompt the shell never ran
     agent.pending_cancel_resend = None;
 

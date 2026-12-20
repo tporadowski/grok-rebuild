@@ -298,6 +298,7 @@ pub(crate) fn test_app() -> AppView {
         foreign_resume_launch: None,
         pending_other_window_fork: None,
         quit_for_update: false,
+        shell_exit: ShellExitPhase::Idle,
         trust_quit_error: None,
         relaunch: None,
         has_claude_import: false,

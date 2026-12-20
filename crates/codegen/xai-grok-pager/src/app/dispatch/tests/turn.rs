@@ -1645,6 +1645,34 @@ fn reconcile_finishes_cancelling_turn_after_grace() {
         has_cancelled_marker,
         "reconcile must surface the 'Turn cancelled' marker"
     );
+    assert_eq!(
+        agent.shell_turn_end,
+        Some(crate::app::agent_view::ShellTurnEnd::Ended)
+    );
+}
+
+#[test]
+fn reconcile_session_close_is_not_a_shell_turn_end() {
+    let mut app = test_app_with_agent();
+    let id = AgentId(0);
+    {
+        let agent = app.agents.get_mut(&id).unwrap();
+        agent.session.state = AgentState::TurnCancelling;
+        agent.session.current_prompt_id = Some("pid-new".into());
+    }
+    arm_reconcile_with_trigger(
+        &mut app,
+        id,
+        "pid-new",
+        "cancelled",
+        Some("session_close"),
+        TURN_END_RECONCILE_GRACE + std::time::Duration::from_secs(1),
+    );
+    assert!(reconcile_overdue_turn_ends(&mut app).is_some());
+    assert_eq!(
+        get_agent(&app, id).shell_turn_end,
+        Some(crate::app::agent_view::ShellTurnEnd::SessionClose)
+    );
 }
 
 /// The tick-arm reconcile drains the queue outside any dispatched action; the flush that follows it in

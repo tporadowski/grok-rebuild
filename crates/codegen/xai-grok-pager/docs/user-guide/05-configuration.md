@@ -806,6 +806,15 @@ The key ones. See the README for the complete list.
 | `GROK_SANDBOX` | Sandbox profile (off, workspace, devbox, read-only, strict; or a custom profile name) |
 | `GROK_EXIT_TIMEOUT_SECS` | Seconds after a quit is requested before the process is force-exited if teardown hangs (default: 20, `0` disables; a hard exit follows 5s later) |
 
+### Shell integration
+
+For a shell hook that starts Grok for one prompt and wants its own prompt back afterwards. Only the exact value `true` switches a variable on.
+
+| Variable | Description |
+|----------|-------------|
+| `AGENT_CLI_HIDE_HEADER` | In minimal mode, starts the session without the welcome card |
+| `AGENT_CLI_EXIT_ON_COMPLETION` | Exits with code 0 once a turn has ended and its last output is on screen. The exit follows any end of the turn: finished, failed or stopped. Prompts queued while it ran get their own turns first, and a queued prompt that cannot start keeps Grok open until you send or remove it. A permission, question or plan review still waiting for an answer keeps Grok open until it is answered, and so does anything you opened over the prompt (settings, a picker, a form) until you close it. Text you typed in the prompt and a draft you stashed keep Grok open too, until you send or clear them. Closing the session while its turn runs, as `/new` does, is not a turn end. Background work that is still running when Grok exits is stopped without the notice `/quit` shows |
+
 ### TLS
 
 Extra CA certificates for HTTPS and MCP. A missing or unusable file is skipped. The OS store and Mozilla roots stay in use.

@@ -714,6 +714,10 @@ pub(crate) fn reconcile_overdue_turn_ends(app: &mut AppView) -> Option<Vec<Effec
         );
         crate::app::turn_completion::push_turn_terminal_marker(agent, event);
         finish_turn_view(agent, TurnEnd::Completed);
+        crate::app::shell_integration::mark_turn_end(
+            agent,
+            pending.cancel_trigger.as_deref() == Some("session_close"),
+        );
         // Lost PromptResponse: do not leave execute_plan_prompt_id blocking review.
         agent.take_execute_plan_prompt(Some(pending.prompt_id.as_str()));
 

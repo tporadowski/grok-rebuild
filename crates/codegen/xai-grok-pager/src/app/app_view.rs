@@ -589,6 +589,15 @@ impl AuthIdentity {
     }
 }
 /// Root view component: owns all application state.
+/// Shell-integration exit. Idle until a real turn end; then the event loop
+/// waits until that frame is on screen and nothing is holding the session open.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ShellExitPhase {
+    Idle,
+    AwaitPaint,
+    AwaitAck(u64),
+}
+
 pub struct AppView {
     /// Taken by whichever path reaches a usable session (or interactive idle) first.
     pub pending_startup: Option<xai_grok_telemetry::startup::PendingStartup>,
@@ -1143,6 +1152,8 @@ pub struct AppView {
     pub pending_update_version: Option<String>,
     /// When true, the event loop should exit so the user can relaunch to pick up the downloaded update.
     pub quit_for_update: bool,
+    /// [`ShellExitPhase`] for `AGENT_CLI_EXIT_ON_COMPLETION`.
+    pub(crate) shell_exit: ShellExitPhase,
     /// Printed to stderr after terminal restore when Welcome yes could not save trust.
     pub trust_quit_error: Option<String>,
     /// Generation and state for detecting a foreign session to resume, run once per launch.
@@ -1755,6 +1766,7 @@ impl AppView {
             foreign_resume_launch: None,
             pending_other_window_fork: None,
             quit_for_update: false,
+            shell_exit: ShellExitPhase::Idle,
             trust_quit_error: None,
             relaunch: None,
             has_claude_import: false,

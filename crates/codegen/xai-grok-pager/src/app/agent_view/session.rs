@@ -220,6 +220,7 @@ impl AgentView {
             bash_turn: false,
             stashed_prompt: None,
             prompt_stash: None,
+            shell_turn_end: None,
             draft_consumed: false,
             credit_limit_stashed_prompt: None,
             reauth_stashed_prompt: None,

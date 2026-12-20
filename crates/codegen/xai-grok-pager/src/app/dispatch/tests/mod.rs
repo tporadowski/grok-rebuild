@@ -297,6 +297,7 @@ fn test_app() -> AppView {
         foreign_resume_launch: None,
         pending_other_window_fork: None,
         quit_for_update: false,
+        shell_exit: crate::app::app_view::ShellExitPhase::Idle,
         trust_quit_error: None,
         relaunch: None,
         import_claude_modal: None,

@@ -567,6 +567,7 @@ pub(super) fn finalize_turn_from_terminal(
     push_turn_terminal_marker(agent, event);
 
     agent.mark_turn_finished(TurnEnd::Completed);
+    super::shell_integration::mark_turn_end(agent, cancel_trigger == Some("session_close"));
 
     TerminalApply::ViewerFinalized
 }

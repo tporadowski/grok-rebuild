@@ -5,7 +5,7 @@
 use super::actions::{Action, Effect, TaskResult};
 use super::app_view::{
     ActiveView, AppView, AuthState, InputOutcome, PasteProvenance, RECONNECTED_NOTICE,
-    SESSION_RESTORED_NOTICE, SESSION_RESTORE_FAILED_NOTICE, TrustState, VoiceState,
+    SESSION_RESTORE_FAILED_NOTICE, SESSION_RESTORED_NOTICE, ShellExitPhase, TrustState, VoiceState,
 };
 use super::session_load_barrier::{
     AcpDrainArm, SessionLoadAcpTick, SessionLoadBarrier, session_load_agent_id,
@@ -518,6 +518,15 @@ enum WriterProgress {
     /// Progress ended an episode that had already been reported blocked.
     Recovered { blocked_for: Duration },
 }
+/// What [`Presenter::present_if_dirty`] did with the frame it was asked to draw.
+enum Presented {
+    /// Writer backlog or a clean screen: nothing new was drawn.
+    Skipped,
+    /// The draw queued no new bytes, so the frame is already on screen.
+    Visible,
+    /// The writer must acknowledge `target` before this frame is on screen.
+    Queued(u64),
+}
 /// Coalesces draw requests, gates in-flight frames, and owns draw cadence.
 #[derive(Debug)]
 struct Presenter {
@@ -640,7 +649,7 @@ impl Presenter {
         self.last_draw_at = now;
         self.draw_scheduled_at = None;
     }
-    fn present_if_dirty(&mut self, app: &mut AppView, terminal: &mut PagerTerminal) {
+    fn present_if_dirty(&mut self, app: &mut AppView, terminal: &mut PagerTerminal) -> Presented {
         let sync = terminal.backend_mut().writer_mut().writer_sync().clone();
         let queued_before = sync.queued();
         let drew = self.try_present(
@@ -658,8 +667,13 @@ impl Presenter {
             },
             || sync.queued(),
         );
-        if drew {
-            self.mark_drawn(Instant::now());
+        if !drew {
+            return Presented::Skipped;
+        }
+        self.mark_drawn(Instant::now());
+        match self.in_flight_target {
+            Some(target) => Presented::Queued(target),
+            None => Presented::Visible,
         }
     }
     fn request_presentation(
@@ -669,7 +683,11 @@ impl Presenter {
         force_full_repaint: bool,
     ) {
         self.request(force_full_repaint);
-        self.present_if_dirty(app, terminal);
+        // The loop bottom owns the turn-end frame so its writer sequence is the one we wait on.
+        if matches!(app.shell_exit, ShellExitPhase::AwaitPaint) {
+            return;
+        }
+        let _ = self.present_if_dirty(app, terminal);
     }
 }
 fn writer_event_sequence(event: WriterEvent) -> std::io::Result<u64> {
@@ -2208,6 +2226,11 @@ pub(crate) async fn run(
                     if first_frame && xai_grok_telemetry::startup::exit_after_first_render() {
                         break;
                     }
+                    if crate::app::shell_integration::ack_quits(&mut app, sequence) {
+                        let effs = dispatch::dispatch(Action::Quit, &mut app);
+                        let _ = process_effects(effs, &mut tasks, &mut app, &progress_tx);
+                        break;
+                    }
                 }
             }
 
@@ -3020,7 +3043,21 @@ pub(crate) async fn run(
                 break;
             }
         }
-        presenter.present_if_dirty(&mut app, terminal);
+        // A shell-hook exit waits until the turn-end frame is the one on screen.
+        crate::app::shell_integration::consume_turn_end(&mut app);
+        match presenter.present_if_dirty(&mut app, terminal) {
+            Presented::Visible => {
+                if crate::app::shell_integration::frame_visible(&mut app) {
+                    let effs = dispatch::dispatch(Action::Quit, &mut app);
+                    let _ = process_effects(effs, &mut tasks, &mut app, &progress_tx);
+                    break;
+                }
+            }
+            Presented::Queued(target) => {
+                crate::app::shell_integration::frame_queued(&mut app, target);
+            }
+            Presented::Skipped => {}
+        }
         schedule_tick(&mut animation_tick_at, &app, tick_interval);
     }
     flush_pending_stall(&mut stall_rollup);

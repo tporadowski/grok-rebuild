@@ -783,6 +783,15 @@ pub(crate) struct SubagentReplyMirror {
     entry_id: Option<crate::scrollback::EntryId>,
 }
 
+/// A turn finished on this agent. The shell-integration exit reads it once.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ShellTurnEnd {
+    /// Finished, failed, or stopped.
+    Ended,
+    /// `/new` (and any other `session_close`) closed the session mid-turn.
+    SessionClose,
+}
+
 pub struct AgentView {
     pub session: AgentSession,
     pub(crate) session_binding_epoch: u32,
@@ -915,6 +924,8 @@ pub struct AgentView {
     pub stashed_prompt: Option<StashedPrompt>,
     /// One draft set aside for later; see [`prompt_stash`].
     pub prompt_stash: Option<PromptStashEntry>,
+    /// Set when this agent's turn reaches a terminal outcome. Consumed by shell integration.
+    pub(crate) shell_turn_end: Option<ShellTurnEnd>,
     /// Set by the send that consumed the user's draft this dispatch; see `note_draft_consumed`.
     pub(crate) draft_consumed: bool,
     /// Complete prompt stashed from a credit-limit-blocked turn. Used by `CreditLimitRecheckComplete` to retry after a tier upgrade, and by the upsell's Try Again option.
