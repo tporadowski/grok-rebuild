@@ -269,7 +269,7 @@ grok sessions list --limit 50
 grok sessions search "rate limit"
 ```
 
-`grok sessions list` shows sessions for the current working directory, grouped by worktree label. Each row lists the session ID, the creation and update dates, the source status, and the summary. `grok sessions search` combines a local SQLite index with remote results.
+`grok sessions list` shows sessions for the current working directory, grouped by worktree label. Each row lists the session ID, the creation and update dates, the source status, and the summary. `grok ls` is that same listing and is omitted from `grok --help`. `grok sessions search` combines a local SQLite index with remote results. Titles and snippets are one display line: a newline in a title is the replacement character, and a newline, tab, or carriage return in a snippet folds into a space.
 
 ---
 

@@ -127,7 +127,8 @@ pub async fn run(args: SessionsArgs, agent_config: &AgentConfig) -> Result<()> {
                 resp.results.iter().map(|r| r.session_id.as_str()).collect();
 
             for hit in &resp.results {
-                let title = summary_or_untitled(&hit.title);
+                let title = display_search_title(&hit.title);
+                let snippet = clean_session_snippet(hit.snippet.as_deref().unwrap_or(""));
                 let time = chrono::DateTime::from_timestamp(hit.updated_at_unix, 0)
                     .map(|dt| {
                         dt.with_timezone(&chrono::Local)
@@ -141,7 +142,7 @@ pub async fn run(args: SessionsArgs, agent_config: &AgentConfig) -> Result<()> {
                     hit.score,
                     time,
                     title,
-                    hit.snippet.as_deref().unwrap_or("")
+                    snippet
                 ))?;
             }
 
@@ -154,7 +155,7 @@ pub async fn run(args: SessionsArgs, agent_config: &AgentConfig) -> Result<()> {
                 if local_ids.contains(r.session_id.as_str()) {
                     continue;
                 }
-                let title = summary_or_untitled(&r.summary);
+                let title = display_search_title(&r.summary);
                 let time = chrono::DateTime::parse_from_rfc3339(&r.updated_at)
                     .map(|dt| {
                         dt.with_timezone(&chrono::Local)
@@ -162,13 +163,14 @@ pub async fn run(args: SessionsArgs, agent_config: &AgentConfig) -> Result<()> {
                             .to_string()
                     })
                     .unwrap_or_default();
-                let snippet: String = r
+                let raw_snippet: String = r
                     .first_prompt
                     .as_deref()
                     .unwrap_or("")
                     .chars()
                     .take(80)
                     .collect();
+                let snippet = clean_session_snippet(&raw_snippet);
                 outln(format!(
                     "{} (remote)  {}\n  {}\n  {}",
                     r.session_id, time, title, snippet
@@ -214,6 +216,157 @@ pub(crate) fn summary_or_untitled(title: &str) -> &str {
     } else {
         title
     }
+}
+
+/// List and search titles. CSI (`ESC [ … final`) and OSC (`ESC ] … BEL` or ST)
+/// are removed first. A newline then becomes U+FFFD, tab and CR become a space,
+/// DEL and bidi overrides become U+FFFD, and other C0/C1 controls are dropped.
+/// Ends are trimmed. Ordinary spaces in the middle stay.
+fn clean_session_title(raw: &str) -> String {
+    let stripped = strip_esc_sequences(raw);
+    let mut out = String::with_capacity(stripped.len());
+    for c in stripped.chars() {
+        match c {
+            '\n' => out.push('\u{FFFD}'),
+            '\t' | '\r' => out.push(' '),
+            other => {
+                if let Some(mapped) = map_session_char(other) {
+                    out.push(mapped);
+                }
+            }
+        }
+    }
+    out.trim().to_string()
+}
+
+/// One search snippet line. Same as [`clean_session_title`], except a newline
+/// becomes a space, and a run that contains a newline, tab, or CR collapses to
+/// one space. A run of only U+0020 is kept. FTS `[match]` markers stay.
+fn clean_session_snippet(raw: &str) -> String {
+    let stripped = strip_esc_sequences(raw);
+    let mut out = String::with_capacity(stripped.len());
+    let mut spaces = 0usize;
+    let mut dirty = false;
+    for c in stripped.chars() {
+        match c {
+            '\n' | '\t' | '\r' => {
+                dirty = true;
+                spaces += 1;
+            }
+            ' ' => spaces += 1,
+            other => {
+                flush_snippet_run(&mut out, &mut spaces, &mut dirty);
+                if let Some(mapped) = map_session_char(other) {
+                    out.push(mapped);
+                }
+            }
+        }
+    }
+    flush_snippet_run(&mut out, &mut spaces, &mut dirty);
+    out.trim().to_string()
+}
+
+fn flush_snippet_run(out: &mut String, spaces: &mut usize, dirty: &mut bool) {
+    if *spaces == 0 {
+        *dirty = false;
+        return;
+    }
+    if *dirty {
+        out.push(' ');
+    } else {
+        out.extend(std::iter::repeat(' ').take(*spaces));
+    }
+    *spaces = 0;
+    *dirty = false;
+}
+
+fn display_search_title(raw: &str) -> String {
+    let cleaned = clean_session_title(raw);
+    summary_or_untitled(&cleaned).to_string()
+}
+
+fn session_list_summary(session: &MergedSession) -> String {
+    let raw = if !session.summary.is_empty() {
+        session.summary.clone()
+    } else if let Some(line) = session
+        .first_prompt
+        .as_deref()
+        .and_then(|text| text.lines().find(|line| !line.trim().is_empty()))
+    {
+        line.to_string()
+    } else {
+        return "(no summary)".to_string();
+    };
+    let cleaned = clean_session_title(&raw);
+    if cleaned.is_empty() {
+        "(no summary)".to_string()
+    } else {
+        cleaned
+    }
+}
+
+/// Drop ESC-introduced CSI and OSC. An 8-bit C1 CSI (`U+009B`) is left for the
+/// character map, which drops the C1 and keeps the following text.
+fn strip_esc_sequences(input: &str) -> String {
+    let chars: Vec<char> = input.chars().collect();
+    let mut out = String::with_capacity(input.len());
+    let mut i = 0usize;
+    while i < chars.len() {
+        let Some(c) = chars.get(i).copied() else {
+            break;
+        };
+        if c == '\u{1b}' {
+            match chars.get(i + 1).copied() {
+                Some('[') => {
+                    i += 2;
+                    while let Some(n) = chars.get(i).copied() {
+                        i += 1;
+                        if ('\u{40}'..='\u{7e}').contains(&n) {
+                            break;
+                        }
+                    }
+                    continue;
+                }
+                Some(']') => {
+                    i += 2;
+                    while let Some(n) = chars.get(i).copied() {
+                        if n == '\u{7}' {
+                            i += 1;
+                            break;
+                        }
+                        if n == '\u{1b}' {
+                            if chars.get(i + 1).copied() == Some('\\') {
+                                i += 2;
+                            }
+                            break;
+                        }
+                        i += 1;
+                    }
+                    continue;
+                }
+                _ => {}
+            }
+        }
+        out.push(c);
+        i += 1;
+    }
+    out
+}
+
+/// DEL and bidi/isolate overrides become U+FFFD. Other C0 and C1 controls are dropped.
+fn map_session_char(c: char) -> Option<char> {
+    match c {
+        '\u{7f}' => Some('\u{FFFD}'),
+        '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' => {
+            Some('\u{FFFD}')
+        }
+        c if is_dropped_control(c) => None,
+        c => Some(c),
+    }
+}
+
+fn is_dropped_control(c: char) -> bool {
+    matches!(c as u32, 0x00..=0x1F | 0x80..=0x9F)
 }
 
 const SESSION_ID_WIDTH: usize = 36;
@@ -274,23 +427,12 @@ fn print_sessions_grouped(sessions: &[MergedSession]) -> Result<()> {
         outln(format!("\n{label_line}"))?;
         outln(&header)?;
         for s in members {
-            let first_line;
-            let summary: &str = if !s.summary.is_empty() {
-                &s.summary
-            } else if let Some(ref fp) = s.first_prompt
-                && let Some(line) = fp.lines().find(|l| !l.trim().is_empty())
-            {
-                first_line = line.trim().to_string();
-                &first_line
-            } else {
-                "(no summary)"
-            };
             outln(format_session_row(
                 &s.session_id,
                 &s.created_at,
                 &s.updated_at,
                 &s.source,
-                summary,
+                &session_list_summary(s),
             ))?;
         }
         Ok(())
@@ -359,5 +501,105 @@ mod tests {
         let source = cells.get(3).copied().unwrap_or("");
         assert!(source.ends_with('…'), "{status}");
         assert!(crate::util::display_columns(source) <= STATUS_WIDTH);
+    }
+
+    #[test]
+    fn session_titles_and_snippets_clean_controls_onto_one_line() {
+        assert_eq!(clean_session_title("NL\nX"), "NL\u{FFFD}X");
+        assert_eq!(clean_session_title("TAB\tX"), "TAB X");
+        assert_eq!(clean_session_title("CR\rX"), "CR X");
+        assert_eq!(clean_session_title("SP  X"), "SP  X");
+        assert_eq!(clean_session_title("AN \u{1b}[31mred\u{1b}[0m"), "AN red");
+        assert_eq!(clean_session_title("OSC \u{1b}]0;PWN\u{7}Z"), "OSC Z");
+        assert_eq!(clean_session_title("OSC \u{1b}]0;PWN\u{1b}\\Z"), "OSC Z");
+        assert_eq!(clean_session_title("BI \u{202e}X"), "BI \u{FFFD}X");
+        assert_eq!(clean_session_title("BEL \u{7}X"), "BEL X");
+        assert_eq!(clean_session_title("  LEAD"), "LEAD");
+        assert_eq!(clean_session_title("TRAIL   "), "TRAIL");
+        assert_eq!(clean_session_title("NN\n\nX"), "NN\u{FFFD}\u{FFFD}X");
+        assert_eq!(clean_session_title("MIX\n\t \rX"), "MIX\u{FFFD}   X");
+        assert_eq!(clean_session_title("C1 \u{9b}[31mX"), "C1 [31mX");
+        assert_eq!(clean_session_title("DEL \u{7f}X"), "DEL \u{FFFD}X");
+        assert_eq!(clean_session_title("ZW \u{200b}X"), "ZW \u{200b}X");
+        assert_eq!(clean_session_title("FE \u{200e}X"), "FE \u{FFFD}X");
+        assert_eq!(clean_session_title("RLM \u{200f}X"), "RLM \u{FFFD}X");
+        assert_eq!(clean_session_title("LRO \u{202a}X"), "LRO \u{FFFD}X");
+        assert_eq!(clean_session_title("LRI \u{2066}X"), "LRI \u{FFFD}X");
+        assert_eq!(clean_session_title("PDI \u{2069}X"), "PDI \u{FFFD}X");
+        assert_eq!(clean_session_title("NUL\u{0}X"), "NULX");
+        assert_eq!(clean_session_title("SOH\u{1}X"), "SOHX");
+        assert_eq!(clean_session_title("BS\u{8}X"), "BSX");
+        assert_eq!(clean_session_title("VT\u{b}X"), "VTX");
+        assert_eq!(clean_session_title("FF\u{c}X"), "FFX");
+        assert_eq!(clean_session_title("ESC\u{1b}X"), "ESCX");
+        assert_eq!(clean_session_title("C1B\u{9c}X"), "C1BX");
+        assert_eq!(
+            clean_session_title(
+                "Title **bold** `code`\nline2\t[link](http://example.com) \u{1b}[31mred\u{1b}[0m <b>html</b> \u{202e}RTL"
+            ),
+            "Title **bold** `code`\u{FFFD}line2 [link](http://example.com) red <b>html</b> \u{FFFD}RTL"
+        );
+        assert_eq!(display_search_title("   "), "(untitled)");
+        assert_eq!(display_search_title("BEL \u{7}X"), "BEL X");
+
+        assert_eq!(
+            clean_session_snippet("find [zephyrA]\nnext\n\n\n\n"),
+            "find [zephyrA] next"
+        );
+        assert_eq!(
+            clean_session_snippet("find [zephyrK]\n\nX\n\n\n\n"),
+            "find [zephyrK] X"
+        );
+        assert_eq!(
+            clean_session_snippet("find [zephyrD]  next\n\n\n\n"),
+            "find [zephyrD]  next"
+        );
+        assert_eq!(
+            clean_session_snippet("find [zephyrL]\n\t \rX\n\n\n\n"),
+            "find [zephyrL] X"
+        );
+        assert_eq!(
+            clean_session_snippet("find [zephyrE] \u{1b}[32mgreen\u{1b}[0m"),
+            "find [zephyrE] green"
+        );
+        assert_eq!(
+            clean_session_snippet("find [zephyrF] \u{1b}]0;PWN\u{7}Z"),
+            "find [zephyrF] Z"
+        );
+        assert_eq!(
+            clean_session_snippet("find [zephyrG] \u{202e}X"),
+            "find [zephyrG] \u{FFFD}X"
+        );
+        assert_eq!(clean_session_snippet("find [zephyrH] \u{7}X"), "find [zephyrH] X");
+        assert_eq!(
+            clean_session_snippet("find [zephyrN] \u{7f}X"),
+            "find [zephyrN] \u{FFFD}X"
+        );
+        assert_eq!(
+            clean_session_snippet(
+                "Please find [zephyrtoken] in\n**markdown**\t<tag> and \u{1b}[32mgreen\u{1b}[0m text"
+            ),
+            "Please find [zephyrtoken] in **markdown** <tag> and green text"
+        );
+        assert_eq!(clean_session_snippet(" \u{7}"), "");
+
+        let row = format_session_row(
+            "id",
+            "2026-12-01",
+            "2026-12-01",
+            "local",
+            &clean_session_title("NL\nX"),
+        );
+        assert!(!row.contains('\n'), "{row}");
+        assert!(row.contains("NL\u{FFFD}X"), "{row}");
+
+        let mut session = xai_grok_shell::session::merge::MergedSession::default();
+        session.summary = "NL\nX".to_string();
+        assert_eq!(session_list_summary(&session), "NL\u{FFFD}X");
+        session.summary.clear();
+        session.first_prompt = Some("\n\n  hi\tthere \n".to_string());
+        assert_eq!(session_list_summary(&session), "hi there");
+        session.first_prompt = Some("\u{7}".to_string());
+        assert_eq!(session_list_summary(&session), "(no summary)");
     }
 }

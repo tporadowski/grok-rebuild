@@ -1076,6 +1076,79 @@ fn print_flag_arg<'a>(cmd: &'a clap::Command, token: &str) -> Option<&'a clap::A
     cmd.get_arguments().find(|arg| arg.get_short() == Some(short))
 }
 
+/// `grok ls` is `grok sessions list`. The name stays out of `--help`.
+/// A second bare word (`grok ls extra`) is left as a prompt.
+/// `-n` and `--limit` still take the following value. Words after `--` are not rewritten.
+fn rewrite_sessions_ls_argv(argv: Vec<std::ffi::OsString>) -> Vec<std::ffi::OsString> {
+    if argv.len() < 2 {
+        return argv;
+    }
+    let cmd = PagerArgs::cli_command();
+    let mut i = 1usize;
+    while i < argv.len() {
+        let Some(text) = argv.get(i).and_then(|tok| tok.to_str()) else {
+            return argv;
+        };
+        if text == "--" {
+            return argv;
+        }
+        if is_cli_flag(text) {
+            let takes = !text.contains('=') && print_flag_consumes_next(&cmd, text);
+            i += 1;
+            i = consume_flag_value(&argv, i, takes);
+            continue;
+        }
+        if text != "ls" {
+            return argv;
+        }
+        let ls_at = i;
+        i += 1;
+        while i < argv.len() {
+            let Some(text) = argv.get(i).and_then(|tok| tok.to_str()) else {
+                return argv;
+            };
+            if text == "--" {
+                break;
+            }
+            if is_cli_flag(text) {
+                let takes = !text.contains('=')
+                    && (print_flag_consumes_next(&cmd, text)
+                        || matches!(text, "-n" | "--limit"));
+                i += 1;
+                i = consume_flag_value(&argv, i, takes);
+                continue;
+            }
+            return argv;
+        }
+        let mut out = Vec::with_capacity(argv.len() + 1);
+        out.extend(argv.iter().take(ls_at).cloned());
+        out.push(std::ffi::OsString::from("sessions"));
+        out.push(std::ffi::OsString::from("list"));
+        out.extend(argv.iter().skip(ls_at + 1).cloned());
+        return out;
+    }
+    argv
+}
+
+fn is_cli_flag(text: &str) -> bool {
+    text.starts_with('-') && text != "-" && text != "--"
+}
+
+/// Advance past a flag's value when the next token is not itself a flag.
+fn consume_flag_value(argv: &[std::ffi::OsString], i: usize, takes_value: bool) -> usize {
+    if !takes_value {
+        return i;
+    }
+    let Some(next) = argv.get(i).and_then(|tok| tok.to_str()) else {
+        return if argv.get(i).is_some() { i + 1 } else { i };
+    };
+    if next == "--" || is_cli_flag(next) {
+        i
+    } else {
+        i + 1
+    }
+}
+
 /// Clap's wording for `grok -p --resume` plus other flags.
 /// A missing `-p` value is reported as `--single`, and a `--continue` conflict
 /// reprints a usage line that still shows the flags that cannot combine.
@@ -1274,6 +1347,7 @@ impl PagerArgs {
     {
         let argv: Vec<std::ffi::OsString> = itr.into_iter().map(Into::into).collect();
         let argv = rewrite_print_argv(argv);
+        let argv = rewrite_sessions_ls_argv(argv);
         let matches = Self::cli_command().try_get_matches_from(argv)?;
         <Self as clap::FromArgMatches>::from_arg_matches(&matches)
     }
@@ -1858,6 +1932,65 @@ mod tests {
             panic!("expected add");
         };
         assert!(*force);
+    }
+    #[test]
+    fn grok_ls_is_sessions_list_and_stays_out_of_help() {
+        let listed = PagerArgs::try_parse_prepared(["grok", "ls", "-n", "2"]).expect("grok ls -n 2");
+        assert!(
+            matches!(listed.command, Some(Command::Sessions(_))),
+            "{listed:?}"
+        );
+        assert!(format!("{listed:?}").contains("limit: 2"), "{listed:?}");
+
+        let rooted = PagerArgs::try_parse_prepared([
+            "grok", "--debug", "--cwd", "/tmp", "ls", "--limit", "5",
+        ])
+        .expect("flags around ls");
+        assert!(rooted.debug);
+        assert_eq!(rooted.cwd.as_deref(), Some(std::path::Path::new("/tmp")));
+        assert!(format!("{rooted:?}").contains("limit: 5"), "{rooted:?}");
+
+        let help = PagerArgs::try_parse_prepared(["grok", "ls", "--help"]).unwrap_err();
+        assert_eq!(help.kind(), clap::error::ErrorKind::DisplayHelp);
+        let help_text = help.to_string();
+        assert!(
+            help_text.contains("Usage: grok sessions list"),
+            "{help_text}"
+        );
+        assert!(PagerArgs::cli_command().find_subcommand("ls").is_none());
+
+        let topic = PagerArgs::try_parse_prepared(["grok", "help", "ls"]).expect("help parses");
+        let Some(Command::Help { command }) = &topic.command else {
+            panic!("expected help, got {topic:?}");
+        };
+        let missing = PagerArgs::render_subcommand_help(command).unwrap_err();
+        assert!(
+            missing.contains("unrecognized subcommand 'ls'"),
+            "{missing}"
+        );
+
+        match PagerArgs::try_parse_prepared(["grok", "ls", "extra"]) {
+            Ok(args) => assert!(
+                !matches!(args.command, Some(Command::Sessions(_))),
+                "ls extra is a prompt, got {args:?}"
+            ),
+            Err(err) => assert!(
+                !err.to_string().contains("sessions list"),
+                "ls extra must not rewrite: {err}"
+            ),
+        }
+
+        let after_dd = PagerArgs::try_parse_prepared(["grok", "--", "ls"]).expect("prompt after --");
+        assert!(
+            !matches!(after_dd.command, Some(Command::Sessions(_))),
+            "{after_dd:?}"
+        );
+
+        let sessions_ls = PagerArgs::try_parse_prepared(["grok", "sessions", "ls"]).unwrap_err();
+        assert!(
+            !sessions_ls.to_string().contains("Usage: grok sessions list\n"),
+            "{sessions_ls}"
+        );
     }
     #[test]
     fn help_gives_each_command_and_option_a_one_line_summary() {
