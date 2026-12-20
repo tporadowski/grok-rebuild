@@ -56,6 +56,10 @@ Never decompile the official `grok` binary and never paste recovered pseudocode 
 
 Append new entries as `D-019`, `D-020`, and so on. Do not renumber.
 
+### D-427 — A steer or Send Now has no literal mark to keep
+
+`v102-x06`. A prompt given back unsent from a steer or Send Now is `rewind_in_flight_prompt` in `dispatch/turn.rs`, or the `SendPromptNowFailed` requeue in `dispatch/task_result.rs`. Those paths put the text, chips, and images back. `InFlightPrompt`, `QueuedPrompt`, and `StashedPrompt` store those fields. The send path's `literal` argument skips slash parsing for that one call. Plan revise and a chip click pass it. A steer and Send Now do not, and the value is not stored on the composer. Composer modes are Normal, Bash (`! `), and Remember (`# `). The pager has no typed `\` in front of `/`. Official 1.0.102's keyboard and slash pages do not describe this mark. An unmarked `/compact` or `/help` on Send Now still runs as a command (`v54-x14`). The same mark on a refused send or a model switch that does not fit stays `v103-x11`. Keeping literal and run-alone options on any unsent restore stays `v100-x01` (D-408).
+
 ### D-426 — A failed start that repeats a system error
 
 `v102-x04`. The note is the first line of the failed-start series. Later lines name a Windows service read (`v102-x12`), the missing working folder when Node cannot be found (`v103-x05`), and the Node binary that cannot be run (`v104-x06`). That starter is `gateway_bridge::local_workspace_supervisor` (`start_own`). `local-workspace` is off in this build, and the module is not in the tree. The TUI start that does exist reports a timeout, a managed-requirements failure, or a session-create failure once. Adding a supervisor so it can stop repeating an error it does not print would invent it. Those later rows stay pending until their own turns.
@@ -1946,7 +1950,7 @@ Refresh these numbers at the end of a session.
 
 Catalog rows: 1287. Pending: 216. Skipped: 10. Done: 824. Already: 132. Deferred: 105.
 
-**Next:** `v102-x06`.
+**Next:** `v102-x07`.
 
 ## Waves
 
@@ -2898,7 +2902,7 @@ id | status | wave | kind | flag | covered | note
 - v102-x02 | done | W2 | Bug Fixes |  |  | **Send Now during a running goal in Grok Build 2.0** drops a recap that would leave that message out.
 - v102-x03 | done | W2 | Bug Fixes |  |  | **`/context` in Grok Build 2.0** updates its turn count after a rewind even when that rewind's turn start was not shown.
 - v102-x04 | deferred | W2 | Bug Fixes |  |  | **A failed start in Grok Build 2.0** no longer repeats the same system error twice.
-- v102-x06 | pending | W2 | Bug Fixes |  |  | **A prompt given back unsent in Grok Build 2.0** from a steer or Send Now keeps its literal mark, so the next send does not treat it as a command.
+- v102-x06 | deferred | W2 | Bug Fixes |  |  | **A prompt given back unsent in Grok Build 2.0** from a steer or Send Now keeps its literal mark, so the next send does not treat it as a command.
 - v102-x07 | pending | W2 | Bug Fixes |  |  | **`/rewind` in Grok Build 2.0** no longer preselects the point that moved into a steer row that disappeared.
 - v102-x08 | pending | W2 | Bug Fixes |  |  | **`/context` in Grok Build 2.0** no longer counts a prompt that an exit left unfinished.
 - v102-x11 | pending | W2 | Bug Fixes |  |  | **A `/compact` during a turn in Grok Build 2.0** still shows its rows after a reconnect.
