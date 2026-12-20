@@ -56,6 +56,12 @@ Never decompile the official `grok` binary and never paste recovered pseudocode 
 
 Append new entries as `D-019`, `D-020`, and so on. Do not renumber.
 
+### D-404 — A fork already keeps source prompt parts
+
+`v100-x03`. A same-directory fork copies `chat_history.jsonl` through `copy_session_data_sync`. The user item keeps its text, including `<attached_files>` and `<code_selection>`, and its image part. `updates.jsonl` is copied line by line, so the text chunk, image chunk, file link, and embedded citation stay. The notification session id becomes the child's. `transform_conversation_cwd` stays off when the working directory is unchanged, and it leaves image URLs alone.
+
+`fork_keeps_images_attached_files_and_code_citations` loads that child and checks those parts. A worktree fork's path rewrite is `v101-x05`.
+
 ### D-403 — `--add-dir` refuses a shared parent
 
 `v100-x02`. The 1.0.100 user guide refuses `--add-dir` when every folder of the session sits directly in one parent folder. The 1.0.99 guide had the trust refusal and the working-directory-only refusal, and lacked that parent clause. Short help now says the folder is in addition to the working directory.
@@ -1808,7 +1814,7 @@ Refresh these numbers at the end of a session.
 
 Catalog rows: 1287. Pending: 237. Skipped: 10. Done: 809. Already: 128. Deferred: 103.
 
-**Next:** `v100-x03`.
+**Next:** `v100-x05`.
 
 ## Waves
 
@@ -2750,7 +2756,7 @@ id | status | wave | kind | flag | covered | note
 - v99-x08 | deferred | W2 | Bug Fixes |  |  | **`grok cloud send` and `&`** now explain when this session uses a custom model endpoint and cannot start a cloud session.
 - v99-x14 | deferred | W2 | Bug Fixes |  |  | **Remote control requests** now show a clear message when Grok Build cannot control another computer yet.
 - v100-x02 | done | W2 | Bug Fixes |  |  | **`--add-dir`** works again in Grok Build 2.0, except when every folder shares one parent.
-- v100-x03 | pending | W2 | Bug Fixes |  |  | **A forked session in Grok Build 2.0** keeps images, attached files, and code citations from the source prompts.
+- v100-x03 | already | W2 | Bug Fixes |  |  | **A forked session in Grok Build 2.0** keeps images, attached files, and code citations from the source prompts.
 - v100-x05 | pending | W2 | Bug Fixes |  |  | **A prompt that links more files than the mention cap** names the links that were not checked, in Grok Build 2.0.
 - v100-x06 | pending | W2 | Bug Fixes |  |  | **Session content search** finds an unused fork after Grok restarts.
 - v101-x01 | pending | W2 | Bug Fixes |  |  | **`/context` in Grok Build 2.0** lists the AGENTS.md and project rules files the session loaded.
