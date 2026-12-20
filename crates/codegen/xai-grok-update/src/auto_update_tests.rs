@@ -2716,3 +2716,65 @@ fn npm_entry_is_recognized_by_the_binary_location() {
     assert!(super::is_under_node_modules(&resolved));
     assert!(!super::is_under_node_modules(&root.join("home/bin/grok")));
 }
+
+fn permission_denied_io() -> std::io::Error {
+    std::io::Error::new(
+        std::io::ErrorKind::PermissionDenied,
+        "Permission denied (os error 13)",
+    )
+}
+
+#[test]
+fn update_write_denial_replaces_the_io_error_with_the_reinstall_sentence() {
+    let io_err = permission_denied_io();
+    let os_message = io_err.to_string();
+    let wrapped = wrap_download_err(anyhow::Error::from(io_err));
+    let msg = format_auto_update_failure("internal", "stable", &wrapped);
+    let err = anyhow::Error::msg(msg);
+    assert_eq!(
+        format!("{err:#}"),
+        format!(
+            "Auto-update failed: {}\n\nPlease reinstall via:\n  curl -fsSL https://x.ai/cli/install.sh | bash",
+            write_denied_sentence(&os_message)
+        )
+    );
+}
+
+#[test]
+fn update_write_denial_inside_an_activate_context_uses_the_same_sentence() {
+    let io_err = permission_denied_io();
+    let os_message = io_err.to_string();
+    let inner = anyhow::Error::from(io_err).context("replacing /tmp/grok");
+    let wrapped: anyhow::Error = InstallPhaseError::Activate(inner).into();
+    let msg = format_auto_update_failure("internal", "stable", &wrapped);
+    assert_eq!(
+        msg,
+        format!(
+            "Auto-update failed: {}\n\nPlease reinstall via:\n  curl -fsSL https://x.ai/cli/install.sh | bash",
+            write_denied_sentence(&os_message)
+        )
+    );
+    assert!(!msg.contains("replacing /tmp/grok"), "{msg}");
+}
+
+#[test]
+fn update_failure_keeps_a_download_error_that_is_not_a_write_denial() {
+    let err = wrap_download_err(anyhow::anyhow!("Download failed: status 500"));
+    let msg = format_auto_update_failure("internal", "stable", &err);
+    assert!(msg.contains("Download failed: status 500"), "{msg}");
+    assert!(!msg.contains("couldn't write its files"), "{msg}");
+    assert!(msg.contains("Please reinstall via:"), "{msg}");
+}
+
+#[test]
+fn update_failure_keeps_an_activate_error_that_is_not_a_write_denial() {
+    let io_err = std::io::Error::new(std::io::ErrorKind::NotADirectory, "not a directory");
+    let inner = anyhow::Error::from(io_err).context("capturing rollback state for /tmp/agent");
+    let wrapped: anyhow::Error = InstallPhaseError::Activate(inner).into();
+    let msg = format_auto_update_failure("internal", "stable", &wrapped);
+    assert!(
+        msg.contains("capturing rollback state for /tmp/agent"),
+        "{msg}"
+    );
+    assert!(!msg.contains("couldn't write its files"), "{msg}");
+}

@@ -56,6 +56,10 @@ Never decompile the official `grok` binary and never paste recovered pseudocode 
 
 Append new entries as `D-019`, `D-020`, and so on. Do not renumber.
 
+### D-380 — `grok update` names a write failure
+
+`v98-x03`. When `grok update` cannot write its files, stderr is `Error: Auto-update failed: Grok CLI couldn't write its files (Permission denied (os error 13)). If it was installed with sudo or as another user, make sure your user owns Grok CLI's files, or reinstall without sudo.` followed by a blank line and the existing reinstall hint (`Please reinstall via:` and `curl -fsSL https://x.ai/cli/install.sh | bash` for an internal install). The os error stays in parentheses. A download failure, a missing npm, and an activate failure that is not a write denial keep their current sentences. The unreachable-server message stays `v98-x04`.
+
 ### D-379 — MCP sign-in URL selects cleanly over SSH or tmux
 
 `v98-x01`. Over SSH (`SSH_CONNECTION`, `SSH_TTY`, or `SSH_CLIENT`) or inside tmux, including Byobu on tmux, the managed-connectors sign-in panel paints `https://…` from column 0 across the full terminal width, one character per cell and no spaces inside the URL. A row that fills the width has no trailing space before the next row. Mouse capture is released while that panel is open, the same hold the login raw-URL screen uses. `c` and `[copy the URL]` still copy the full URL. A local session that is not in tmux keeps the centered wrap inside the popup. A per-server OAuth URL shown because the sandbox blocked the browser stays `v108-x21`.
@@ -1674,7 +1678,7 @@ Refresh these numbers at the end of a session.
 
 Catalog rows: 1287. Pending: 264. Skipped: 10. Done: 790. Already: 124. Deferred: 99.
 
-**Next:** `v98-x03`.
+**Next:** `v98-x04`.
 
 ## Waves
 
@@ -2742,7 +2746,7 @@ id | status | wave | kind | flag | covered | note
 - v97-x08 | done | W13 | Bug Fixes |  |  | **grok update** now explains how to fix the error when npm is missing from PATH.
 - v97-x09 | done | W13 | Bug Fixes |  |  | **grok update** now refuses a download if the binary reports the wrong version.
 - v97-x10 | done | W13 | Bug Fixes |  |  | **Automatic updates** no longer get permanently stuck after downloading a build that reports the wrong version.
-- v98-x03 | pending | W13 | Bug Fixes |  |  | **grok update** now shows a clearer message when it cannot write its files.
+- v98-x03 | done | W13 | Bug Fixes |  |  | **grok update** now shows a clearer message when it cannot write its files.
 - v98-x04 | pending | W13 | Bug Fixes |  |  | **grok update** now shows a clearer message when the update server cannot be reached.
 - v102-x01 | pending | W13 | Bug Fixes |  |  | **Sign-in in Grok Build 2.0** shows why the account was refused, and tells you to run `/login` with another account.
 - v106-x03 | pending | W13 | Bug Fixes |  |  | **In Grok Build 2.0**, login refreshes no longer repeat on every rejected request when the local clock is ahead.

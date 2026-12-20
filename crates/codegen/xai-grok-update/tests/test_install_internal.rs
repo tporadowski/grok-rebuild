@@ -19,6 +19,7 @@ use xai_grok_telemetry::events::CliUpdateErrorKind;
 use xai_grok_update::UpdateConfig;
 use xai_grok_update::auto_update::{
     classify_install_error, install_internal_from_base, install_internal_from_bases,
+    run_install_script, CliUpdateTrigger,
 };
 
 fn host_platform() -> String {
@@ -851,5 +852,66 @@ async fn install_internal_from_bases_does_not_redownload_on_local_swap_failure()
         fallback_requests.is_empty(),
         "local swap failure must not fall through to the next base: {} request(s)",
         fallback_requests.len()
+    );
+}
+
+/// Restores a directory's mode even when the test fails.
+struct DirModeGuard {
+    path: std::path::PathBuf,
+    mode: u32,
+}
+
+impl DirModeGuard {
+    fn readonly(path: &std::path::Path) -> Self {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(path).unwrap().permissions().mode();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o555)).unwrap();
+        Self {
+            path: path.to_path_buf(),
+            mode,
+        }
+    }
+}
+
+impl Drop for DirModeGuard {
+    fn drop(&mut self) {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&self.path, std::fs::Permissions::from_mode(self.mode));
+    }
+}
+
+/// `grok update` against a home it cannot write into. Same failure as a sudo-owned install:
+/// creating `downloads` returns EACCES before any network.
+#[tokio::test]
+#[serial]
+async fn run_install_script_names_a_write_denial() {
+    let home = test_home().clone();
+    reset_home();
+    let _mode = DirModeGuard::readonly(&home);
+    let probe = home.join("write-probe");
+    let create = std::fs::create_dir(&probe);
+    if create.is_ok() {
+        let _ = std::fs::remove_dir(&probe);
+    }
+    assert!(
+        matches!(&create, Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied),
+        "mode 555 must deny creating a directory: {create:?}"
+    );
+    let os_message = create.unwrap_err().to_string();
+
+    let cfg = make_config("stable");
+    let err = run_install_script(
+        "internal",
+        Some("1.0.99"),
+        &cfg,
+        CliUpdateTrigger::UserCommand,
+    )
+    .await
+    .expect_err("an unwritable home must fail the update");
+    assert_eq!(
+        format!("{err:#}"),
+        format!(
+            "Auto-update failed: Grok CLI couldn't write its files ({os_message}). If it was installed with sudo or as another user, make sure your user owns Grok CLI's files, or reinstall without sudo.\n\nPlease reinstall via:\n  curl -fsSL https://x.ai/cli/install.sh | bash"
+        )
     );
 }

@@ -108,6 +108,48 @@ fn reinstall_hint(installer: &str, channel: &str) -> String {
     }
 }
 
+/// Os-error text when `err` failed because a file or directory could not be written.
+/// `InstallPhaseError` has no `source()`, so the io error is on the inner chain.
+fn write_denied_os_message(err: &anyhow::Error) -> Option<String> {
+    if let Some(phase) = err.downcast_ref::<InstallPhaseError>() {
+        let inner = match phase {
+            InstallPhaseError::Download(inner) | InstallPhaseError::Activate(inner) => inner,
+        };
+        return permission_denied_message(inner);
+    }
+    permission_denied_message(err)
+}
+
+fn permission_denied_message(err: &anyhow::Error) -> Option<String> {
+    for cause in err.chain() {
+        if let Some(io_err) = cause.downcast_ref::<std::io::Error>()
+            && io_err.kind() == std::io::ErrorKind::PermissionDenied
+        {
+            return Some(io_err.to_string());
+        }
+    }
+    None
+}
+
+fn write_denied_sentence(os_message: &str) -> String {
+    format!(
+        "Grok CLI couldn't write its files ({os_message}). If it was installed with sudo or as another user, make sure your user owns Grok CLI's files, or reinstall without sudo."
+    )
+}
+
+/// User-facing `grok update` failure. A write denial replaces the raw io chain.
+/// A download failure, a missing npm, and any other activate error stay as `{:#}`.
+fn format_auto_update_failure(installer: &str, channel: &str, err: &anyhow::Error) -> String {
+    let detail = match write_denied_os_message(err) {
+        Some(os_message) => write_denied_sentence(&os_message),
+        None => format!("{err:#}"),
+    };
+    format!(
+        "Auto-update failed: {detail}\n\n{}",
+        reinstall_hint(installer, channel)
+    )
+}
+
 /// True when this process is an x86_64 build translated by Rosetta on an Apple Silicon host. `hw.optional.arm64` is 1 on
 /// Apple Silicon, including from a translated process, where the compile-time arch says x86_64. A missing key (genuine
 /// Intel Mac) or any error means not Apple Silicon: the probe fails open to the compile-time arch.
@@ -1180,11 +1222,11 @@ pub async fn run_install_script(
         error_kind,
     });
     result.map(|_| ()).map_err(|e| {
-        anyhow::anyhow!(
-            "Auto-update failed: {:#}\n\n{}",
-            e,
-            reinstall_hint(installer, &update_config.channel)
-        )
+        anyhow::Error::msg(format_auto_update_failure(
+            installer,
+            &update_config.channel,
+            &e,
+        ))
     })
 }
 

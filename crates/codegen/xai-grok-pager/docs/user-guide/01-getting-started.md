@@ -46,6 +46,8 @@ Update to the latest version at any time:
 grok update
 ```
 
+If `grok update` cannot write its files, it says so and tells you to fix ownership or reinstall without sudo.
+
 Install one version with `grok install <version>`. That is `grok update --version <version>`.
 
 ```bash
