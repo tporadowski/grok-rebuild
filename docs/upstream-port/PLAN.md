@@ -56,6 +56,10 @@ Never decompile the official `grok` binary and never paste recovered pseudocode 
 
 Append new entries as `D-019`, `D-020`, and so on. Do not renumber.
 
+### D-388 — The Windows installer already publishes bundled Git
+
+`v99-f08`. The Grok Build 2.0 Windows installer downloads bundled MinGit from `grok-<version>-<platform>-mingit.version`, `.zip`, and `.zip.sha256` into `%LOCALAPPDATA%\grok\git\<mingit-version>\`. This tree's `crates/codegen/xai-grok-pager/scripts/install.ps1` already does that in `Install-WindowsPayload`, which runs after `grok.exe` and `agent.exe` are installed. A missing or unusable payload is a note, and the grok install still succeeds. `install-enterprise.ps1` publishes the same tree. `xai-grok-update`'s `windows_payload` publishes it on update and selects schannel (`v83-x03`, D-239). The current official unified PowerShell installer also writes `http.sslBackend = schannel` while it lays the tree down. This `install.ps1` leaves that write to the updater and to a child that receives the bundled git. Windows was not run on this host.
+
 ### D-387 — `install.sh` links `cursor-agent` when the name is free
 
 `v99-f07`. The Grok Build 2.0 installer links `~/.local/bin/cursor-agent` to `agent-host` when that path is neither a file nor a symlink, and skips the link while a Cursor CLI switch owns the command names. This tree ships `install.sh`. That script links `cursor-agent` to `agent` in `~/.grok/bin`, and in the PATH directory where it already links `grok` and `agent`, under the same free-name check. An existing file or symlink stays, including a dangling symlink. `install.ps1` does not create the command. The official unified PowerShell installer does not either.
@@ -1708,7 +1712,7 @@ Refresh these numbers at the end of a session.
 
 Catalog rows: 1287. Pending: 255. Skipped: 10. Done: 799. Already: 124. Deferred: 99.
 
-**Next:** `v99-f08`.
+**Next:** `v99-x02`.
 
 ## Waves
 
@@ -2646,7 +2650,7 @@ id | status | wave | kind | flag | covered | note
 - v99-f04 | deferred | W2 | Features |  |  | **`grok generate-rule`** now helps create project or user rule files interactively.
 - v99-f05 | done | W2 | Features |  |  | **--api-key** and **--auth-token** flags now work the same as their environment-variable counterparts.
 - v99-f07 | done | W2 | Features |  |  | **The Grok Build 2.0 installer** creates a `cursor-agent` command when that name is free.
-- v99-f08 | pending | W2 | Features |  |  | **The Grok Build 2.0 Windows installer** now includes Git.
+- v99-f08 | already | W2 | Features |  |  | **The Grok Build 2.0 Windows installer** now includes Git.
 - v99-x08 | deferred | W2 | Bug Fixes |  |  | **`grok cloud send` and `&`** now explain when this session uses a custom model endpoint and cannot start a cloud session.
 - v99-x14 | deferred | W2 | Bug Fixes |  |  | **Remote control requests** now show a clear message when Grok Build cannot control another computer yet.
 - v100-x02 | pending | W2 | Bug Fixes |  |  | **`--add-dir`** works again in Grok Build 2.0, except when every folder shares one parent.
