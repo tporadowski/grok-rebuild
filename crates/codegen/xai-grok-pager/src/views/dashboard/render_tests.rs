@@ -2556,7 +2556,15 @@ fn build_dashboard_lines_hides_collapsed_state_section() {
 
     // Nothing collapsed: both Working rows present
     let none: HashSet<SectionKey> = HashSet::new();
-    let lines = build_dashboard_lines(&rows, Grouping::State, &Filter::None, &none, false, false);
+    let lines = build_dashboard_lines(
+        &rows,
+        Grouping::State,
+        &Filter::None,
+        &none,
+        false,
+        0,
+        false,
+    );
     let working_rows = lines
         .iter()
         .filter(|l| matches!(l, DashboardLine::Row(r) if r.state == RowState::Working))
@@ -2572,6 +2580,7 @@ fn build_dashboard_lines_hides_collapsed_state_section() {
         &Filter::None,
         &collapsed,
         false,
+        0,
         false,
     );
     assert!(
@@ -2610,6 +2619,7 @@ fn build_dashboard_lines_hides_collapsed_pinned_section() {
         &Filter::None,
         &collapsed,
         false,
+        0,
         false,
     );
     assert!(
@@ -2660,7 +2670,15 @@ fn idle_cap_folds_old_agents() {
     let total = MAX_VISIBLE_IDLE as u32 + 3;
     let rows: Vec<DashboardRow> = (0..total).map(|i| aged_idle_row(i, OLD_SECS)).collect();
     let none: HashSet<SectionKey> = HashSet::new();
-    let lines = build_dashboard_lines(&rows, Grouping::State, &Filter::None, &none, false, false);
+    let lines = build_dashboard_lines(
+        &rows,
+        Grouping::State,
+        &Filter::None,
+        &none,
+        false,
+        0,
+        false,
+    );
 
     assert_eq!(
         idle_row_count(&lines),
@@ -2689,7 +2707,15 @@ fn idle_cap_keeps_recent_beyond_count() {
     // 9 RECENT idle agents (just now): all shown, no overflow
     let rows: Vec<DashboardRow> = (0..9).map(|i| aged_idle_row(i, 0)).collect();
     let none: HashSet<SectionKey> = HashSet::new();
-    let lines = build_dashboard_lines(&rows, Grouping::State, &Filter::None, &none, false, false);
+    let lines = build_dashboard_lines(
+        &rows,
+        Grouping::State,
+        &Filter::None,
+        &none,
+        false,
+        0,
+        false,
+    );
     assert_eq!(
         idle_row_count(&lines),
         9,
@@ -2708,7 +2734,15 @@ fn idle_cap_mixes_recent_and_old() {
     let mut rows: Vec<DashboardRow> = (0..4).map(|i| aged_idle_row(i, 0)).collect();
     rows.extend((4..total).map(|i| aged_idle_row(i, OLD_SECS)));
     let none: HashSet<SectionKey> = HashSet::new();
-    let lines = build_dashboard_lines(&rows, Grouping::State, &Filter::None, &none, false, false);
+    let lines = build_dashboard_lines(
+        &rows,
+        Grouping::State,
+        &Filter::None,
+        &none,
+        false,
+        0,
+        false,
+    );
     assert_eq!(
         idle_row_count(&lines),
         MAX_VISIBLE_IDLE,
@@ -2727,7 +2761,15 @@ fn idle_cap_show_all_reveals_all() {
     let total = MAX_VISIBLE_IDLE as u32 + 3;
     let rows: Vec<DashboardRow> = (0..total).map(|i| aged_idle_row(i, OLD_SECS)).collect();
     let none: HashSet<SectionKey> = HashSet::new();
-    let lines = build_dashboard_lines(&rows, Grouping::State, &Filter::None, &none, true, false);
+    let lines = build_dashboard_lines(
+        &rows,
+        Grouping::State,
+        &Filter::None,
+        &none,
+        true,
+        0,
+        false,
+    );
     assert_eq!(
         idle_row_count(&lines),
         total as usize,
@@ -2735,9 +2777,115 @@ fn idle_cap_show_all_reveals_all() {
     );
     assert_eq!(
         overflow_of(&lines),
-        Some((total as usize - MAX_VISIBLE_IDLE, true)),
+        Some((0, true)),
         "overflow stays as a 'show fewer' affordance when expanded",
     );
+}
+
+/// `+ N more` reveals the next 8 Idle rows. The line keeps the remaining count until every row is visible.
+#[test]
+fn plus_n_more_shows_the_next_eight_rows() {
+    assert_eq!(MAX_VISIBLE_IDLE, 8, "the dashboard step is 8 rows");
+    let total = MAX_VISIBLE_IDLE * 3;
+    let rows: Vec<DashboardRow> = (0..total as u32)
+        .map(|i| aged_idle_row(i, OLD_SECS))
+        .collect();
+    let mut state = DashboardState::new();
+
+    let lines_for = |state: &DashboardState| {
+        build_dashboard_lines(
+            &rows,
+            state.grouping,
+            &state.filter,
+            &state.collapsed_sections,
+            state.idle_show_all,
+            state.idle_extra_rows,
+            state.search_mode,
+        )
+    };
+    let overflow_line = |state: &mut DashboardState| -> String {
+        let area = Rect::new(0, 0, 80, 96);
+        let mut buf = Buffer::empty(area);
+        render_rows(&mut buf, area, &Theme::groknight(), &rows, state);
+        for y in 0..area.height {
+            let line: String = (0..area.width)
+                .filter_map(|x| buf.cell((x, y)).map(|cell| cell.symbol().to_string()))
+                .collect();
+            if line.contains(" more") || line.contains("show fewer") {
+                return line;
+            }
+        }
+        panic!("overflow line was not painted");
+    };
+
+    let lines = lines_for(&state);
+    assert_eq!(idle_row_count(&lines), MAX_VISIBLE_IDLE);
+    assert_eq!(
+        overflow_of(&lines),
+        Some((total - MAX_VISIBLE_IDLE, false)),
+        "the first page still folds the rest",
+    );
+    let line = overflow_line(&mut state);
+    assert!(
+        line.contains('+') && line.contains(&format!("{} more", total - MAX_VISIBLE_IDLE)),
+        "the line reads + N more, got {line}",
+    );
+    assert!(
+        !line.contains("show fewer"),
+        "rows are still hidden, got {line}"
+    );
+    assert!(!state.idle_show_all);
+
+    state.activate_idle_overflow();
+    let lines = lines_for(&state);
+    assert_eq!(
+        idle_row_count(&lines),
+        MAX_VISIBLE_IDLE * 2,
+        "one activation shows the next 8",
+    );
+    assert_eq!(overflow_of(&lines), Some((MAX_VISIBLE_IDLE, false)));
+    let line = overflow_line(&mut state);
+    assert!(
+        line.contains('+') && line.contains(&format!("{MAX_VISIBLE_IDLE} more")),
+        "the line still reads + N more, got {line}",
+    );
+    assert!(!line.contains("show fewer"), "{line}");
+    assert!(!state.idle_show_all, "a partial page is not show fewer");
+
+    state.activate_idle_overflow();
+    let lines = lines_for(&state);
+    assert_eq!(idle_row_count(&lines), total, "the next 8 reveals the rest");
+    assert_eq!(overflow_of(&lines), Some((0, true)));
+    let line = overflow_line(&mut state);
+    assert!(
+        line.contains("show fewer"),
+        "every row is visible, got {line}",
+    );
+    assert!(
+        !line.contains(" more"),
+        "the line no longer counts hidden rows, got {line}",
+    );
+    assert!(
+        state.idle_show_all,
+        "layout records that the line reads show fewer",
+    );
+
+    state.activate_idle_overflow();
+    assert_eq!(state.idle_extra_rows, 0);
+    assert!(!state.idle_show_all);
+    let lines = lines_for(&state);
+    assert_eq!(idle_row_count(&lines), MAX_VISIBLE_IDLE);
+    assert_eq!(
+        overflow_of(&lines),
+        Some((total - MAX_VISIBLE_IDLE, false)),
+        "show fewer returns to the first page",
+    );
+    let line = overflow_line(&mut state);
+    assert!(
+        line.contains('+') && line.contains(&format!("{} more", total - MAX_VISIBLE_IDLE)),
+        "{line}",
+    );
+    assert!(!line.contains("show fewer"), "{line}");
 }
 
 /// Folding only kicks in at MIN_IDLE_FOLD (2): a single over-cap row is shown rather than hidden behind a same-height overflow row.
@@ -2749,7 +2897,15 @@ fn idle_cap_does_not_fold_a_single_row() {
     let rows: Vec<DashboardRow> = (0..MAX_VISIBLE_IDLE as u32 + 1)
         .map(|i| aged_idle_row(i, OLD_SECS))
         .collect();
-    let lines = build_dashboard_lines(&rows, Grouping::State, &Filter::None, &none, false, false);
+    let lines = build_dashboard_lines(
+        &rows,
+        Grouping::State,
+        &Filter::None,
+        &none,
+        false,
+        0,
+        false,
+    );
     assert_eq!(
         idle_row_count(&lines),
         MAX_VISIBLE_IDLE + 1,
@@ -2760,7 +2916,15 @@ fn idle_cap_does_not_fold_a_single_row() {
     let rows: Vec<DashboardRow> = (0..MAX_VISIBLE_IDLE as u32 + 2)
         .map(|i| aged_idle_row(i, OLD_SECS))
         .collect();
-    let lines = build_dashboard_lines(&rows, Grouping::State, &Filter::None, &none, false, false);
+    let lines = build_dashboard_lines(
+        &rows,
+        Grouping::State,
+        &Filter::None,
+        &none,
+        false,
+        0,
+        false,
+    );
     assert_eq!(overflow_of(&lines), Some((2, false)), "2 over cap fold");
 }
 
@@ -2777,6 +2941,7 @@ fn idle_cap_disabled_under_filter() {
         &Filter::Substring("idle".into()),
         &none,
         false,
+        0,
         false,
     );
     assert_eq!(
@@ -2792,6 +2957,7 @@ fn idle_cap_disabled_under_filter() {
         &Filter::None,
         &none,
         false,
+        0,
         /* search_active */ true,
     );
     assert_eq!(
@@ -2819,6 +2985,7 @@ fn idle_cap_yields_to_section_collapse() {
         &Filter::None,
         &collapsed,
         false,
+        0,
         false,
     );
     assert_eq!(idle_row_count(&lines), 0, "collapsed Idle hides all rows");
@@ -2832,7 +2999,15 @@ fn idle_overflow_is_focusable_when_capped() {
         .map(|i| aged_idle_row(i, OLD_SECS))
         .collect();
     let none = std::collections::HashSet::new();
-    let f = focusables(&rows, Grouping::State, &Filter::None, &none, false, false);
+    let f = focusables(
+        &rows,
+        Grouping::State,
+        &Filter::None,
+        &none,
+        false,
+        0,
+        false,
+    );
     assert!(
         f.iter().any(|x| matches!(x, Focusable::IdleOverflow)),
         "focusables must include the overflow toggle when capped",

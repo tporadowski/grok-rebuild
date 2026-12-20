@@ -4838,25 +4838,68 @@ fn inactive_section_collapsed_by_default() {
     );
 }
 
-/// Enter on the Idle overflow toggle flips `idle_show_all`; Right
-/// reveals, Left re-folds (with an empty prompt).
+/// Enter on `+ N more` reveals the next 8 Idle rows. Right still reveals every row.
+/// Left, and Enter once the line reads `show fewer`, fold back to the cap.
 #[test]
-fn idle_overflow_enter_and_arrows_toggle_show_all() {
+fn idle_overflow_enter_steps_eight_rows() {
+    let step = crate::views::dashboard::render::MAX_VISIBLE_IDLE;
+    assert_eq!(step, 8);
     let mut state = DashboardState::new();
     let reg = crate::actions::ActionRegistry::defaults();
     state.focus_idle_overflow();
     assert!(state.selected_idle_overflow);
     assert!(!state.idle_show_all, "starts capped");
+    assert_eq!(state.idle_extra_rows, 0);
 
     let _ = state.handle_key(&KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE), &reg);
-    assert!(state.idle_show_all, "Enter reveals");
+    assert_eq!(state.idle_extra_rows, step, "Enter reveals the next 8");
+    assert!(!state.idle_show_all, "one step does not reveal every row");
     let _ = state.handle_key(&KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE), &reg);
-    assert!(!state.idle_show_all, "Enter re-folds");
+    assert_eq!(
+        state.idle_extra_rows,
+        step * 2,
+        "the next Enter reveals 8 more"
+    );
 
     let _ = state.handle_key(&KeyEvent::new(KeyCode::Right, KeyModifiers::NONE), &reg);
-    assert!(state.idle_show_all, "Right reveals");
+    assert!(state.idle_show_all, "Right reveals every row");
     let _ = state.handle_key(&KeyEvent::new(KeyCode::Left, KeyModifiers::NONE), &reg);
     assert!(!state.idle_show_all, "Left re-folds");
+    assert_eq!(state.idle_extra_rows, 0, "Left clears the stepped rows");
+
+    state.idle_show_all = true;
+    state.idle_extra_rows = step;
+    state.focus_idle_overflow();
+    let _ = state.handle_key(&KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE), &reg);
+    assert!(!state.idle_show_all, "show fewer folds");
+    assert_eq!(state.idle_extra_rows, 0);
+}
+
+/// A click on `+ N more` reveals the next 8 rows. A click on `show fewer` folds them.
+#[test]
+fn idle_overflow_click_steps_eight_rows() {
+    use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
+    let step = crate::views::dashboard::render::MAX_VISIBLE_IDLE;
+    let mut state = DashboardState::new();
+    state.idle_overflow_rect = Some(Rect::new(0, 0, 40, 1));
+    let click = MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: 5,
+        row: 0,
+        modifiers: KeyModifiers::NONE,
+    };
+    let _ = state.handle_mouse(&click);
+    assert!(
+        state.selected_idle_overflow,
+        "click focuses the overflow row"
+    );
+    assert_eq!(state.idle_extra_rows, step, "click reveals the next 8");
+    assert!(!state.idle_show_all);
+
+    state.idle_show_all = true;
+    let _ = state.handle_mouse(&click);
+    assert!(!state.idle_show_all, "click on show fewer folds");
+    assert_eq!(state.idle_extra_rows, 0);
 }
 
 /// vim mode ON with the LIST focused — `l` / `h` on the Idle overflow.
@@ -4869,13 +4912,19 @@ fn idle_overflow_vim_hl_focus_gated() {
     let mut state = DashboardState::new();
     state.focus_idle_overflow();
     state.list_focused = true;
+    state.idle_extra_rows = crate::views::dashboard::render::MAX_VISIBLE_IDLE;
     let _ = state.handle_key(&KeyEvent::new(KeyCode::Char('l'), KeyModifiers::NONE), &reg);
     let show_all_after_l = state.idle_show_all;
     let _ = state.handle_key(&KeyEvent::new(KeyCode::Char('h'), KeyModifiers::NONE), &reg);
     let show_all_after_h = state.idle_show_all;
+    let extra_after_h = state.idle_extra_rows;
     crate::appearance::cache::set_vim_mode(false);
     assert!(show_all_after_l, "list-focused vim `l` must reveal");
     assert!(!show_all_after_h, "list-focused vim `h` must re-fold");
+    assert_eq!(
+        extra_after_h, 0,
+        "list-focused vim `h` clears the stepped rows"
+    );
 
     // vim ON with the INPUT focused (list_focused == false) and an empty draft —
     // `h`/`l` must type into the prompt, never toggle show-all.
@@ -4892,6 +4941,10 @@ fn idle_overflow_vim_hl_focus_gated() {
     assert!(
         !show_all_after_input_h && !show_all_after_input_l,
         "input-focused vim `h`/`l` must not toggle show-all",
+    );
+    assert_eq!(
+        state.idle_extra_rows, 0,
+        "input-focused vim `h`/`l` must not reveal more rows",
     );
     assert_eq!(
         typed, "hl",
@@ -5720,11 +5773,13 @@ fn idle_overflow_and_row_open_stay_inert_in_search_mode() {
         !state.idle_show_all,
         "Right edits the query, it does not reveal"
     );
+    assert_eq!(state.idle_extra_rows, 0, "Right does not reveal more rows");
     let _ = press(&mut state, KeyCode::Enter);
     assert!(
         !state.idle_show_all,
         "Enter applies the filter rather than toggling the overflow"
     );
+    assert_eq!(state.idle_extra_rows, 0, "Enter does not reveal more rows");
     assert!(
         !state.search_mode,
         "Enter applies the query and leaves search mode"
@@ -5778,6 +5833,10 @@ fn section_and_idle_overflow_keys_yield_to_a_typed_draft_from_input() {
     state.dispatch.set_text("draft");
     let _ = press(&mut state, KeyCode::Right);
     assert!(!state.idle_show_all, "Right with a draft does not reveal");
+    assert_eq!(
+        state.idle_extra_rows, 0,
+        "Right with a draft does not reveal more rows"
+    );
     let outcome = press(&mut state, KeyCode::Enter);
     assert!(
         matches!(
@@ -5787,6 +5846,7 @@ fn section_and_idle_overflow_keys_yield_to_a_typed_draft_from_input() {
         "Enter on the overflow with a draft dispatches the draft, got {outcome:?}"
     );
     assert!(!state.idle_show_all, "Enter did not toggle the overflow");
+    assert_eq!(state.idle_extra_rows, 0, "Enter did not reveal more rows");
 }
 
 /// List-focused vim `h`/`l` fold sections; input-focused or vim-off type.

@@ -240,9 +240,9 @@ pub(crate) use crate::views::dashboard::actions_focus::Step;
 pub enum Focusable {
     Section(SectionKey),
     Row(DashboardRowId),
-    /// The Idle group's "N more" toggle row.
-    /// Present only when the Idle group is capped (more than `MAX_VISIBLE_IDLE` agents, the overflow older than the freshness window).
-    /// Activating it (Enter / click) flips [`DashboardState::idle_show_all`].
+    /// The Idle group's `+ N more` row.
+    /// Present when the Idle group folds rows past the base cap.
+    /// Enter or a click reveals the next `MAX_VISIBLE_IDLE` rows. Once every row is visible the line reads `show fewer`, and activating it folds back to the cap.
     IdleOverflow,
 }
 
@@ -385,8 +385,12 @@ pub struct DashboardState {
     /// Mouse is hovering the Idle overflow toggle row; the renderer brightens its text.
     /// Independent of [`Self::hovered_row`].
     pub hovered_idle_overflow: bool,
-    /// When `true`, the Idle group shows every agent; when `false` (default) it caps to the `MAX_VISIBLE_IDLE` most-recent agents plus anything still
-    /// inside the freshness window, folding the rest behind the overflow row.
+    /// Extra Idle rows revealed past the base cap. Each `+ N more` adds `MAX_VISIBLE_IDLE`.
+    /// Cleared when `show fewer` is activated and when Left re-folds.
+    /// In-memory only (resets on pager restart), like section collapse.
+    pub idle_extra_rows: usize,
+    /// When `true`, every Idle row is on screen and the overflow line reads `show fewer`.
+    /// Layout sets this once a step has revealed the last row. Right sets it directly.
     /// In-memory only (resets on pager restart), like section collapse.
     pub idle_show_all: bool,
     /// V1-only config layout; dashboard v2 derives these fields from `WorkspaceView`.
@@ -1231,6 +1235,7 @@ impl DashboardState {
             collapsed_sections: std::iter::once(SectionKey::State(RowState::Inactive)).collect(),
             selected_idle_overflow: false,
             hovered_idle_overflow: false,
+            idle_extra_rows: 0,
             idle_show_all: false,
             pinned: BTreeSet::new(),
             reorder: Vec::new(),
@@ -1593,11 +1598,17 @@ impl DashboardState {
         }
     }
 
-    /// Toggle whether the Idle group shows every agent (`true`) or caps to the recent ones with the rest folded behind the overflow row (`false`).
-    /// In-memory only; resets to capped on the next pager start.
-    /// Mirrors the in-memory lifetime of section collapse.
-    pub fn toggle_idle_show_all(&mut self) {
-        self.idle_show_all = !self.idle_show_all;
+    /// `+ N more` reveals the next `MAX_VISIBLE_IDLE` Idle rows.
+    /// When every row is already visible (`show fewer`), this returns to the base cap.
+    pub fn activate_idle_overflow(&mut self) {
+        if self.idle_show_all {
+            self.idle_extra_rows = 0;
+            self.idle_show_all = false;
+        } else {
+            self.idle_extra_rows = self
+                .idle_extra_rows
+                .saturating_add(super::render::MAX_VISIBLE_IDLE);
+        }
     }
 
     /// Whether `key`'s section is currently collapsed (its rows hidden).
@@ -3489,7 +3500,7 @@ impl DashboardState {
         if self.selected_idle_overflow {
             match (step, key.code) {
                 (None, KeyCode::Enter) if list_keys_active && key.modifiers.is_empty() => {
-                    self.toggle_idle_show_all();
+                    self.activate_idle_overflow();
                     return InputOutcome::Changed;
                 }
                 (Some(Step::Right), _) => {
@@ -3498,6 +3509,7 @@ impl DashboardState {
                 }
                 (Some(Step::Left), _) => {
                     self.idle_show_all = false;
+                    self.idle_extra_rows = 0;
                     return InputOutcome::Changed;
                 }
                 _ => {}
@@ -4139,8 +4151,9 @@ impl DashboardState {
                 return InputOutcome::Changed;
             }
 
-            // A click on the Idle "N more" overflow row focuses it and flips show-all (mirrors the section-header click)
-            // Checked before the row hit-test; the overflow row is never in `row_rects`
+            // A click on `+ N more` focuses that row and reveals the next 8 Idle rows.
+            // Once the line reads `show fewer`, the click folds back to the cap.
+            // Checked before the row hit-test; the overflow row is never in `row_rects`.
             if let Some(rect) = self.idle_overflow_rect
                 && mouse.column >= rect.x
                 && mouse.column < rect.x + rect.width
@@ -4148,7 +4161,7 @@ impl DashboardState {
                 && mouse.row < rect.y + rect.height
             {
                 self.focus_idle_overflow();
-                self.toggle_idle_show_all();
+                self.activate_idle_overflow();
                 self.manual_scroll_active = false;
                 return InputOutcome::Changed;
             }
@@ -4493,6 +4506,7 @@ impl DashboardState {
             &self.filter,
             &self.collapsed_sections,
             self.idle_show_all,
+            self.idle_extra_rows,
             self.search_mode,
         );
         if let Some(key) = self.selected_section {
@@ -4503,9 +4517,8 @@ impl DashboardState {
                 self.focus_new_agent_button();
             }
         }
-        // Idle-overflow cursor validation: the "N more" toggle row disappears when the Idle group shrinks below the cap (or the user expands it,
-        // which removes the fold)
-        // A stranded cursor there would leave Enter/footer hints acting on nothing, so fall back to the `+ New Agent` button
+        // The overflow row stays while rows are folded and while every row is visible (`show fewer`).
+        // It disappears when the Idle group shrinks below the cap. A stranded cursor falls back to `+ New Agent`.
         if self.selected_idle_overflow
             && !focusables
                 .iter()

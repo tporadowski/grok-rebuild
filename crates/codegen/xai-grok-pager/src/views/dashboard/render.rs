@@ -842,9 +842,10 @@ enum DashboardLine<'a> {
         count: usize,
     },
     Row(&'a DashboardRow),
-    /// The Idle group's "N more" overflow toggle row, emitted at the bottom of a capped Idle group.
-    /// `hidden` is the number of folded agents.
-    /// `expanded` reflects [`super::state::DashboardState::idle_show_all`] so the label can flip to "show fewer".
+    /// The Idle group's overflow row, emitted at the bottom of a capped Idle group.
+    /// `hidden` is the number of Idle rows still folded. `expanded` is true when every Idle row is
+    /// visible, so the label reads `show fewer`. Otherwise the line reads `+ {hidden} more`, and one
+    /// activation reveals the next [`MAX_VISIBLE_IDLE`] rows.
     IdleOverflow {
         hidden: usize,
         expanded: bool,
@@ -860,6 +861,7 @@ fn build_dashboard_lines<'a>(
     filter: &Filter,
     collapsed: &std::collections::HashSet<SectionKey>,
     idle_show_all: bool,
+    idle_extra_rows: usize,
     search_active: bool,
 ) -> Vec<DashboardLine<'a>> {
     let groups_on = matches!(grouping, Grouping::State);
@@ -952,8 +954,22 @@ fn build_dashboard_lines<'a>(
                 let base_limit = MAX_VISIBLE_IDLE.max(recent).min(count);
                 let base_hidden = count - base_limit;
                 if base_hidden >= MIN_IDLE_FOLD {
-                    idle_limit = Some(if idle_show_all { count } else { base_limit });
-                    pending_overflow = Some((base_hidden, idle_show_all));
+                    // `+ N more` reveals the next MAX_VISIBLE_IDLE rows. `idle_show_all` reveals every row.
+                    // A leftover smaller than MIN_IDLE_FOLD is shown with them, so one row is not hidden behind its own line.
+                    let shown = if idle_show_all {
+                        count
+                    } else {
+                        let stepped = base_limit.saturating_add(idle_extra_rows).min(count);
+                        let left = count - stepped;
+                        if left > 0 && left < MIN_IDLE_FOLD {
+                            count
+                        } else {
+                            stepped
+                        }
+                    };
+                    let remaining = count - shown;
+                    idle_limit = Some(shown);
+                    pending_overflow = Some((remaining, remaining == 0));
                 }
             }
         }
@@ -973,6 +989,16 @@ fn build_dashboard_lines<'a>(
         out.push(DashboardLine::IdleOverflow { hidden, expanded });
     }
     out
+}
+
+/// The overflow line decides the next activation. `show fewer` collapses; `+ N more` steps forward.
+fn remember_idle_overflow(state: &mut DashboardState, lines: &[DashboardLine<'_>]) {
+    if let Some(expanded) = lines.iter().find_map(|line| match line {
+        DashboardLine::IdleOverflow { expanded, .. } => Some(*expanded),
+        _ => None,
+    }) {
+        state.idle_show_all = expanded;
+    }
 }
 
 /// The path shown on a directory header: the compacted display path, else the raw folder.
@@ -1032,6 +1058,7 @@ pub(crate) fn focusables(
     filter: &Filter,
     collapsed: &std::collections::HashSet<SectionKey>,
     idle_show_all: bool,
+    idle_extra_rows: usize,
     search_active: bool,
 ) -> Vec<Focusable> {
     build_dashboard_lines(
@@ -1040,6 +1067,7 @@ pub(crate) fn focusables(
         filter,
         collapsed,
         idle_show_all,
+        idle_extra_rows,
         search_active,
     )
     .into_iter()
@@ -1066,7 +1094,7 @@ pub(crate) fn section_of_row(
     let mut current: Option<SectionKey> = None;
     // `idle_show_all = true` disables the Idle cap here, mirroring the empty collapsed set
     // A row hidden by the cap must still resolve to its Idle header so `reanchor_selection` can move a stranded cursor
-    for line in build_dashboard_lines(rows, grouping, filter, &none_collapsed, true, false) {
+    for line in build_dashboard_lines(rows, grouping, filter, &none_collapsed, true, 0, false) {
         match line {
             DashboardLine::PinnedHeader { .. } => current = Some(SectionKey::Pinned),
             DashboardLine::Header { state, .. } => current = Some(SectionKey::State(state)),
@@ -1112,8 +1140,10 @@ fn render_rows_with_grouping(
         &state.filter,
         &state.collapsed_sections,
         state.idle_show_all,
+        state.idle_extra_rows,
         state.search_mode,
     );
+    remember_idle_overflow(state, &lines);
     let heights: Vec<u16> = lines
         .iter()
         .map(|l| match l {
@@ -2026,8 +2056,10 @@ fn render_narrow_rows_with_grouping(
         &state.filter,
         &state.collapsed_sections,
         state.idle_show_all,
+        state.idle_extra_rows,
         state.search_mode,
     );
+    remember_idle_overflow(state, &lines);
     let viewport_h = area.height as usize;
     // The clamp follows whichever cursor is active, a row or a section header
     // Navigating onto a section title therefore scrolls it into view, matching the wide layout
@@ -3048,7 +3080,7 @@ fn render_footer(
             let toggle = if state.idle_show_all {
                 "show fewer"
             } else {
-                "show all"
+                "show more"
             };
             let hints = vec![
                 HintItem::new(key!(Enter), toggle),
@@ -3271,7 +3303,7 @@ fn render_footer(
             let toggle = if state.idle_show_all {
                 "show fewer"
             } else {
-                "show all"
+                "show more"
             };
             vec![
                 HintItem::new(enter, toggle),

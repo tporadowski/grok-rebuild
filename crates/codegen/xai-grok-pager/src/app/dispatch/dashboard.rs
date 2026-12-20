@@ -2003,6 +2003,7 @@ pub(super) fn dashboard_focusables(app: &AppView) -> Vec<crate::views::dashboard
         &d.filter,
         &d.collapsed_sections,
         d.idle_show_all,
+        d.idle_extra_rows,
         d.search_mode,
     )
 }
