@@ -651,6 +651,10 @@ pub struct PagerArgs {
     /// Hidden from `--help`, matching the official client.
     #[clap(long = "show-thinking", action = ArgAction::SetTrue, hide = true)]
     pub show_thinking: bool,
+    /// Headless flag. Plain and `json` fail before sign-in; the stream formats accept it.
+    /// Hidden from `--help`, matching the official client.
+    #[clap(long = "stream-partial-output", action = ArgAction::SetTrue, hide = true)]
+    pub stream_partial_output: bool,
     /// JSON Schema for structured output. When set, the model is constrained to produce JSON matching this schema.
     /// Implies --output-format json.
     /// Example: --json-schema '{"type":"object","properties":{"name":{"type":"string"}}}'

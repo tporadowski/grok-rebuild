@@ -283,6 +283,36 @@ pub fn refuse_show_thinking_without_json(
     }
 }
 
+/// `--stream-partial-output` on a headless run. Plain and `json` fail before the
+/// session. `stream-json`, `streaming-json`, and `streaming-messages-json` accept it.
+/// The process printer adds the `Error:` prefix; this message does not.
+pub fn refuse_stream_partial_on_text_json(
+    stream_partial_output: bool,
+    format: OutputFormat,
+) -> anyhow::Result<()> {
+    if !stream_partial_output {
+        return Ok(());
+    }
+    match format {
+        OutputFormat::Plain | OutputFormat::Json => {
+            anyhow::bail!("--stream-partial-output requires --output-format stream-json");
+        }
+        OutputFormat::StreamingJson
+        | OutputFormat::StreamingMessagesJson
+        | OutputFormat::StreamJson => Ok(()),
+    }
+}
+
+/// Formats where `--stream-partial-output` is handled like `--include-partial-messages`.
+/// `streaming-messages-json` emits partials. `streaming-json` prints that flag's ignore
+/// warning. `stream-json` is not included, so accepting the flag there does not warn.
+pub(crate) fn stream_partial_counts_as_include(format: OutputFormat) -> bool {
+    matches!(
+        format,
+        OutputFormat::StreamingMessagesJson | OutputFormat::StreamingJson
+    )
+}
+
 /// True when `--resume` or `-r` is immediately followed by another flag.
 /// That flag is not the session id (`num_args = 0..=1` leaves the resume value empty).
 pub fn flag_follows_resume_token(argv: &[&str]) -> bool {
@@ -845,6 +875,127 @@ mod tests {
         let help = PagerArgs::command().render_long_help().to_string();
         assert!(
             !help.contains("--show-thinking"),
+            "official help does not list the flag"
+        );
+    }
+
+    #[test]
+    fn stream_partial_output_refuses_plain_and_json_before_a_session() {
+        use clap::{CommandFactory, Parser};
+
+        use crate::app::cli::PagerArgs;
+
+        const REQUIRED: &str = "--stream-partial-output requires --output-format stream-json";
+
+        for (format_name, format) in [
+            (None, super::OutputFormat::Plain),
+            (Some("plain"), super::OutputFormat::Plain),
+            (Some("json"), super::OutputFormat::Json),
+        ] {
+            let mut argv = vec!["grok", "-p", "ping", "--stream-partial-output"];
+            if let Some(name) = format_name {
+                argv.extend(["--output-format", name]);
+            }
+            let args = PagerArgs::try_parse_from(argv)
+                .unwrap_or_else(|err| panic!("{format:?} parses: {err}"));
+            assert!(args.stream_partial_output);
+            assert!(!args.include_partial_messages);
+            assert_eq!(args.output_format, format);
+            let refused =
+                super::refuse_stream_partial_on_text_json(args.stream_partial_output, args.output_format)
+                    .expect_err("plain and json refuse the flag");
+            assert_eq!(refused.to_string(), REQUIRED);
+            assert_eq!(format!("Error: {refused:#}"), format!("Error: {REQUIRED}"));
+            assert!(
+                !super::stream_partial_counts_as_include(args.output_format),
+                "{format:?} does not enable partials"
+            );
+        }
+
+        for format_name in ["stream-json", "streaming-json", "streaming-messages-json"] {
+            let args = PagerArgs::try_parse_from([
+                "grok",
+                "-p",
+                "ping",
+                "--stream-partial-output",
+                "--output-format",
+                format_name,
+            ])
+            .unwrap_or_else(|err| panic!("{format_name} parses: {err}"));
+            assert!(args.stream_partial_output);
+            super::refuse_stream_partial_on_text_json(args.stream_partial_output, args.output_format)
+                .unwrap_or_else(|err| panic!("{format_name} accepts the flag: {err}"));
+        }
+
+        let stream = PagerArgs::try_parse_from([
+            "grok",
+            "-p",
+            "ping",
+            "--stream-partial-output",
+            "--output-format",
+            "stream-json",
+        ])
+        .expect("stream-json parses");
+        assert!(!super::stream_partial_counts_as_include(stream.output_format));
+
+        let streaming = PagerArgs::try_parse_from([
+            "grok",
+            "-p",
+            "ping",
+            "--stream-partial-output",
+            "--output-format",
+            "streaming-json",
+        ])
+        .expect("streaming-json parses");
+        assert!(super::stream_partial_counts_as_include(streaming.output_format));
+
+        let messages = PagerArgs::try_parse_from([
+            "grok",
+            "-p",
+            "ping",
+            "--stream-partial-output",
+            "--output-format",
+            "streaming-messages-json",
+        ])
+        .expect("streaming-messages-json parses");
+        assert!(super::stream_partial_counts_as_include(messages.output_format));
+
+        let absent = PagerArgs::try_parse_from(["grok", "-p", "ping"]).expect("plain without the flag");
+        assert!(!absent.stream_partial_output);
+        super::refuse_stream_partial_on_text_json(absent.stream_partial_output, absent.output_format)
+            .expect("an absent flag is allowed");
+        super::refuse_stream_partial_on_text_json(false, super::OutputFormat::Json)
+            .expect("json without the flag is allowed");
+
+        let include_only = PagerArgs::try_parse_from([
+            "grok",
+            "-p",
+            "ping",
+            "--include-partial-messages",
+            "--output-format",
+            "plain",
+        ])
+        .expect("include-partial parses");
+        assert!(include_only.include_partial_messages);
+        assert!(!include_only.stream_partial_output);
+        super::refuse_stream_partial_on_text_json(
+            include_only.stream_partial_output,
+            include_only.output_format,
+        )
+        .expect("include-partial on plain still goes through the warning path");
+
+        let valued =
+            PagerArgs::try_parse_from(["grok", "-p", "ping", "--stream-partial-output=true"]);
+        let valued_err = valued.expect_err("the flag takes no value");
+        let valued_text = valued_err.to_string();
+        assert!(
+            valued_text.contains("unexpected value") && valued_text.contains("stream-partial-output"),
+            "{valued_text}"
+        );
+
+        let help = PagerArgs::command().render_long_help().to_string();
+        assert!(
+            !help.contains("--stream-partial-output"),
             "official help does not list the flag"
         );
     }

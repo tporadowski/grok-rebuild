@@ -2711,6 +2711,7 @@ async fn async_main(mut args: PagerArgs) -> Result<()> {
                 output_format: args.output_format,
                 include_partial_messages: args.include_partial_messages,
                 show_thinking: args.show_thinking,
+                stream_partial_output: args.stream_partial_output,
                 json_schema,
                 model: args.model,
                 rules: args.rules,

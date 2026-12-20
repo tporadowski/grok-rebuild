@@ -56,6 +56,10 @@ Never decompile the official `grok` binary and never paste recovered pseudocode 
 
 Append new entries as `D-019`, `D-020`, and so on. Do not renumber.
 
+### D-378 — plain and json refuse `--stream-partial-output` before sign-in
+
+`v98-x02`. The flag is hidden and takes no value. Plain and json exit before sign-in with `--stream-partial-output requires --output-format stream-json` (the printer adds `Error:`). `stream-json` and `streaming-messages-json` accept it. `streaming-messages-json` turns on the same partial stream as `--include-partial-messages`. `streaming-json` warns with the existing include-partial sentence and continues. `stream-json` does not warn. `--include-partial-messages` on plain or json still warns and continues.
+
 ### D-377 — a mismatched pinned commit does not suggest `--force`
 
 `v98-x06`. When `grok plugin marketplace add --git-ref <full sha>` checks out a different commit than that pin, stderr is `Fetching plugins from <url>...` and `Not adding "<url>": the git repository there gave commit <got> when asked for <wanted>.` That line does not suggest `--force`, and the source is not written. A missing commit, and a fetch that fails, still suggest `--force`. An empty tree fetched at the pinned commit still suggests `--force`.
@@ -1666,7 +1670,7 @@ Refresh these numbers at the end of a session.
 
 Catalog rows: 1287. Pending: 264. Skipped: 10. Done: 790. Already: 124. Deferred: 99.
 
-**Next:** `v98-x02`.
+**Next:** `v98-x01`.
 
 ## Waves
 
@@ -2459,7 +2463,7 @@ id | status | wave | kind | flag | covered | note
 - v97-f04 | done | W11 | Features |  |  | **Headless runs** can write a newline-delimited JSON event stream with `--output-format stream-json`.
 - v97-x04 | done | W11 | Bug Fixes |  |  | **`grok -p --show-thinking`** now fails with a clear error instead of silently ignoring the flag.
 - v97-x11 | already | W11 | Bug Fixes |  |  | **`--output-format stream-json`** includes workflow agent output again.
-- v98-x02 | pending | W11 | Bug Fixes |  |  | **--stream-partial-output** now refuses early in text/json headless runs with a clear error.
+- v98-x02 | done | W11 | Bug Fixes |  |  | **--stream-partial-output** now refuses early in text/json headless runs with a clear error.
 - v100-f01 | pending | W11 | Features |  |  | **Headless `--output-format stream-json`** writes file reads as `readToolCall` and shell commands as `shellToolCall`, and writes shell output as text.
 - v104-x05 | pending | W11 | Bug Fixes |  |  | **`grok -p <prompt> -c`** in Grok Build 2.0 suggests `--fork-session` when that session is already open in another Grok.
 - v108-x09 | pending | W11 | Bug Fixes |  |  | **Headless runs** use the final turn after a failed prompt for the exit code.
