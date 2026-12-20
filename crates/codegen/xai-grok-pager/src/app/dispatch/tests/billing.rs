@@ -432,6 +432,183 @@ fn reconnect_replay_drops_upgrade_retry_line_painted_during_reload() {
     assert!(!scrollback_has_upgrade_retry(agent));
 }
 
+fn incompatible_switch_error() -> xai_grok_shell::agent::config::ModelSwitchIncompatibleAgentError {
+    xai_grok_shell::agent::config::ModelSwitchIncompatibleAgentError {
+        code: "MODEL_SWITCH_INCOMPATIBLE_AGENT".into(),
+        active_agent_type: "grok-build".into(),
+        required_agent_type: "cursor".into(),
+        model_id: "cursor-model".into(),
+        suggestion: "start_new_session".into(),
+    }
+}
+
+fn dispatch_incompatible_model_switch(app: &mut AppView) -> Vec<Effect> {
+    dispatch(
+        Action::TaskComplete(TaskResult::SwitchModelComplete {
+            agent_id: AgentId(0),
+            choice: ModelChoice::new(acp::ModelId::new(Arc::from("cursor-model"))),
+            result: Err(SwitchModelError::IncompatibleAgent {
+                error: incompatible_switch_error(),
+                prev_model_id: None,
+            }),
+            prev_model_id: None,
+            reported: None,
+        }),
+        app,
+    )
+}
+
+fn sends_prompt_text(effects: &[Effect], text: &str) -> bool {
+    effects
+        .iter()
+        .any(|effect| matches!(effect, Effect::SendPrompt { text: sent, .. } if sent == text))
+}
+
+fn sends_any_prompt(effects: &[Effect]) -> bool {
+    effects.iter().any(|effect| {
+        matches!(
+            effect,
+            Effect::SendPrompt { .. } | Effect::SendPromptBlocks { .. }
+        )
+    })
+}
+
+fn queue_holds(agent: &crate::app::agent_view::AgentView, text: &str) -> bool {
+    agent
+        .session
+        .pending_prompts
+        .iter()
+        .any(|prompt| prompt.text == text)
+}
+
+fn scrollback_has_user_prompt(agent: &crate::app::agent_view::AgentView, text: &str) -> bool {
+    (0..agent.scrollback.len()).any(|i| {
+        matches!(
+            agent.scrollback.entry(i).map(|entry| &entry.block),
+            Some(crate::scrollback::block::RenderBlock::UserPrompt(block)) if block.text == text
+        )
+    })
+}
+
+fn scrollback_has_system(agent: &crate::app::agent_view::AgentView, text: &str) -> bool {
+    (0..agent.scrollback.len()).any(|i| {
+        matches!(
+            agent.scrollback.entry(i).map(|entry| &entry.block),
+            Some(crate::scrollback::block::RenderBlock::System(sys)) if sys.text == text
+        )
+    })
+}
+
+/// A credit-limit recheck paints the upgrade line and queues the prompt while a model switch is in flight.
+/// The incompatible result returns that prompt unsent, so the line goes away.
+#[test]
+fn incompatible_model_switch_drops_the_unsent_upgrade_retry_line() {
+    let mut app = test_app_with_agent();
+    {
+        let agent = app.agents.get_mut(&AgentId(0)).unwrap();
+        agent
+            .scrollback
+            .push_block(crate::scrollback::block::RenderBlock::system(
+                "other notice",
+            ));
+        agent.credit_limit_stashed_prompt = Some(test_stashed_prompt("retry me"));
+        agent.session.model_switch_pending = true;
+    }
+
+    let effects = dispatch_tier_upgrade_recheck(&mut app);
+    assert!(
+        !sends_any_prompt(&effects),
+        "the pending switch holds the retry, got {effects:?}"
+    );
+    {
+        let agent = app.agents.get(&AgentId(0)).unwrap();
+        assert!(scrollback_has_upgrade_retry(agent));
+        assert!(queue_holds(agent, "retry me"));
+    }
+
+    let effects = dispatch_incompatible_model_switch(&mut app);
+    assert!(
+        !sends_any_prompt(&effects),
+        "an incompatible switch leaves the prompt queued, got {effects:?}"
+    );
+    let agent = app.agents.get(&AgentId(0)).unwrap();
+    assert!(!scrollback_has_upgrade_retry(agent));
+    assert!(queue_holds(agent, "retry me"));
+    assert!(agent.question_view.is_some());
+    assert!(scrollback_has_system(agent, "other notice"));
+}
+
+/// The retry already echoed a user prompt. The incompatible switch keeps the line above it.
+#[test]
+fn incompatible_model_switch_keeps_the_upgrade_retry_line_after_it_was_sent() {
+    let mut app = test_app_with_agent();
+    app.agents
+        .get_mut(&AgentId(0))
+        .unwrap()
+        .credit_limit_stashed_prompt = Some(test_stashed_prompt("retry me"));
+
+    let effects = dispatch_tier_upgrade_recheck(&mut app);
+    assert!(
+        sends_prompt_text(&effects, "retry me"),
+        "an idle recheck sends the retry, got {effects:?}"
+    );
+    {
+        let agent = app.agents.get(&AgentId(0)).unwrap();
+        assert!(scrollback_has_upgrade_retry(agent));
+        assert!(scrollback_has_user_prompt(agent, "retry me"));
+    }
+    app.agents
+        .get_mut(&AgentId(0))
+        .unwrap()
+        .session
+        .model_switch_pending = true;
+
+    let effects = dispatch_incompatible_model_switch(&mut app);
+    assert!(!sends_any_prompt(&effects));
+    let agent = app.agents.get(&AgentId(0)).unwrap();
+    assert!(scrollback_has_upgrade_retry(agent));
+    assert!(scrollback_has_user_prompt(agent, "retry me"));
+    assert!(agent.question_view.is_some());
+}
+
+/// A switch that completes still sends the queued upgrade retry and keeps the line.
+#[test]
+fn successful_model_switch_sends_the_queued_upgrade_retry() {
+    let mut app = test_app_with_agent();
+    {
+        let agent = app.agents.get_mut(&AgentId(0)).unwrap();
+        agent.credit_limit_stashed_prompt = Some(test_stashed_prompt("retry me"));
+        agent.session.model_switch_pending = true;
+    }
+
+    let effects = dispatch_tier_upgrade_recheck(&mut app);
+    assert!(
+        !sends_any_prompt(&effects),
+        "the pending switch holds the retry, got {effects:?}"
+    );
+    assert!(scrollback_has_upgrade_retry(
+        app.agents.get(&AgentId(0)).unwrap()
+    ));
+
+    let effects = dispatch(
+        Action::TaskComplete(TaskResult::SwitchModelComplete {
+            agent_id: AgentId(0),
+            choice: ModelChoice::new(acp::ModelId::new(Arc::from("cursor-model"))),
+            result: Ok(()),
+            prev_model_id: None,
+            reported: None,
+        }),
+        &mut app,
+    );
+    assert!(
+        sends_prompt_text(&effects, "retry me"),
+        "a completed switch sends the queued retry, got {effects:?}"
+    );
+    let agent = app.agents.get(&AgentId(0)).unwrap();
+    assert!(scrollback_has_upgrade_retry(agent));
+    assert!(scrollback_has_user_prompt(agent, "retry me"));
+}
+
 #[test]
 fn retry_credit_limit_prompt_toasts_when_stash_empty() {
     let mut app = test_app_with_agent();

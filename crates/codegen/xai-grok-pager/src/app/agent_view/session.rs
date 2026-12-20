@@ -83,6 +83,11 @@ fn drop_upgrade_retry_lines(
 }
 
 impl AgentView {
+    /// An incompatible model switch leaves the upgrade retry queued, so the line is not a sent retry.
+    pub(crate) fn drop_unsent_upgrade_retry_lines(&mut self) {
+        drop_upgrade_retry_lines(&mut self.scrollback, None, false);
+    }
+
     /// Always bumps [`Self::last_turn_summary_gen`] so a concurrent disk hydrate that captured an older generation cannot overwrite this write.
     pub(crate) fn set_last_turn_summary(&mut self, summary: Option<String>) {
         self.last_turn_summary = summary;

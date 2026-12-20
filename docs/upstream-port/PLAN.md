@@ -56,6 +56,10 @@ Never decompile the official `grok` binary and never paste recovered pseudocode 
 
 Append new entries as `D-019`, `D-020`, and so on. Do not renumber.
 
+### D-419 — An incompatible model switch drops an unsent upgrade retry line
+
+`v101-x06`. The transcript sentence is `Subscription upgraded to {tier}. Retrying…`, painted when a credit-limit recheck queues the stashed prompt. `maybe_drain_queue` holds that prompt while `model_switch_pending` is set. `SwitchModelError::IncompatibleAgent` returns before the drain, so the prompt stays queued. That line has no following user prompt and is removed. A line that already has a user prompt stays. Canceling the queued retry is `v102-x10`. Deleting it with `x` is `v103-x08`.
+
 ### D-418 — A worktree fork keeps source prompt attachments
 
 `v101-x05`. A worktree fork copies through `copy_session_data_sync` with a different cwd, so `transform_conversation_cwd` rewrites workspace paths in the copied chat text. The image content part stays as stored. `updates.jsonl` is copied line by line, and the notification session id becomes the child's.
@@ -1910,7 +1914,7 @@ Refresh these numbers at the end of a session.
 
 Catalog rows: 1287. Pending: 227. Skipped: 10. Done: 815. Already: 131. Deferred: 104.
 
-**Next:** `v101-x06`.
+**Next:** `v101-f01`.
 
 ## Waves
 
@@ -3037,7 +3041,7 @@ id | status | wave | kind | flag | covered | note
 - v93-x01 | done | W10 | Bug Fixes |  |  | **Collapsed shell rows** now show links printed by shell commands so you can copy or open them without expanding.
 - v94-x02 | done | W10 | Bug Fixes |  |  | **Copies inside tmux 3.3+** now reach the terminal clipboard by default.
 - v99-x04 | done | W10 | Bug Fixes |  |  | **Retry prompts** no longer leave stray messages in the scrollback when the session is reconnecting.
-- v101-x06 | pending | W10 | Bug Fixes |  |  | **Transcript** no longer shows a stray 'Retrying' line after an incompatible model switch returns a queued prompt.
+- v101-x06 | done | W10 | Bug Fixes |  |  | **Transcript** no longer shows a stray 'Retrying' line after an incompatible model switch returns a queued prompt.
 - v102-x10 | pending | W10 | Bug Fixes |  |  | **Canceling a queued retry** after a subscription upgrade also removes the Retrying line from the transcript.
 - v102-x16 | pending | W10 | Bug Fixes |  |  | **A `/plugins` action that fails after its window closes** leaves a notice in the transcript. A failed plugin auto-update is reported as well.
 - v103-x02 | pending | W10 | Bug Fixes |  |  | **A collapsed shell command** no longer shows a separate link row. Open the command to copy or open a link in its output.

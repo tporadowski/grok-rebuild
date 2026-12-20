@@ -2034,6 +2034,9 @@ pub(in crate::app::dispatch) fn handle_switch_model_complete(
                         "Context window applies once the session starts; run /context-window then",
                     ));
                 }
+                // The switch is not sending the queued prompt. An upgrade-retry
+                // line with no user prompt after it did not retry.
+                agent.drop_unsent_upgrade_retry_lines();
                 let display_name = agent.session.models.display_name_for(&model_id);
                 return open_agent_type_mismatch_question(app, model_id, effort, &display_name);
             }
