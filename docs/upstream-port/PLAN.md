@@ -56,6 +56,14 @@ Never decompile the official `grok` binary and never paste recovered pseudocode 
 
 Append new entries as `D-019`, `D-020`, and so on. Do not renumber.
 
+### D-429 — `/context` already omits a prompt an exit left unfinished
+
+`v102-x08`. `/context` prints `Turns:` from `ContextInfo.turn_count`. `build_session_info` fills that from `signals.turn_count`. The counter moves when a prompt starts (`AgentTask::new_prompt` calls `increment_turn`). `signals.json` is written from the turn-end snapshot (`report_turn_delta`) and from a rewind clip.
+
+`/exit` and a signal quit dispatch `Action::Quit`. The agent worker then runs `flush_all_sessions`, which sends `Shutdown(Graceful)`. That arm persists resume status and runs session-end hooks. It does not cancel the running turn, so it does not call `emit_turn_completed`. The open increment stays in memory and dies with the process. The file on disk is still the last finished turn.
+
+The next load restores that file, and `/context` shows the finished count. With no file, the seed is the user-message count minus one, so a transcript that already contains the unfinished prompt still shows a count without it. A prompt the user stopped with Esc or Ctrl+C, and a prompt a session close or delete cancelled, still settle and stay in the count. Those turns ended. Keeping the count across a reload that missed a rewind turn's start stays `v103-x09`.
+
 ### D-428 — Rewind starts past a steer point whose row is gone
 
 `v102-x07`. `/rewind` opens the picker on the newest listed point. A steer takes the next prompt index, and that index stays on the steer row. After that row is removed, the shell can still list the index. The highlight moves to the nearest older point whose row is still in the transcript. The vanished point stays in the list. A newest point that still has a row stays the highlight, including a steer that is still there. A transcript with no prompt indices stays on the newest point. A later steer that is still listed when the steers above it disappear together stays `v102-x14`.
@@ -1954,7 +1962,7 @@ Refresh these numbers at the end of a session.
 
 Catalog rows: 1287. Pending: 216. Skipped: 10. Done: 824. Already: 132. Deferred: 105.
 
-**Next:** `v102-x08`.
+**Next:** `v102-x11`.
 
 ## Waves
 
@@ -2908,7 +2916,7 @@ id | status | wave | kind | flag | covered | note
 - v102-x04 | deferred | W2 | Bug Fixes |  |  | **A failed start in Grok Build 2.0** no longer repeats the same system error twice.
 - v102-x06 | deferred | W2 | Bug Fixes |  |  | **A prompt given back unsent in Grok Build 2.0** from a steer or Send Now keeps its literal mark, so the next send does not treat it as a command.
 - v102-x07 | done | W2 | Bug Fixes |  |  | **`/rewind` in Grok Build 2.0** no longer preselects the point that moved into a steer row that disappeared.
-- v102-x08 | pending | W2 | Bug Fixes |  |  | **`/context` in Grok Build 2.0** no longer counts a prompt that an exit left unfinished.
+- v102-x08 | already | W2 | Bug Fixes |  |  | **`/context` in Grok Build 2.0** no longer counts a prompt that an exit left unfinished.
 - v102-x11 | pending | W2 | Bug Fixes |  |  | **A `/compact` during a turn in Grok Build 2.0** still shows its rows after a reconnect.
 - v102-x12 | pending | W2 | Bug Fixes |  |  | **On Windows, a failed start of Grok Build 2.0** stops as soon as it cannot read the service, instead of waiting out the startup deadline.
 - v102-x14 | pending | W2 | Bug Fixes |  |  | **`/rewind` in Grok Build 2.0** no longer preselects a later steer when the steers above it disappear together.
