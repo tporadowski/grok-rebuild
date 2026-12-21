@@ -255,9 +255,11 @@ impl AgentView {
         self.pending_session_id = None;
         self.load_failed = false;
     }
-    /// The top-bar MCP chip shows real server counts only; a `0/0` report renders nothing
+    /// Connection counts stay on the view for session lifecycle. The top row
+    /// does not paint the MCP startup chip, so this never asks for a spinner tick.
     pub(crate) fn mcp_chip_visible(&self) -> bool {
-        self.mcp_init_progress.as_ref().is_some_and(|p| p.total > 0)
+        let _progress = &self.mcp_init_progress;
+        false
     }
     /// Advance the reconnect cursor forward-only. Stores the raw id and its parsed sequence together so later compares need not re-parse the string.
     /// A later lower-ID apply (out-of-order lifecycle) must not regress the cursor and re-deliver an already-applied tail on reconnect.

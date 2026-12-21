@@ -21,9 +21,7 @@ use ratatui::text::{Line, Span};
 use crate::render::SafeBuf;
 
 use super::context_bar::SEPARATOR;
-use super::turn_status::SPINNER_DIVISOR;
 use crate::app::agent::{GoalDisplayPhase, GoalDisplayState, GoalDisplayStatus};
-use crate::app::agent_view::McpInitProgress;
 use crate::theme::Theme;
 use crate::views::tasks_pane::TaskStatusCounts;
 
@@ -350,31 +348,6 @@ pub fn goal_status_line(
         Span::styled("]", dim_style),
         Span::styled(format!("  {tokens_display}  {elapsed_str}"), dim_style),
     ])
-}
-
-/// The chip shows real server counts only. "Starting session…" is the turn-status row's job
-/// (see [`crate::views::turn_status`]).
-pub fn mcp_status_line(
-    progress: &McpInitProgress,
-    tick: u64,
-    theme: &Theme,
-) -> Option<Line<'static>> {
-    if progress.total == 0 {
-        return None;
-    }
-    let frames = crate::glyphs::braille_spinner_frames();
-    let frame_idx = (tick / SPINNER_DIVISOR) as usize % frames.len();
-    let style = Style::default().fg(theme.gray_dim).bg(theme.bg_base);
-    Some(Line::from(vec![
-        Span::styled(
-            format!("{} ", frames.get(frame_idx).copied().unwrap_or("")),
-            style,
-        ),
-        Span::styled(
-            format!("MCP ({}/{})", progress.connected, progress.total),
-            style,
-        ),
-    ]))
 }
 
 #[cfg(test)]
@@ -845,51 +818,6 @@ mod tests {
         // Title should NOT appear in status bar (only in the modal)
         assert!(!text.contains("Add CSS vars"));
         assert!(!text.contains("Build widget"));
-    }
-
-    #[test]
-    fn mcp_status_line_renders_compact_count() {
-        // total > 0 renders the compact `MCP (connected/total)` chip.
-        let progress = McpInitProgress {
-            total: 4,
-            connected: 1,
-        };
-        let t = Theme::current();
-        let line = mcp_status_line(&progress, 0, &t).expect("total > 0 must render a line");
-        let text: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
-        assert!(
-            text.contains("MCP (1/4)"),
-            "expected 'MCP (1/4)', got: {text:?}"
-        );
-    }
-
-    #[test]
-    fn mcp_status_line_uses_dim_directory_color() {
-        // The chip must render in `theme.gray_dim` to match the directory path.
-        let t = Theme::groknight();
-        let progress = McpInitProgress {
-            total: 2,
-            connected: 0,
-        };
-        let line = mcp_status_line(&progress, 0, &t).expect("total > 0 must render a line");
-        for span in &line.spans {
-            assert_eq!(
-                span.style.fg,
-                Some(t.gray_dim),
-                "MCP chip spans must use theme.gray_dim"
-            );
-        }
-    }
-
-    #[test]
-    fn mcp_status_line_hidden_for_zero_total() {
-        // A 0-server report renders no chip
-        let progress = McpInitProgress {
-            total: 0,
-            connected: 0,
-        };
-        let t = Theme::current();
-        assert!(mcp_status_line(&progress, 0, &t).is_none());
     }
 
     /// Separators appear only *between* items, never before the first item or after the last (no leading/trailing divider).

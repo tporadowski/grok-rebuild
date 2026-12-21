@@ -1976,7 +1976,7 @@ Refresh these numbers at the end of a session.
 
 Catalog rows: 1287. Pending: 216. Skipped: 10. Done: 824. Already: 132. Deferred: 105.
 
-**Next:** `v102-x05`.
+**Next:** `v102-x01`.
 
 ## Waves
 
@@ -2801,7 +2801,7 @@ id | status | wave | kind | flag | covered | note
 - v98-x01 | done | W12 | Bug Fixes |  |  | **MCP sign-in URLs** are now easier to copy when running over SSH or inside tmux.
 - v99-x01 | done | W12 | Bug Fixes |  |  | **MCP server sign-in** now works with servers that only support client metadata documents.
 - v100-x08 | done | W12 | Bug Fixes |  |  | **MCP sign-in** continues when the saved credential store cannot be read.
-- v102-x05 | pending | W12 | Bug Fixes |  |  | **The MCP startup chip** is no longer shown in the top row. `/mcps` still lists each server.
+- v102-x05 | done | W12 | Bug Fixes |  |  | **The MCP startup chip** is no longer shown in the top row. `/mcps` still lists each server.
 - v104-x02 | pending | W12 | Bug Fixes |  |  | **`grok inspect`** and **`grok mcp doctor`** now name servers from `~/.cursor/mcp.json` or a project's `.cursor/mcp.json`, and doctor quotes a working `--trust` command.
 - v108-x05 | pending | W12 | Bug Fixes |  |  | **MCP trust hints** quote the correct `grok --trust mcp ...` command.
 - v108-x06 | pending | W12 | Bug Fixes |  |  | **`grok mcp doctor`** reports servers that need sign-in instead of a generic handshake failure.

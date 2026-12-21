@@ -120,6 +120,34 @@ fn session_header_always_shortens_deep_cwd() {
         "middle components must not stay full, row = {row:?}"
     );
 }
+/// Connecting servers used to paint `MCP (connected/total)` on this row.
+/// The path and `[Dashboard]` stay; the chip does not.
+#[test]
+fn mcp_startup_chip_stays_off_the_header_row() {
+    let _theme = crate::theme::cache::pin_theme();
+    let registry = ActionRegistry::defaults();
+    let mut agent = agent_at(120);
+    agent.mcp_init_progress = Some(super::McpInitProgress {
+        total: 4,
+        connected: 1,
+    });
+    assert!(!agent.mcp_chip_visible());
+    let buf = draw(&mut agent, &registry, false, OverlayHeader::default());
+    let row = header_row(&agent, &buf);
+    assert!(
+        row.contains(PATH),
+        "the header still paints the path, row = {row:?}"
+    );
+    assert!(
+        row.contains("[Dashboard]"),
+        "the header still paints [Dashboard], row = {row:?}"
+    );
+    let screen: String = (0..buf.area.height).map(|y| row_text(&buf, y)).collect();
+    assert!(
+        !screen.contains("MCP ("),
+        "the startup chip is not painted:\n{screen}"
+    );
+}
 /// Frame 5: a plain session shows `path … [Dashboard]` on one row with no title and no switcher, the path in `text_secondary`.
 /// `[Dashboard]` opens the dashboard on click.
 #[test]

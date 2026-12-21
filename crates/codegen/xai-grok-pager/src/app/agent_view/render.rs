@@ -1496,11 +1496,6 @@ impl AgentView {
                 ),
             );
         }
-        if let Some(mcp_line) = self.mcp_init_progress.as_ref().and_then(|p| {
-            crate::views::agent_status::mcp_status_line(p, self.scrollback.animation_tick(), &theme)
-        }) {
-            status.push("mcp", mcp_line);
-        }
         #[cfg(feature = "local-workspace")]
         if self.chat_kind || self.app_chat_mode {
             let label = self

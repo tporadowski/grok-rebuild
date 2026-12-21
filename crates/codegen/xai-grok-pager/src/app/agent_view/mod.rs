@@ -1396,7 +1396,7 @@ pub struct AgentView {
     pub(crate) overlay_can_cycle: bool,
     /// MCP server init progress. Set when the shell starts connecting
     /// MCP servers, cleared when `x.ai/mcp_initialized` arrives.
-    /// Renders as the top-bar MCP chip (`views::agent_status::mcp_status_line`).
+    /// The top row does not paint this. `/mcps` lists each server from the MCP list.
     pub(crate) mcp_init_progress: Option<McpInitProgress>,
     /// Set when a session create or fork is dispatched. Cleared when the id binds or the create fails.
     /// Renders the turn-status starting row: the setup-phase label when one is known, otherwise "Starting session…".

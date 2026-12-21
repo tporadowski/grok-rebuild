@@ -967,7 +967,7 @@ fn tick_demand_fast_while_wake_turn_streams() {
     );
 }
 #[test]
-fn tick_demand_follows_the_mcp_chip() {
+fn tick_demand_stays_idle_while_mcp_servers_connect() {
     let mut app = test_app_with_agent();
     let id = super::super::agent::AgentId(0);
     let agent = app.agents.get_mut(&id).unwrap();
@@ -975,19 +975,25 @@ fn tick_demand_follows_the_mcp_chip() {
         total: 0,
         connected: 0,
     });
+    assert!(!agent.mcp_chip_visible());
     assert_eq!(
         app.tick_demand(),
         TickDemand::None,
         "a 0-server report draws no chip, so nothing needs to spin"
     );
-    app.agents.get_mut(&id).unwrap().mcp_init_progress = Some(McpInitProgress {
+    let agent = app.agents.get_mut(&id).unwrap();
+    agent.mcp_init_progress = Some(McpInitProgress {
         total: 3,
         connected: 1,
     });
+    assert!(
+        !agent.mcp_chip_visible(),
+        "connecting servers do not bring the startup chip back"
+    );
     assert_eq!(
         app.tick_demand(),
-        TickDemand::Fast,
-        "the MCP chip spinner ticks while servers connect"
+        TickDemand::None,
+        "the hidden MCP startup chip does not fast-tick"
     );
 }
 /// The welcome screen shimmer only advances ~12fps, so a resting welcome screen must demand Slow ticks, not a 30fps loop.
