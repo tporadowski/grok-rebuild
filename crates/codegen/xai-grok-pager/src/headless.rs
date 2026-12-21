@@ -610,6 +610,32 @@ fn session_load_failure_message(err: &acp::Error) -> String {
         (true, None) => "Session does not exist".to_string(),
     }
 }
+/// Printed when `grok -p … -c` would append to a session another live Grok holds.
+/// The process printer adds the `Error:` prefix.
+pub(crate) const HEADLESS_FORK_SESSION_SUGGESTION: &str =
+    "This session is open in another Grok. Pass --fork-session to continue in a copy.";
+
+/// In-place headless resume of a session another live Grok holds.
+/// `--fork-session` and a resume into a new worktree stay on their own paths.
+/// A registry that cannot be read leaves the resume in place.
+pub(crate) fn headless_resume_fork_suggestion(
+    materialized: &crate::app::session_startup::MaterializedStartup,
+    registry_root: &std::path::Path,
+    self_pid: u32,
+    opens_in_new_worktree: bool,
+) -> Option<&'static str> {
+    use crate::app::session_startup::MaterializedStartup;
+    if opens_in_new_worktree {
+        return None;
+    }
+    let MaterializedStartup::Resume { session_id, .. } = materialized else {
+        return None;
+    };
+    let rows = xai_grok_active_sessions::list_in(registry_root).unwrap_or_default();
+    crate::app::other_window_fork::other_window_hold(&rows, session_id, self_pid)
+        .map(|_| HEADLESS_FORK_SESSION_SUGGESTION)
+}
+
 /// Resume, continue, and fork. Continue is a most-recent resume.
 fn intent_resumes_or_forks(intent: &crate::app::session_startup::SessionStartupIntent) -> bool {
     use crate::app::session_startup::SessionStartupIntent;
@@ -1394,6 +1420,18 @@ pub async fn run_single_turn(
             return Err(err);
         }
     };
+    if let Some(message) = headless_resume_fork_suggestion(
+        &materialized,
+        &xai_grok_config::grok_home(),
+        std::process::id(),
+        worktree.is_some(),
+    ) {
+        PendingStartup::finish_held(&mut pending_startup, crate::acp::StartupOutcome::Error);
+        if intent_resumes_or_forks(&intent) && emitter.reports_single_json_error() {
+            return Err(emitter.fail_json_before_open(message));
+        }
+        return Err(anyhow::anyhow!(message));
+    }
     let restore_code = match &materialized {
         MaterializedStartup::Resume {
             suppress_code_restore: true,

@@ -659,6 +659,67 @@ fn worktree_with_fork_is_rejected_at_intent() {
 }
 
 #[test]
+fn headless_continue_suggests_fork_session_when_another_grok_holds_it() {
+    use crate::app::session_startup::MaterializedStartup;
+    use xai_grok_active_sessions::{ActiveSession, register_in};
+
+    fn resume(id: &str) -> MaterializedStartup {
+        MaterializedStartup::Resume {
+            session_id: id.to_string(),
+            original_cwd: None,
+            title: None,
+            deferred_local_miss: false,
+            suppress_code_restore: false,
+        }
+    }
+    fn fork(id: &str) -> MaterializedStartup {
+        MaterializedStartup::Fork {
+            parent_session_id: id.to_string(),
+            parent_cwd: None,
+            parent_title: None,
+            new_session_id: None,
+            suppress_code_restore: false,
+        }
+    }
+    fn row(id: &str, pid: u32) -> ActiveSession {
+        ActiveSession {
+            session_id: acp::SessionId::new(id),
+            pid,
+            cwd: "/ws".into(),
+            opened_at: chrono::Utc::now(),
+        }
+    }
+
+    let live = std::process::id();
+    let other = live.wrapping_add(1);
+    let held = tempfile::tempdir().unwrap();
+    register_in(held.path(), row("held", live)).unwrap();
+    let suggest =
+        |startup: &MaterializedStartup, root: &std::path::Path, pid: u32, worktree: bool| {
+            super::headless_resume_fork_suggestion(startup, root, pid, worktree)
+        };
+
+    let message = suggest(&resume("held"), held.path(), other, false).unwrap();
+    assert_eq!(message, super::HEADLESS_FORK_SESSION_SUGGESTION);
+    assert!(message.contains("--fork-session"));
+    assert_eq!(suggest(&resume("held"), held.path(), live, false), None);
+    assert_eq!(suggest(&fork("held"), held.path(), other, false), None);
+    assert_eq!(suggest(&resume("held"), held.path(), other, true), None);
+    assert_eq!(suggest(&resume("other"), held.path(), other, false), None);
+    assert_eq!(
+        suggest(&MaterializedStartup::NewAuto, held.path(), other, false),
+        None
+    );
+
+    let dead = tempfile::tempdir().unwrap();
+    register_in(dead.path(), row("held", u32::MAX)).unwrap();
+    assert_eq!(suggest(&resume("held"), dead.path(), other, false), None);
+
+    let empty = tempfile::tempdir().unwrap();
+    assert_eq!(suggest(&resume("held"), empty.path(), other, false), None);
+}
+
+#[test]
 fn strict_valid_rules_parse_deny_before_allow() {
     let allow = vec![s("Bash(npm*)")];
     let deny = vec![s("Bash(rm*)"), s("Edit(/etc/**)")];
