@@ -142,6 +142,7 @@ fn discover_servers(cwd: &Path) -> (Vec<ConfigSourceStatus>, Vec<DiscoveredServe
     let mut toml_counts: HashMap<std::path::PathBuf, usize> = HashMap::new();
     let mut claude_count = 0usize;
     let mut mcp_json_count = 0usize;
+    let mut cursor_counts: HashMap<std::path::PathBuf, usize> = HashMap::new();
     let mut plugin_counts: HashMap<String, usize> = HashMap::new();
     let mut servers = Vec::new();
     for (server, origin) in sourced {
@@ -154,7 +155,13 @@ fn discover_servers(cwd: &Path) -> (Vec<ConfigSourceStatus>, Vec<DiscoveredServe
                 *toml_counts.entry(path).or_default() += 1;
             }
             McpServerOrigin::ClaudeJson { .. } => claude_count += 1,
-            McpServerOrigin::McpJson { .. } => mcp_json_count += 1,
+            McpServerOrigin::McpJson { path } => {
+                if xai_grok_tools::types::config_source::is_cursor_mcp_json(path) {
+                    *cursor_counts.entry(path.clone()).or_default() += 1;
+                } else {
+                    mcp_json_count += 1;
+                }
+            }
             McpServerOrigin::Plugin { plugin_name, .. } => {
                 *plugin_counts.entry(plugin_name.clone()).or_default() += 1;
             }
@@ -251,8 +258,44 @@ fn discover_servers(cwd: &Path) -> (Vec<ConfigSourceStatus>, Vec<DiscoveredServe
             });
         }
     }
+    append_cursor_mcp_sources(&mut sources, cwd, &cursor_counts);
 
     (sources, servers)
+}
+
+/// Name `~/.cursor/mcp.json` and a project's `.cursor/mcp.json` when that file exists.
+fn append_cursor_mcp_sources(
+    sources: &mut Vec<ConfigSourceStatus>,
+    cwd: &std::path::Path,
+    counts: &HashMap<std::path::PathBuf, usize>,
+) {
+    let project = cwd.join(".cursor").join("mcp.json");
+    let user = xai_dirs::home_dir().map(|home| home.join(".cursor").join("mcp.json"));
+    if user.as_ref().is_some_and(|user| user == &project) {
+        push_cursor_mcp_source(sources, &project, "~/.cursor/mcp.json", counts);
+        return;
+    }
+    push_cursor_mcp_source(sources, &project, &project.display().to_string(), counts);
+    if let Some(user) = user.as_ref() {
+        push_cursor_mcp_source(sources, user, "~/.cursor/mcp.json", counts);
+    }
+}
+
+fn push_cursor_mcp_source(
+    sources: &mut Vec<ConfigSourceStatus>,
+    path: &std::path::Path,
+    label: &str,
+    counts: &HashMap<std::path::PathBuf, usize>,
+) {
+    if !path.is_file() && !counts.contains_key(path) {
+        return;
+    }
+    sources.push(ConfigSourceStatus {
+        path: label.to_string(),
+        status: ConfigSourceState::Found {
+            server_count: counts.get(path).copied().unwrap_or(0),
+        },
+    });
 }
 
 // ── Check functions ─────────────────────────────────────────────
@@ -426,7 +469,7 @@ fn skip_verdict_checks(
             Check::fail(
                 label,
                 detail,
-                "re-run with --trust to allow repo-local servers",
+                "re-run with `grok --trust` to allow repo-local servers",
             )
         } else {
             Check::fail_no_hint(label, detail)
@@ -916,13 +959,48 @@ mod tests {
         let [first, second, ..] = checks.as_slice() else {
             panic!("expected skip checks: {checks:?}");
         };
-        assert!(first.hint.is_some(), "--trust is the actionable step");
+        assert_eq!(
+            first.hint.as_deref(),
+            Some("re-run with `grok --trust` to allow repo-local servers")
+        );
         assert!(second.hint.is_none(), "re-enable hint is a dead end");
 
         let checks = skip_verdict_checks(None, false, true);
         assert!(
             checks.first().is_some_and(|c| c.hint.is_some()),
             "plain disable keeps its hint"
+        );
+    }
+
+    #[test]
+    fn doctor_names_a_project_cursor_mcp_json() {
+        let repo = tempfile::tempdir().unwrap();
+        let cursor_dir = repo.path().join(".cursor");
+        std::fs::create_dir_all(&cursor_dir).unwrap();
+        let cursor = cursor_dir.join("mcp.json");
+        std::fs::write(
+            &cursor,
+            r#"{"mcpServers":{"from-cursor":{"command":"cursor-bin"}}}"#,
+        )
+        .unwrap();
+
+        let (sources, servers) = discover_servers(repo.path());
+        let project_label = cursor.display().to_string();
+        let row = sources.iter().find(|source| source.path == project_label);
+        assert!(
+            matches!(
+                row.map(|source| &source.status),
+                Some(ConfigSourceState::Found { server_count: 1 })
+            ),
+            "project cursor file missing from sources: {sources:?}"
+        );
+        let named = servers
+            .iter()
+            .find(|server| mcp_servers::mcp_server_name(&server.server) == "from-cursor")
+            .map(|server| ConfigSource::from(server.origin.clone()).display_short());
+        assert_eq!(
+            named.as_deref(),
+            Some(format!(".cursor/mcp.json: {}", cursor.display())).as_deref()
         );
     }
 

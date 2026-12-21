@@ -49,7 +49,13 @@ impl ConfigSource {
             Self::Plugin { plugin_name, .. } => format!("plugin: {plugin_name}"),
             Self::ConfigToml { path } => format!("config: {}", path.display()),
             Self::ClaudeJson { path } => format!("claude: {}", path.display()),
-            Self::McpJson { path } => format!(".mcp.json: {}", path.display()),
+            Self::McpJson { path } => {
+                if is_cursor_mcp_json(path) {
+                    format!(".cursor/mcp.json: {}", path.display())
+                } else {
+                    format!(".mcp.json: {}", path.display())
+                }
+            }
             Self::Cli { .. } => "cli".into(),
             Self::Managed { .. } => "managed".into(),
         }
@@ -66,7 +72,13 @@ impl ConfigSource {
             Self::Plugin { plugin_name, .. } => format!("plugin: {plugin_name}"),
             Self::ConfigToml { .. } => "config".into(),
             Self::ClaudeJson { .. } => "~/.claude.json".into(),
-            Self::McpJson { .. } => ".mcp.json".into(),
+            Self::McpJson { path } => {
+                if is_cursor_mcp_json(path) {
+                    ".cursor/mcp.json".into()
+                } else {
+                    ".mcp.json".into()
+                }
+            }
             Self::Cli { .. } => "cli".into(),
             Self::Managed { .. } => "managed".into(),
         }
@@ -98,6 +110,16 @@ impl ConfigSource {
     }
 }
 
+/// A Cursor `mcp.json`: `~/.cursor/mcp.json` or a project's `.cursor/mcp.json`.
+pub fn is_cursor_mcp_json(path: &std::path::Path) -> bool {
+    path.file_name().and_then(|name| name.to_str()) == Some("mcp.json")
+        && path
+            .parent()
+            .and_then(|parent| parent.file_name())
+            .and_then(|name| name.to_str())
+            == Some(".cursor")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -115,7 +137,7 @@ mod tests {
             "config: /repo/.grok/config.toml"
         );
         assert_eq!(
-            ConfigSource::McpJson { path: json }.display_short(),
+            ConfigSource::McpJson { path: json.clone() }.display_short(),
             ".mcp.json: /repo/.mcp.json"
         );
         assert_eq!(
@@ -125,6 +147,37 @@ mod tests {
         assert_eq!(
             ConfigSource::from(McpServerOrigin::ConfigToml { path: project }).display_short(),
             "config: /repo/.grok/config.toml"
+        );
+        let cursor_user = PathBuf::from("/home/u/.cursor/mcp.json");
+        let cursor_project = PathBuf::from("/repo/.cursor/mcp.json");
+        assert_eq!(
+            ConfigSource::McpJson {
+                path: cursor_user.clone()
+            }
+            .display_short(),
+            ".cursor/mcp.json: /home/u/.cursor/mcp.json"
+        );
+        assert_eq!(
+            ConfigSource::McpJson {
+                path: cursor_project.clone()
+            }
+            .display_short(),
+            ".cursor/mcp.json: /repo/.cursor/mcp.json"
+        );
+        assert_eq!(
+            ConfigSource::McpJson { path: cursor_user }.display_label(),
+            ".cursor/mcp.json"
+        );
+        assert_eq!(
+            ConfigSource::McpJson {
+                path: cursor_project
+            }
+            .display_label(),
+            ".cursor/mcp.json"
+        );
+        assert_eq!(
+            ConfigSource::McpJson { path: json }.display_label(),
+            ".mcp.json"
         );
     }
 }

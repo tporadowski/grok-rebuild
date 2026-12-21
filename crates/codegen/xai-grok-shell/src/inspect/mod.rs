@@ -2059,6 +2059,35 @@ mod tests {
         );
     }
 
+    #[test]
+    fn cursor_mcp_json_names_the_cursor_file() {
+        let home = tempfile::tempdir().expect("home");
+        let _home = xai_grok_test_support::EnvGuard::set(
+            "GROK_HOME",
+            home.path().to_str().expect("utf-8 home"),
+        );
+        let repo = tempfile::tempdir().expect("repo");
+        let cursor_dir = repo.path().join(".cursor");
+        std::fs::create_dir_all(&cursor_dir).unwrap();
+        let cursor = cursor_dir.join("mcp.json");
+        std::fs::write(
+            &cursor,
+            r#"{"mcpServers":{"from-cursor":{"command":"cursor-bin"}}}"#,
+        )
+        .unwrap();
+
+        let entries = list_mcp_servers(
+            repo.path(),
+            &xai_grok_agent::plugins::PluginRegistry::empty(),
+        );
+        let source = entries
+            .iter()
+            .find(|entry| entry.name == "from-cursor")
+            .map(|entry| entry.source.display_short())
+            .unwrap_or_default();
+        assert_eq!(source, format!(".cursor/mcp.json: {}", cursor.display()));
+    }
+
     fn discovered_plugin(
         manifest: xai_grok_agent::plugins::PluginManifest,
     ) -> xai_grok_agent::plugins::DiscoveredPlugin {
