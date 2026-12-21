@@ -414,12 +414,7 @@ fn paint_zdr(
 ) -> WelcomeRenderResult {
     let items = [("l", "Switch account"), ("q", "Quit")];
     let (status, action) = split_short(area);
-    paint_status(
-        buf,
-        status,
-        "Grok Build is not yet available for this account.",
-        theme,
-    );
+    paint_status(buf, status, super::ZDR_ACCOUNT_REFUSAL, theme);
     WelcomeRenderResult {
         menu_rects: paint_action_row(action, buf, theme, &items, params.selected, true),
         ..Default::default()

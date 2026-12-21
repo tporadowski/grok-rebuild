@@ -235,6 +235,14 @@ pub async fn complete_device_code_login(
             }
             "access_denied" => {
                 tracing::warn!(description = detail, "device auth authorization denied");
+                if let Some(description) = err
+                    .error_description
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|description| !description.is_empty())
+                {
+                    anyhow::bail!("access_denied: {description}");
+                }
                 anyhow::bail!("Authorization denied. The user rejected the request.");
             }
             "expired_token" => {
@@ -828,6 +836,28 @@ pub mod tests {
             .await
             .expect_err("access_denied must be an error");
         assert!(err.to_string().contains("denied"), "got: {err}");
+        assert!(
+            !err.to_string().contains("another account"),
+            "a click on deny has no account reason: {err}"
+        );
+    }
+
+    #[tokio::test]
+    async fn poll_keeps_an_account_refusal_description() {
+        let err = run_poll(vec![(
+            400,
+            serde_json::json!({
+                "error": "access_denied",
+                "error_description": "This account is not permitted to use Grok Build"
+            }),
+        )])
+        .await
+        .expect_err("an account refusal is still an error");
+        let shown = crate::error::sign_in_failure_message(&err.to_string());
+        assert_eq!(
+            shown,
+            "This account is not permitted to use Grok Build. Run `/login` with another account."
+        );
     }
 
     #[tokio::test]

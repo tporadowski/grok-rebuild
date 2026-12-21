@@ -35,8 +35,9 @@ pub(super) enum MinimalAuthHint {
 }
 
 /// Map the app's auth and trust state to what the no-agent live region should show.
-/// Mirrors the welcome screen's gate order: trust is only offered after auth is `Done`, when the user has access and is not ZDR-blocked.
-/// Those gates already block sessions, and the input interceptor only answers trust under the same conditions.
+/// Trust is only offered after auth is `Done`, when the user has access and is not ZDR-blocked.
+/// A ZDR block shows why this account was refused. No access stays on the starting line.
+/// The input interceptor only answers trust once both gates are clear.
 pub(super) fn minimal_auth_hint(
     auth: &AuthState,
     trust: &TrustState,
@@ -57,7 +58,10 @@ pub(super) fn minimal_auth_hint(
         AuthState::Pending { error: Some(err) } => MinimalAuthHint::Failed(err.clone()),
         // Login is starting. The flow type arrives with `Authenticating`.
         AuthState::Pending { error: None } => MinimalAuthHint::Connecting,
-        AuthState::Done if has_access && !is_zdr_blocked => {
+        AuthState::Done if is_zdr_blocked => {
+            MinimalAuthHint::Failed(xai_grok_pager::views::welcome::ZDR_ACCOUNT_REFUSAL.to_string())
+        }
+        AuthState::Done if has_access => {
             if let TrustState::Pending { workspace } = trust {
                 MinimalAuthHint::TrustFolder {
                     workspace: workspace.clone(),
@@ -509,15 +513,19 @@ mod tests {
             _ => panic!("expected TrustFolder"),
         }
 
-        // Access / ZDR gates suppress the trust question (matches welcome and the input interceptor)
+        // No access stays on the starting line. A ZDR block names the account and `/login`.
         assert!(matches!(
             minimal_auth_hint(&AuthState::Done, &trust, false, false),
             MinimalAuthHint::Starting
         ));
-        assert!(matches!(
-            minimal_auth_hint(&AuthState::Done, &trust, true, true),
-            MinimalAuthHint::Starting
-        ));
+        let refused = minimal_auth_hint(&AuthState::Done, &trust, true, true);
+        let MinimalAuthHint::Failed(message) = refused else {
+            panic!("zdr block shows the account refusal");
+        };
+        assert_eq!(message, xai_grok_pager::views::welcome::ZDR_ACCOUNT_REFUSAL);
+        assert!(message.contains("not yet available for this account"));
+        assert!(message.contains("/login"));
+        assert!(message.contains("another account"));
 
         // Trust is not offered while auth is still in flight.
         assert!(matches!(

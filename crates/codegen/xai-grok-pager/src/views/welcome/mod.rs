@@ -36,6 +36,10 @@ pub(crate) mod workspace_mode;
 /// Compact welcome/session/waiting/dock share this one-col left gutter.
 pub(crate) const PROMPT_GUTTER: u16 = 1;
 
+/// Why this account cannot open Grok Build, and the next step.
+pub const ZDR_ACCOUNT_REFUSAL: &str =
+    "Grok Build is not yet available for this account. Run `/login` with another account.";
+
 pub(crate) use logo::shimmer_frame;
 use logo::{LogoTier, logo_line_count, render_logo, render_logo_tier};
 use menu::render_menu;
@@ -871,10 +875,7 @@ pub fn render_welcome(
             let (menu_rects, post_flush_escapes) = render_welcome_blocked(
                 content_area,
                 buf,
-                Some((
-                    "Grok Build is not yet available for this account.",
-                    theme.gray_bright,
-                )),
+                Some((ZDR_ACCOUNT_REFUSAL, theme.gray_bright)),
                 &menu,
                 params.selected,
                 None,
@@ -1012,7 +1013,9 @@ fn render_welcome_blocked(
     if let Some((text, color)) = message {
         let line =
             Line::from(Span::styled(text, Style::default().fg(color))).alignment(Alignment::Center);
-        Paragraph::new(line).render(layout.error, buf);
+        Paragraph::new(line)
+            .wrap(Wrap { trim: true })
+            .render(layout.error, buf);
     }
 
     // Inset the menu the same as the input bar / post-auth menu
@@ -3398,6 +3401,37 @@ mod tests {
         match caught {
             Ok(text) => Ok(text),
             Err(payload) => Err(panic_message(payload)),
+        }
+    }
+
+    /// The ZDR block names why this account cannot sign in, on the full screen and the two-row screen.
+    #[test]
+    fn zdr_block_shows_why_and_says_to_login_with_another_account() {
+        for (width, height) in [(100u16, 24u16), (120, 2)] {
+            let done = AuthState::Done;
+            let trust = TrustState::Done;
+            let mut params = render_params(&done, &trust, None);
+            params.is_zdr_blocked = true;
+            params.has_access = true;
+            let area = Rect::new(0, 0, width, height);
+            let mut buf = Buffer::empty(area);
+            let mut prompt = PromptWidget::new();
+            let mut picker = PickerState::default();
+            render_welcome(area, &mut buf, &params, &mut prompt, &mut picker);
+            let text = buffer_text(&buf);
+            assert!(
+                text.contains("not yet available for this account"),
+                "{width}x{height}: {text:?}"
+            );
+            assert!(text.contains("/login"), "{width}x{height}: {text:?}");
+            assert!(
+                text.contains("another account"),
+                "{width}x{height}: {text:?}"
+            );
+            assert!(
+                text.contains("Switch") || text.contains('l'),
+                "{width}x{height}: {text:?}"
+            );
         }
     }
 

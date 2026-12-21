@@ -188,11 +188,18 @@ const SIGN_IN_API_KEY: &str =
     "API-key sign-in isn't available. Set XAI_API_KEY, or run `grok login`.";
 const SIGN_IN_INTERRUPTED: &str = "Sign-in was interrupted. Run `grok login` to try again.";
 const SIGN_IN_FAILED: &str = "Sign-in failed. Run `grok login` to try again.";
+/// Next step when this account itself was refused. Other sign-in failures still say `grok login`.
+const ACCOUNT_REFUSAL_NEXT_STEP: &str = "Run `/login` with another account.";
 
 /// The sentence a sign-in surface shows instead of a raw login dump.
 /// A message that is already plain and names a next step is kept.
+/// An account refusal keeps its reason and says to run `/login` with another account.
+/// A user who clicked deny stays the generic decline.
 /// Protocol text, HTTP bodies, and URLs are not copied into the result.
 pub fn sign_in_failure_message(raw: &str) -> String {
+    if let Some(sentence) = account_refusal_sentence(raw) {
+        return sentence;
+    }
     let cleaned = first_sign_in_line(raw);
     if !looks_raw(&cleaned) && has_next_step(&cleaned) {
         return cleaned;
@@ -308,6 +315,173 @@ fn with_next_step(sentence: &str) -> String {
     } else {
         format!("{trimmed}. Run `grok login` to try again.")
     }
+}
+
+/// Plain account-refusal reason plus [`ACCOUNT_REFUSAL_NEXT_STEP`].
+/// `None` when the text is a user-clicked deny, a protocol dump, or not about the account.
+fn account_refusal_sentence(raw: &str) -> Option<String> {
+    let reason = plain_account_refusal_reason(raw)?;
+    Some(format!("{reason}. {ACCOUNT_REFUSAL_NEXT_STEP}"))
+}
+
+fn plain_account_refusal_reason(raw: &str) -> Option<String> {
+    for candidate in refusal_candidates(raw) {
+        let peeled = peel_refusal_body(&candidate);
+        if peeled.is_empty() || protocol_text(&peeled) {
+            continue;
+        }
+        if is_user_clicked_deny(&peeled) || !names_account_refusal(&peeled) {
+            continue;
+        }
+        let reason = without_existing_login_step(&peeled);
+        if reason.is_empty() || protocol_text(reason) {
+            continue;
+        }
+        return Some(reason.to_string());
+    }
+    None
+}
+
+/// Drop sign-in wrappers until the remaining text is the reason itself.
+fn peel_refusal_body(text: &str) -> String {
+    let mut current = text.trim().to_string();
+    let prefixes = [
+        "oidc authentication failed:",
+        "authentication failed:",
+        "authentication required:",
+        "acp error:",
+        "access_denied:",
+        "access_denied",
+    ];
+    loop {
+        let lower = current.to_ascii_lowercase();
+        let mut next = None;
+        for prefix in prefixes {
+            let Some(rest) = lower.strip_prefix(prefix) else {
+                continue;
+            };
+            let prefix_len = current.len() - rest.len();
+            let Some(rest_orig) = current.get(prefix_len..) else {
+                continue;
+            };
+            let rest_orig = rest_orig.trim().trim_start_matches(':').trim();
+            if !rest_orig.is_empty() && rest_orig != current {
+                next = Some(rest_orig.to_string());
+                break;
+            }
+        }
+        match next {
+            Some(peeled) => current = peeled,
+            None => return current,
+        }
+    }
+}
+
+fn refusal_candidates(raw: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let trimmed = raw.trim();
+    if !trimmed.is_empty() {
+        out.push(trimmed.to_string());
+    }
+    let first = first_sign_in_line(raw);
+    if !first.is_empty() && first != trimmed {
+        out.push(first);
+    }
+    let prefixes = [
+        "oidc authentication failed:",
+        "authentication failed:",
+        "authentication required:",
+    ];
+    let snapshot = out.clone();
+    for text in &snapshot {
+        for prefix in prefixes {
+            push_after_prefix(&mut out, text, prefix);
+        }
+    }
+    out
+}
+
+fn push_after_prefix(out: &mut Vec<String>, text: &str, prefix_lower: &str) {
+    let lower = text.to_ascii_lowercase();
+    let Some(rest) = lower.strip_prefix(prefix_lower) else {
+        return;
+    };
+    let prefix_len = text.len() - rest.len();
+    let Some(rest_orig) = text.get(prefix_len..) else {
+        return;
+    };
+    let rest_orig = rest_orig.trim();
+    if !rest_orig.is_empty() {
+        out.push(rest_orig.to_string());
+    }
+}
+
+/// The user closed or denied the prompt. That is not an account refusal.
+fn is_user_clicked_deny(body: &str) -> bool {
+    let lower = body
+        .trim()
+        .trim_end_matches('.')
+        .trim()
+        .to_ascii_lowercase();
+    lower.is_empty()
+        || lower == "user denied"
+        || lower == "user rejected"
+        || lower == "the user rejected the request"
+        || lower == "authorization denied"
+        || lower == "authorization denied. the user rejected the request"
+        || lower == "the user denied the request"
+        || lower.contains("user rejected the request")
+        || lower.contains("the user denied")
+}
+
+fn names_account_refusal(body: &str) -> bool {
+    let lower = body.to_ascii_lowercase();
+    if !lower.contains("account") {
+        return false;
+    }
+    [
+        "denied",
+        "refused",
+        "rejected",
+        "not permitted",
+        "not allowed",
+        "blocked",
+        "not yet available",
+    ]
+    .iter()
+    .any(|cue| lower.contains(cue))
+}
+
+fn without_existing_login_step(text: &str) -> &str {
+    let lower = text.to_ascii_lowercase();
+    let mut cut: Option<usize> = None;
+    for marker in ["run `/login`", "run /login", "run `grok login`"] {
+        if let Some(idx) = lower.rfind(marker) {
+            cut = Some(cut.map_or(idx, |at: usize| at.min(idx)));
+        }
+    }
+    let sliced = match cut {
+        Some(idx) => text.get(..idx).unwrap_or(text),
+        None => text,
+    };
+    sliced.trim().trim_end_matches('.').trim()
+}
+
+fn protocol_text(text: &str) -> bool {
+    if text.chars().count() > 240 {
+        return true;
+    }
+    let lower = text.to_ascii_lowercase();
+    const MARKERS: &[&str] = &[
+        "http://",
+        "https://",
+        "oidc",
+        "reqwest",
+        "error_description",
+        "id_token",
+        "invalid_grant",
+    ];
+    MARKERS.iter().any(|marker| lower.contains(marker)) || text.contains(['{', '}', '[', ']'])
 }
 
 fn classify_sign_in_failure(raw: &str) -> &'static str {
@@ -535,5 +709,46 @@ mod sign_in_failure_tests {
         assert!(!text.contains("boom"), "{text}");
         assert!(!text.contains("OIDC"), "{text}");
         assert!(text.contains("grok login"), "{text}");
+    }
+
+    #[test]
+    fn sign_in_failure_message_keeps_why_an_account_was_refused() {
+        let expected =
+            "This account is not permitted to use Grok Build. Run `/login` with another account.";
+        let cases = [
+            "access_denied: This account is not permitted to use Grok Build",
+            "OIDC authentication failed: access_denied: This account is not permitted to use Grok Build",
+            "Authentication failed: access_denied: This account is not permitted to use Grok Build",
+            "This account is not permitted to use Grok Build. Run `grok login` to try again.",
+            expected,
+        ];
+        for raw in cases {
+            assert_eq!(sign_in_failure_message(raw), expected, "{raw}");
+        }
+    }
+
+    #[test]
+    fn sign_in_failure_message_keeps_a_user_deny_generic() {
+        let declined = "Sign-in was declined. Run `grok login` to try again.";
+        for raw in [
+            "Authorization denied. The user rejected the request.",
+            "access_denied: User denied",
+            "OIDC authentication failed: access_denied",
+            "access_denied",
+        ] {
+            assert_eq!(sign_in_failure_message(raw), declined, "{raw}");
+        }
+    }
+
+    #[test]
+    fn sign_in_failure_message_hides_an_account_refusal_buried_in_a_dump() {
+        let raw = "OIDC token exchange failed: HTTP 401 — {\"error\":\"access_denied\",\"error_description\":\"This account is not permitted\"} https://idp.example/token";
+        let message = sign_in_failure_message(raw);
+        hides_dump(raw);
+        assert!(!message.contains("not permitted"), "{message}");
+        assert_eq!(
+            message,
+            "Sign-in was declined. Run `grok login` to try again."
+        );
     }
 }

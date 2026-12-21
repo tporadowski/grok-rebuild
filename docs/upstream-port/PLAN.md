@@ -1976,7 +1976,7 @@ Refresh these numbers at the end of a session.
 
 Catalog rows: 1287. Pending: 216. Skipped: 10. Done: 824. Already: 132. Deferred: 105.
 
-**Next:** `v102-x01`.
+**Next:** `v102-f01`.
 
 ## Waves
 
@@ -3046,7 +3046,7 @@ id | status | wave | kind | flag | covered | note
 - v97-x10 | done | W13 | Bug Fixes |  |  | **Automatic updates** no longer get permanently stuck after downloading a build that reports the wrong version.
 - v98-x03 | done | W13 | Bug Fixes |  |  | **grok update** now shows a clearer message when it cannot write its files.
 - v98-x04 | done | W13 | Bug Fixes |  |  | **grok update** now shows a clearer message when the update server cannot be reached.
-- v102-x01 | pending | W13 | Bug Fixes |  |  | **Sign-in in Grok Build 2.0** shows why the account was refused, and tells you to run `/login` with another account.
+- v102-x01 | done | W13 | Bug Fixes |  |  | **Sign-in in Grok Build 2.0** shows why the account was refused, and tells you to run `/login` with another account.
 - v106-x03 | pending | W13 | Bug Fixes |  |  | **In Grok Build 2.0**, login refreshes no longer repeat on every rejected request when the local clock is ahead.
 - v106-x05 | pending | W13 | Bug Fixes |  |  | **In Grok Build 2.0**, sign-in works again after another Grok process writes a fresh login, without a restart.
 - v106-x07 | pending | W13 | Bug Fixes |  |  | **In Grok Build 2.0**, a held login is not reused after you sign out in another terminal or correct the system clock.
