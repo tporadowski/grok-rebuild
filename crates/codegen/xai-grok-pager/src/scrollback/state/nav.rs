@@ -29,6 +29,41 @@ fn response_anchor_in_range(
     anchor
 }
 
+/// A transcript row the user was holding before a reconnect replaced the scrollback.
+/// The rebuilt transcript has new entry indexes, so the row is named by its content.
+pub(crate) struct UserRowAnchor {
+    kind: u8,
+    prompt_index: Option<usize>,
+    text: String,
+    /// How many earlier rows shared this identity. Repeats stay on the same copy.
+    occurrence: usize,
+}
+
+const KIND_USER_PROMPT: u8 = 1;
+const KIND_AGENT_MESSAGE: u8 = 2;
+const KIND_SYSTEM: u8 = 3;
+const KIND_OTHER: u8 = 4;
+
+fn row_identity(block: &RenderBlock) -> (u8, Option<usize>, String) {
+    match block {
+        RenderBlock::UserPrompt(prompt) => {
+            (KIND_USER_PROMPT, prompt.prompt_index, prompt.text.clone())
+        }
+        RenderBlock::AgentMessage(message) => (KIND_AGENT_MESSAGE, None, message.text()),
+        RenderBlock::System(message) => (KIND_SYSTEM, None, message.text.clone()),
+        other => (
+            KIND_OTHER,
+            None,
+            other.searchable_text().unwrap_or_default(),
+        ),
+    }
+}
+
+fn same_row(block: &RenderBlock, kind: u8, prompt_index: Option<usize>, text: &str) -> bool {
+    let (row_kind, row_prompt, row_text) = row_identity(block);
+    row_kind == kind && row_prompt == prompt_index && row_text == text
+}
+
 impl ScrollbackState {
     // Turn Navigation
 
@@ -1324,6 +1359,60 @@ impl ScrollbackState {
                 };
                 block.event.is_compaction_notice().then_some(idx)
             })
+    }
+
+    /// The row the user was holding, when that selection is not follow's automatic tail.
+    /// Follow on with nothing selected, or with the last reply, is follow's own highlight.
+    /// Follow off keeps whatever row is selected, including the last reply.
+    pub(crate) fn user_held_row(&self) -> Option<UserRowAnchor> {
+        let index = self.selected?;
+        if self.follow_mode && self.selection_is_follow_tail(index) {
+            return None;
+        }
+        let entry = self.get(index)?;
+        let (kind, prompt_index, text) = row_identity(&entry.block);
+        let occurrence = (0..index)
+            .filter(|&earlier| {
+                self.get(earlier).is_some_and(|earlier_entry| {
+                    same_row(&earlier_entry.block, kind, prompt_index, &text)
+                })
+            })
+            .count();
+        Some(UserRowAnchor {
+            kind,
+            prompt_index,
+            text,
+            occurrence,
+        })
+    }
+
+    /// Index of `anchor` on this transcript, counting earlier copies of the same row.
+    pub(crate) fn index_of_user_row(&self, anchor: &UserRowAnchor) -> Option<usize> {
+        let mut seen = 0usize;
+        for index in 0..self.len() {
+            let Some(entry) = self.get(index) else {
+                continue;
+            };
+            if !same_row(&entry.block, anchor.kind, anchor.prompt_index, &anchor.text) {
+                continue;
+            }
+            if seen == anchor.occurrence {
+                return Some(index);
+            }
+            seen = seen.saturating_add(1);
+        }
+        None
+    }
+
+    /// Whether `index` is the row follow would highlight on its own.
+    /// That is the last reply, or, when follow tracks the tail, the last selectable row.
+    fn selection_is_follow_tail(&self, index: usize) -> bool {
+        let range = self.visible_entry_range();
+        if self.last_reply_in_range(range.clone()) == Some(index) {
+            return true;
+        }
+        self.appearance.scrollback.scroll.follow_auto_select
+            && self.find_last_selectable_in_range(range) == Some(index)
     }
 }
 

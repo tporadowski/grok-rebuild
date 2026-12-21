@@ -13,6 +13,7 @@ pub mod verb_group;
 
 pub(crate) use layout::ScrollAnchor;
 pub use layout::compute_paint_window;
+pub(crate) use nav::UserRowAnchor;
 pub use timeline::TimelineEntry;
 pub use types::*;
 

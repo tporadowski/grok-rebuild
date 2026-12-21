@@ -507,6 +507,64 @@ mod sync_rewind_anchor_to_picker_tests {
             "follow stays at the bottom, so the middle prompt is off the page"
         );
     }
+
+    #[test]
+    fn selected_row_stays_selected_when_reconnect_finishes() {
+        let mut agent = make_agent();
+        for i in 0..12 {
+            agent
+                .scrollback
+                .push_block(RenderBlock::agent_message(format!("above {i}")));
+        }
+        let chosen = agent
+            .scrollback
+            .push_block(RenderBlock::agent_message("chosen reply"));
+        for i in 0..12 {
+            agent
+                .scrollback
+                .push_block(RenderBlock::agent_message(format!("below {i}")));
+        }
+        let chosen_idx = agent.scrollback.index_of_id(chosen).expect("chosen reply");
+        assert!(
+            agent.scrollback.is_follow_mode(),
+            "precondition: follow is on before the reconnect"
+        );
+        agent.scrollback.set_selected(Some(chosen_idx));
+        agent.begin_session_reload(1);
+        agent.mark_reload_replay_seen();
+        for i in 0..12 {
+            agent
+                .scrollback
+                .push_block(RenderBlock::agent_message(format!("above {i}")));
+        }
+        agent
+            .scrollback
+            .push_block(RenderBlock::agent_message("chosen reply"));
+        for i in 0..12 {
+            agent
+                .scrollback
+                .push_block(RenderBlock::agent_message(format!("below {i}")));
+        }
+        agent
+            .scrollback
+            .push_block(RenderBlock::agent_message("newest tail"));
+        assert!(agent.finish_session_reload(1, true));
+        agent.scrollback.prepare_layout(80, 8);
+        let selected = agent
+            .scrollback
+            .selected()
+            .expect("the row selected before reconnect");
+        let text = match agent.scrollback.entry(selected).map(|entry| &entry.block) {
+            Some(RenderBlock::AgentMessage(message)) => message.text(),
+            other => panic!("selected row is an agent reply, got {other:?}"),
+        };
+        assert_eq!(text, "chosen reply");
+        assert!(!agent.scrollback.is_follow_mode());
+        assert!(
+            entry_on_page(&agent.scrollback, selected),
+            "the selected row stays on the page"
+        );
+    }
 }
 
 #[cfg(test)]

@@ -1318,6 +1318,11 @@ impl AgentView {
                 .as_ref()
                 .map(|prompt| prompt.scrollback_entry)
         });
+        // A full replay drops the pre-reconnect scrollback. The selection lives on that stash.
+        // Cursor-success and failure put the stash object back, so the selection is already there.
+        let held_row = (success && reload.saw_replay)
+            .then(|| reload.stash.scrollback.user_held_row())
+            .flatten();
         let dropped_heavy;
         if success && reload.saw_replay {
             self.scrollback.end_batch();
@@ -1428,6 +1433,15 @@ impl AgentView {
         self.activity_started_at = None;
         self.last_activity = None;
         self.reset_follow_ups_for_reload();
+        // The rebuilt transcript starts with no user selection. Put the held row back when it
+        // survived the replay. A selection made on the staging transcript stays. An open rewind
+        // rebinds after this and wins.
+        if let Some(anchor) = held_row.as_ref()
+            && self.scrollback.user_held_row().is_none()
+            && let Some(idx) = self.scrollback.index_of_user_row(anchor)
+        {
+            self.scrollback.reveal_entry_on_next_layout(idx);
+        }
         // The open rewind names a prompt index. Rebind it on the transcript this reload kept.
         self.rebind_held_rewind_after_reload();
         dropped_heavy
