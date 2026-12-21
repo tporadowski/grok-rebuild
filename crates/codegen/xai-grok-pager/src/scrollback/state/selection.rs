@@ -379,6 +379,13 @@ impl ScrollbackState {
     fn fold_selected_impl(&mut self, mutate: impl FnOnce(&mut ScrollbackEntry)) {
         let Some(i) = self.selected else { return };
 
+        // A folded `/btw` is only the question. Opening it keeps that header
+        // where the scroll left it, so the answer starts below the viewport.
+        let reveal_folded_btw = self.entry(i).is_some_and(|entry| {
+            matches!(entry.block, RenderBlock::Btw(_))
+                && entry.display_mode == DisplayMode::Collapsed
+        });
+
         // 1. Capture state before the fold
         let anchor = self.capture_fold_anchor(i);
         let respect_manual_folds = self.appearance.scrollback.scroll.respect_manual_folds;
@@ -418,6 +425,10 @@ impl ScrollbackState {
         self.rebuild_with_fold_anchor(i, grew, anchor);
         // Anything newly revealed further out is measured by the next prepare_layout.
         self.bump_generation();
+        // Right and `e` share this fold. Put the opened answer at the top, as a double-click does.
+        if reveal_folded_btw && grew {
+            self.scroll_to_entry_top(i);
+        }
     }
 
     /// Opening the head entry drops it to transparent, so the run re-anchors on the next member. Migrate a manual

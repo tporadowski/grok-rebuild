@@ -3737,6 +3737,140 @@ mod tests {
         );
     }
 
+    /// Right, and `e` when vim keys are on, open a folded `/btw` parked on the last viewport rows with the answer on screen.
+    #[test]
+    fn right_or_e_on_a_folded_btw_after_scroll_brings_the_answer_into_view() {
+        use crate::app::actions::Action;
+        use crate::app::app_view::InputOutcome;
+        use crate::scrollback::blocks::BtwBlock;
+        use crate::scrollback::types::DisplayMode;
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+        let reg = ActionRegistry::defaults();
+
+        /// Folded `/btw` on the last viewport rows, selected, ready for a scrollback key.
+        fn park_folded_btw(vim_mode: bool) -> (AgentView, usize, Rect, Rect) {
+            let mut agent = make_agent();
+            let pane = Rect::new(0, 0, 40, 6);
+            agent.pane_areas.scrollback = pane;
+            agent.active_pane = AgentPane::Scrollback;
+            agent.vim_mode = vim_mode;
+            for i in 0..8 {
+                agent
+                    .scrollback
+                    .push_block(crate::scrollback::block::RenderBlock::agent_message(
+                        format!("before {i}"),
+                    ));
+            }
+            let answer = (0..12)
+                .map(|i| format!("ANSWER_LINE_{i}"))
+                .collect::<Vec<_>>()
+                .join("\n");
+            agent
+                .scrollback
+                .push_block(crate::scrollback::block::RenderBlock::Btw(BtwBlock::new(
+                    "where did it go",
+                    answer,
+                )));
+            let btw_idx = 8;
+            for i in 0..8 {
+                agent
+                    .scrollback
+                    .push_block(crate::scrollback::block::RenderBlock::agent_message(
+                        format!("after {i}"),
+                    ));
+            }
+            let width = pane.width;
+            let height = pane.height;
+            agent.scrollback.prepare_layout(width, height);
+
+            let folded = agent
+                .scrollback
+                .get_cached_entry_height(btw_idx)
+                .expect("folded /btw height") as usize;
+            let vy = agent
+                .scrollback
+                .get_cached_virtual_y()
+                .expect("layout positions");
+            let range_start = agent.scrollback.visible_entry_range().start;
+            let entry_y = vy[btw_idx] - vy[range_start];
+            let offset = entry_y.saturating_sub((height as usize).saturating_sub(folded));
+            agent.scrollback.set_scroll_offset(offset);
+            agent.scrollback.prepare_layout(width, height);
+            agent.scrollback.set_selected(Some(btw_idx));
+
+            let (before, _, _) = agent
+                .scrollback
+                .entry_screen_area(btw_idx, pane)
+                .expect("folded /btw is on screen after the scroll");
+            assert!(
+                before.y + before.height >= height.saturating_sub(1),
+                "the folded row sits on the last viewport rows, so the answer would open below them: {before:?}"
+            );
+            (agent, btw_idx, pane, before)
+        }
+
+        /// The scrollback half of dispatch: Expand calls `expand_key`; ToggleFold folds the body unless it is a group header.
+        fn apply_fold_action(agent: &mut AgentView, outcome: InputOutcome) {
+            match outcome {
+                InputOutcome::Action(Action::Expand) => agent.scrollback.expand_key(),
+                InputOutcome::Action(Action::ToggleFold) => {
+                    if !agent.scrollback.toggle_group_expansion() {
+                        agent.scrollback.toggle_fold_selected();
+                    }
+                }
+                other => panic!("fold key should dispatch a fold action, got {other:?}"),
+            }
+        }
+
+        fn assert_answer_in_view(agent: &AgentView, btw_idx: usize, pane: Rect, before: Rect) {
+            assert_eq!(
+                agent
+                    .scrollback
+                    .entry(btw_idx)
+                    .map(|entry| entry.display_mode),
+                Some(DisplayMode::Expanded)
+            );
+            let (after, top_clipped, _) = agent
+                .scrollback
+                .entry_screen_area(btw_idx, pane)
+                .expect("opened /btw stays on screen");
+            assert!(
+                !top_clipped,
+                "the question stays at the top of the viewport"
+            );
+            assert_eq!(after.y, pane.y);
+            assert!(
+                after.height > before.height,
+                "the answer occupies rows that were off-screen: before {before:?} after {after:?}"
+            );
+        }
+
+        let (mut agent, btw_idx, pane, before) = park_folded_btw(false);
+        let right = agent.handle_input(
+            &Event::Key(KeyEvent::new(KeyCode::Right, KeyModifiers::empty())),
+            &reg,
+        );
+        assert!(
+            matches!(right, InputOutcome::Action(Action::Expand)),
+            "Right expands the selected row: {right:?}"
+        );
+        apply_fold_action(&mut agent, right);
+        assert_answer_in_view(&agent, btw_idx, pane, before);
+
+        let (mut agent, btw_idx, pane, before) = park_folded_btw(true);
+        let e = agent.handle_input(
+            &Event::Key(KeyEvent::new(KeyCode::Char('e'), KeyModifiers::empty())),
+            &reg,
+        );
+        assert!(
+            matches!(e, InputOutcome::Action(Action::ToggleFold)),
+            "e folds the selected row when vim keys are on: {e:?}"
+        );
+        apply_fold_action(&mut agent, e);
+        assert_answer_in_view(&agent, btw_idx, pane, before);
+    }
+
     /// Agent over real scrollback content taller than its viewport, so `tick_drag_autoscroll` moves real offsets against real clamps.
     /// 30 one-line messages through the real layout; pane rows 0-9, prompt at rows 14-16, so rows 10-13 are the strip band.
     fn agent_with_tall_scrollback() -> AgentView {
