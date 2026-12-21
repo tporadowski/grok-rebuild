@@ -373,12 +373,7 @@ impl JsonlStorageAdapter {
                 Err(_) => continue,
             }
         }
-        summaries.sort_by_cached_key(|s| {
-            (
-                std::cmp::Reverse(s.last_active_at.unwrap_or(s.updated_at)),
-                s.info.id.0.to_string(),
-            )
-        });
+        crate::session::persistence::sort_summaries_for_session_list(&mut summaries);
         summaries
     }
     /// Extra `summary.json` reads allowed past `limit` while skipping hidden/headless rows.
@@ -386,7 +381,7 @@ impl JsonlStorageAdapter {
     const RECENT_LIST_READ_SLACK: usize = 8;
     /// Instead of reading every `summary.json` (expensive at scale, ~12K files), this stats each file to get its mtime.
     /// On a machine with ~12K sessions this reduces cold-boot `workspace_list` from ~3s to ~200ms.
-    /// Final order among candidates uses `last_active_at` else `updated_at`.
+    /// Final order is [`crate::session::persistence::sort_summaries_for_session_list`].
     pub async fn list_sessions_recent(&self, limit: usize) -> io::Result<Vec<Summary>> {
         let adapter = self.clone();
         blocking_session_scan(move || adapter.list_sessions_recent_sync(limit)).await
@@ -449,12 +444,7 @@ impl JsonlStorageAdapter {
                 &summaries,
             ));
         }
-        summaries.sort_by_cached_key(|s| {
-            (
-                std::cmp::Reverse(s.last_active_at.unwrap_or(s.updated_at)),
-                s.info.id.0.to_string(),
-            )
-        });
+        crate::session::persistence::sort_summaries_for_session_list(&mut summaries);
         Ok(summaries)
     }
     async fn append_jsonl<T: serde::Serialize>(&self, path: PathBuf, data: &T) -> io::Result<()> {

@@ -600,6 +600,7 @@ mod tests {
             last_recap: None,
             session_kind: Some("worktree".into()),
             parent_session_id: None,
+            forked_at: None,
         }
     }
     fn row(session_id: &str, updated_at: &str) -> UnifiedRow {

@@ -15,6 +15,8 @@
 
 use chrono::{DateTime, Utc};
 use std::borrow::Cow;
+use std::cmp::Reverse;
+use std::collections::HashMap;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -837,6 +839,37 @@ impl RecentSessionSelection {
     }
 }
 
+/// Newest-first list order.
+/// An unopened `--fork-session` copy whose source is in `summaries` sorts at that source's recency, immediately after it.
+pub fn sort_summaries_for_session_list(summaries: &mut [Summary]) {
+    let times: HashMap<String, DateTime<Utc>> = summaries
+        .iter()
+        .map(|summary| {
+            (
+                summary.info.id.0.to_string(),
+                summary.last_active_at.unwrap_or(summary.updated_at),
+            )
+        })
+        .collect();
+    summaries.sort_by_cached_key(|summary| {
+        let own = summary.last_active_at.unwrap_or(summary.updated_at);
+        let (time, after_source) = unopened_fork_anchor(summary, &times)
+            .map(|parent_time| (parent_time, 1u8))
+            .unwrap_or((own, 0));
+        (Reverse(time), after_source, summary.info.id.0.to_string())
+    });
+}
+
+fn unopened_fork_anchor(
+    summary: &Summary,
+    times: &HashMap<String, DateTime<Utc>>,
+) -> Option<DateTime<Utc>> {
+    if !summary.is_unopened_fork_copy() {
+        return None;
+    }
+    times.get(summary.parent_session_id.as_deref()?).copied()
+}
+
 /// The most recently updated interactive local session summary for `cwd`.
 fn most_recent_local_summary_for_cwd_in_root(cwd: &str, sessions_root: &Path) -> Option<Summary> {
     most_recent_local_summary_for_cwd_in_view(
@@ -855,7 +888,7 @@ fn most_recent_local_summary_for_cwd_in_view(
     read_summary: SummaryReader,
     selection: RecentSessionSelection,
 ) -> RelocationResult<Option<Summary>> {
-    let mut best: Option<Summary> = None;
+    let mut eligible = Vec::new();
     for session_dir in view.session_dirs(Some(cwd))? {
         let summary = match read_summary(&session_dir) {
             Ok(summary) => summary,
@@ -869,16 +902,10 @@ fn most_recent_local_summary_for_cwd_in_view(
         {
             continue;
         }
-        if best.as_ref().is_none_or(|current| {
-            let time = summary.last_active_at.unwrap_or(summary.updated_at);
-            let current_time = current.last_active_at.unwrap_or(current.updated_at);
-            time > current_time
-                || (time == current_time && summary.info.id.0.as_ref() < current.info.id.0.as_ref())
-        }) {
-            best = Some(summary);
-        }
+        eligible.push(summary);
     }
-    Ok(best)
+    sort_summaries_for_session_list(&mut eligible);
+    Ok(eligible.into_iter().next())
 }
 
 /// Sync, local-only summaries for `cwd` under the caller's title-selection policy.
@@ -1477,6 +1504,20 @@ impl Summary {
             return false;
         }
         self.num_messages == 0 && self.display_title().trim().is_empty()
+    }
+
+    /// Kind `fork`, with `forked_at` set, and no turn in the copy yet.
+    /// A turn sets `last_active_at` at or after `forked_at`. Worktree forks stay kind `worktree`.
+    pub fn is_unopened_fork_copy(&self) -> bool {
+        let Some(forked_at) = self.forked_at else {
+            return false;
+        };
+        self.session_kind.as_deref() == Some("fork")
+            && self
+                .parent_session_id
+                .as_deref()
+                .is_some_and(|id| !id.is_empty())
+            && self.last_active_at.is_none_or(|active| active < forked_at)
     }
 
     /// Whether this is a one-shot `grok -p` session.
@@ -3536,7 +3577,8 @@ mod delete_session_history_tests;
 mod worktree_stamp_tests;
 
 /// List the `limit` most recently modified session summaries across all workspaces.
-/// Uses stat-based mtime sorting to avoid reading every summary file on disk; final order uses `last_active_at` else `updated_at`.
+/// Uses stat-based mtime sorting to avoid reading every summary file on disk.
+/// Final order is [`sort_summaries_for_session_list`].
 pub async fn list_recent_summaries(limit: usize) -> io::Result<Vec<Summary>> {
     let root_dir = crate::util::grok_home::grok_home();
     let storage = JsonlStorageAdapter::with_root(root_dir);

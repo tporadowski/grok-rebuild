@@ -1715,6 +1715,73 @@ async fn list_sessions_sorts_by_last_active_at_over_updated_at() {
     assert_eq!(listed.get(1).map(|s| &s.info.id), Some(&acp::SessionId::new("stale_activity")));
 }
 #[tokio::test]
+async fn list_sessions_puts_an_unopened_fork_after_its_source() {
+    let tmp = TempDir::new().unwrap();
+    let cwd = "/ws/fork-order";
+    let adapter = JsonlStorageAdapter::with_root(tmp.path().to_path_buf());
+    let source = Info {
+        id: acp::SessionId::new("zzz-source"),
+        cwd: cwd.to_string(),
+    };
+    adapter
+        .init_session(&source, default_model_id())
+        .await
+        .unwrap();
+    let forked = crate::session::fork::fork_session_in(
+        crate::session::ForkSessionRequest {
+            source_session_id: source.id.to_string(),
+            source_cwd: cwd.to_string(),
+            new_cwd: cwd.to_string(),
+            new_session_id: Some("aaa-fork".to_string()),
+            ..Default::default()
+        },
+        "agent",
+        None,
+        tmp.path(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(forked.new_session_id, "aaa-fork");
+    let child = Info {
+        id: acp::SessionId::new("aaa-fork"),
+        cwd: cwd.to_string(),
+    };
+    let child_summary = adapter.load_summary(&child).await.unwrap();
+    assert!(
+        child_summary.is_unopened_fork_copy(),
+        "the copied session is an unopened fork"
+    );
+    let newer = Info {
+        id: acp::SessionId::new("mmm-newer"),
+        cwd: cwd.to_string(),
+    };
+    adapter
+        .init_session(&newer, default_model_id())
+        .await
+        .unwrap();
+    let listed = adapter.list_sessions(Some(cwd)).await.unwrap();
+    let ids: Vec<&str> = listed.iter().map(|summary| summary.info.id.0.as_ref()).collect();
+    assert_eq!(ids, ["mmm-newer", "zzz-source", "aaa-fork"]);
+
+    let notification = acp::SessionNotification::new(
+        child.id.clone(),
+        acp::SessionUpdate::UserMessageChunk(acp::ContentChunk::new(acp::ContentBlock::Text(
+            acp::TextContent::new("opened".to_string()),
+        ))),
+    );
+    adapter
+        .append_update(&child, &SessionUpdate::Acp(Box::new(notification)))
+        .await
+        .unwrap();
+    let opened = adapter.list_sessions(Some(cwd)).await.unwrap();
+    let opened_ids: Vec<&str> = opened.iter().map(|summary| summary.info.id.0.as_ref()).collect();
+    assert_eq!(
+        opened_ids.first().copied(),
+        Some("aaa-fork"),
+        "a turn in the copy makes it the newest session, got {opened_ids:?}"
+    );
+}
+#[tokio::test]
 async fn list_sessions_recent_sorts_by_updated_at() {
     let tmp = TempDir::new().unwrap();
     let cwd = crate::util::grok_home::encode_cwd_dirname("/ws");

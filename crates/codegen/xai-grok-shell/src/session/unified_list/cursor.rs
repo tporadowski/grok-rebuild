@@ -22,6 +22,10 @@ pub(super) struct BoundaryKey {
     pub updated_at: String,
     pub kind: SessionKind,
     pub session_id: String,
+    /// 1 when the boundary row is an unopened fork copy anchored after its source.
+    /// Old cursors omit it and decode as 0.
+    #[serde(default)]
+    pub after_source: u8,
 }
 
 impl CompositeCursor {
@@ -85,9 +89,10 @@ pub(super) fn merge_and_paginate(
         } => (rows, next_token, true, frontier, None),
     };
 
-    let mut keyed: Vec<(SortKey, UnifiedRow)> = local
+    let mut rows: Vec<UnifiedRow> = local.into_iter().chain(conv_rows).collect();
+    anchor_unopened_fork_copies(&mut rows);
+    let mut keyed: Vec<(SortKey, UnifiedRow)> = rows
         .into_iter()
-        .chain(conv_rows)
         .map(|row| (row_sort_key(&row), row))
         .collect();
 
@@ -155,6 +160,7 @@ pub(super) fn merge_and_paginate(
 
 type SortKey = (
     Reverse<Option<chrono::DateTime<chrono::FixedOffset>>>,
+    u8,
     SessionKind,
     String,
 );
@@ -162,6 +168,7 @@ type SortKey = (
 fn row_sort_key(row: &UnifiedRow) -> SortKey {
     (
         Reverse(row.sort_timestamp()),
+        row.after_source,
         row.kind,
         row.legacy.session_id.clone(),
     )
@@ -170,16 +177,47 @@ fn row_sort_key(row: &UnifiedRow) -> SortKey {
 fn boundary_sort_key(boundary: &BoundaryKey) -> SortKey {
     (
         Reverse(parse_ts(&boundary.updated_at)),
+        boundary.after_source,
         boundary.kind,
         boundary.session_id.clone(),
     )
 }
 
 fn boundary_of(row: &UnifiedRow) -> BoundaryKey {
+    let updated_at = if row.after_source == 0 {
+        row.updated_at.clone().unwrap_or_default()
+    } else {
+        row.anchored_sort_at
+            .map(|stamp| stamp.to_rfc3339())
+            .unwrap_or_default()
+    };
     BoundaryKey {
-        updated_at: row.updated_at.clone().unwrap_or_default(),
+        updated_at,
         kind: row.kind,
         session_id: row.legacy.session_id.clone(),
+        after_source: row.after_source,
+    }
+}
+
+/// Place each unopened fork copy at its source's recency, after that source.
+/// One hop: the source contributes its own time, not an anchor of its own.
+fn anchor_unopened_fork_copies(rows: &mut [UnifiedRow]) {
+    let times: std::collections::HashMap<String, Option<chrono::DateTime<chrono::FixedOffset>>> =
+        rows.iter()
+            .map(|row| (row.legacy.session_id.clone(), row.sort_timestamp()))
+            .collect();
+    for row in rows {
+        if !row.legacy.is_unopened_fork_copy() {
+            continue;
+        }
+        let Some(parent_id) = row.legacy.parent_session_id.as_deref() else {
+            continue;
+        };
+        let Some(parent_time) = times.get(parent_id) else {
+            continue;
+        };
+        row.anchored_sort_at = *parent_time;
+        row.after_source = 1;
     }
 }
 
@@ -201,6 +239,7 @@ pub(super) fn timestamp_desc(
 
 pub(super) fn cmp_total_order(a: &UnifiedRow, b: &UnifiedRow) -> Ordering {
     timestamp_desc(a.sort_timestamp(), b.sort_timestamp())
+        .then_with(|| a.after_source.cmp(&b.after_source))
         .then_with(|| a.kind.cmp(&b.kind))
         .then_with(|| a.legacy.session_id.cmp(&b.legacy.session_id))
 }
@@ -238,6 +277,7 @@ mod tests {
             last_recap: None,
             session_kind: None,
             parent_session_id: None,
+            forked_at: None,
         };
         merged_session_to_row(m, facet_registry())
     }
@@ -321,6 +361,7 @@ mod tests {
                 updated_at: "2026-06-01T00:00:00Z".into(),
                 kind: SessionKind::Chat,
                 session_id: "conv_1".into(),
+                after_source: 0,
             }),
             conv_page_token: Some("p3".into()),
             conv_page_drained: true,
@@ -522,6 +563,7 @@ mod tests {
                 updated_at: "2026-06-15T00:00:00Z".into(),
                 kind: SessionKind::Build,
                 session_id: "z_newer".into(),
+                after_source: 0,
             }),
             conv_page_token: Some("p2".into()),
             conv_page_drained: true,
@@ -551,6 +593,7 @@ mod tests {
                 updated_at: "2026-06-10T00:00:00Z".into(),
                 kind: SessionKind::Build,
                 session_id: "l1".into(),
+                after_source: 0,
             }),
             conv_page_token: Some("p2".into()),
             conv_page_drained: true,
@@ -582,5 +625,79 @@ mod tests {
         );
         assert_eq!(result.partial, Some(PartialReason::Error));
         assert!(result.next_cursor.is_none());
+    }
+
+    fn listed(
+        id: &str,
+        ts: &str,
+        kind: Option<&str>,
+        parent: Option<&str>,
+        forked_at: Option<&str>,
+    ) -> UnifiedRow {
+        let m = MergedSession {
+            session_id: id.into(),
+            summary: "s".into(),
+            updated_at: ts.into(),
+            cwd: "/x".into(),
+            source: "local".into(),
+            session_kind: kind.map(str::to_owned),
+            parent_session_id: parent.map(str::to_owned),
+            forked_at: forked_at.map(str::to_owned),
+            ..MergedSession::default()
+        };
+        merged_session_to_row(m, facet_registry())
+    }
+
+    #[test]
+    fn unopened_fork_copy_pages_after_its_source() {
+        let source = listed("zzz-source", "2026-07-01T00:00:00Z", None, None, None);
+        let copy = listed(
+            "aaa-fork",
+            "2026-07-03T00:00:00Z",
+            Some("fork"),
+            Some("zzz-source"),
+            Some("2026-07-03T00:00:00Z"),
+        );
+        let newer = listed("newer", "2026-07-04T00:00:00Z", None, None, None);
+        let rows = vec![copy, newer, source];
+        let first = merge_and_paginate(
+            rows.clone(),
+            ConvLane::Skipped,
+            &CompositeCursor::default(),
+            10,
+        );
+        let emitted = first.candidates.get(..first.emit_count).unwrap_or(&[]);
+        assert_eq!(ids(emitted), ["newer", "zzz-source", "aaa-fork"]);
+        let shown = first
+            .candidates
+            .iter()
+            .find(|row| row.legacy.session_id == "aaa-fork")
+            .expect("copy");
+        assert_eq!(shown.after_source, 1);
+        assert_eq!(shown.legacy.updated_at, "2026-07-03T00:00:00Z");
+        let own = chrono::DateTime::parse_from_rfc3339("2026-07-03T00:00:00Z").ok();
+        let displayed = shown
+            .updated_at
+            .as_deref()
+            .and_then(|stamp| chrono::DateTime::parse_from_rfc3339(stamp).ok());
+        assert_eq!(displayed, own);
+
+        let mut cursor = CompositeCursor::default();
+        let mut walked = Vec::new();
+        for _ in 0..4 {
+            let page = merge_and_paginate(rows.clone(), ConvLane::Skipped, &cursor, 1);
+            let emitted = page
+                .candidates
+                .get(..page.emit_count)
+                .unwrap_or(&[])
+                .iter()
+                .map(|row| row.legacy.session_id.clone());
+            walked.extend(emitted);
+            match page.next_cursor {
+                Some(next) => cursor = next,
+                None => break,
+            }
+        }
+        assert_eq!(walked, ["newer", "zzz-source", "aaa-fork"]);
     }
 }

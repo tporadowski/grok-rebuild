@@ -418,6 +418,7 @@ mod tests {
             last_recap: None,
             session_kind: None,
             parent_session_id: None,
+            forked_at: None,
         };
         merged_session_to_row(m, &build_facet_registry())
     }
@@ -486,6 +487,7 @@ mod tests {
             last_recap: None,
             session_kind: None,
             parent_session_id: None,
+            forked_at: None,
         });
         let lf = reg.extract_all(&local);
         assert!(!lf.contains_key(WORKSPACE_FACET_KEY));
@@ -616,6 +618,7 @@ mod tests {
             last_recap: None,
             session_kind: None,
             parent_session_id: None,
+            forked_at: None,
         });
         assert!(!reg.extract_all(&local).contains_key(STARRED_FACET_KEY));
     }
@@ -664,6 +667,7 @@ mod tests {
             last_recap: None,
             session_kind: None,
             parent_session_id: None,
+            forked_at: None,
         };
         merged_session_to_row(m, &build_facet_registry())
     }
@@ -693,6 +697,7 @@ mod tests {
             last_recap: None,
             session_kind: Some("worktree".into()),
             parent_session_id: None,
+            forked_at: None,
         });
         let f = reg.extract_all(&local);
         assert!(matches!(

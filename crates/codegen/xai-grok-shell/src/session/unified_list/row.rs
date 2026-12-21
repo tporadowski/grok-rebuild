@@ -15,6 +15,11 @@ pub struct UnifiedRow {
     pub title: String,
     pub updated_at: Option<String>,
     pub facets: FacetMap,
+    /// 1 when this unopened fork copy sorts immediately after its source.
+    pub(super) after_source: u8,
+    /// Source recency used for sort order. Display `updated_at` stays the copy's own time.
+    /// Meaningful when `after_source` is 1, including when the source time is missing.
+    pub(super) anchored_sort_at: Option<chrono::DateTime<chrono::FixedOffset>>,
 }
 
 impl UnifiedRow {
@@ -31,6 +36,8 @@ impl UnifiedRow {
             title,
             facets,
             updated_at: _,
+            after_source: _,
+            anchored_sort_at: _,
         } = self;
         ExtSupersetRow {
             legacy,
@@ -46,6 +53,8 @@ impl UnifiedRow {
             title,
             updated_at,
             facets,
+            after_source: _,
+            anchored_sort_at: _,
         } = self;
         SessionInfo {
             session_id: legacy.session_id,
@@ -57,6 +66,9 @@ impl UnifiedRow {
     }
 
     pub(super) fn sort_timestamp(&self) -> Option<chrono::DateTime<chrono::FixedOffset>> {
+        if self.after_source != 0 {
+            return self.anchored_sort_at;
+        }
         self.updated_at
             .as_deref()
             .and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok())
@@ -73,6 +85,8 @@ pub fn merged_session_to_row(m: MergedSession, reg: &FacetRegistry) -> UnifiedRo
         title,
         updated_at,
         facets,
+        after_source: 0,
+        anchored_sort_at: None,
     }
 }
 
@@ -107,6 +121,7 @@ pub fn conversation_to_row(c: Conversation, reg: &FacetRegistry) -> UnifiedRow {
         last_recap: None,
         session_kind: None,
         parent_session_id: None,
+        forked_at: None,
     };
     UnifiedRow {
         kind: SessionKind::Chat,
@@ -114,6 +129,8 @@ pub fn conversation_to_row(c: Conversation, reg: &FacetRegistry) -> UnifiedRow {
         title,
         updated_at: modify_time,
         facets,
+        after_source: 0,
+        anchored_sort_at: None,
     }
 }
 

@@ -2,7 +2,8 @@
 //!
 //! Used by both the ACP `x.ai/session/list` handler and the `grok sessions` CLI command.
 //! Deduplicates by session ID (remote wins) and filters local results by query.
-//! Sorts by the same key the picker UI displays (`last_active_at` falling back to `updated_at`) descending.
+//! Sorts newest-first by the picker key (`last_active_at` falling back to `updated_at`).
+//! An unopened `--fork-session` copy sorts at its source's recency, immediately after that source.
 
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
@@ -66,6 +67,42 @@ pub struct MergedSession {
     /// Session this row was `/fork`ed from. The dashboard keeps that source after a restart.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent_session_id: Option<String>,
+    /// When this row was copied. Absent on rows that are not a fork copy.
+    /// The session list uses it to place an unopened copy after its source. It is not a displayed column.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub forked_at: Option<String>,
+}
+
+impl MergedSession {
+    /// Kind `fork`, with `forked_at` set, and no turn in the copy yet.
+    /// An unparseable `last_active_at` counts as absent. Worktree forks stay kind `worktree`.
+    pub(crate) fn is_unopened_fork_copy(&self) -> bool {
+        let Some(forked_at) = self
+            .forked_at
+            .as_deref()
+            .and_then(|stamp| chrono::DateTime::parse_from_rfc3339(stamp).ok())
+        else {
+            return false;
+        };
+        if self.session_kind.as_deref() != Some("fork") {
+            return false;
+        }
+        if self
+            .parent_session_id
+            .as_deref()
+            .is_none_or(|id| id.is_empty())
+        {
+            return false;
+        }
+        match self
+            .last_active_at
+            .as_deref()
+            .and_then(|stamp| chrono::DateTime::parse_from_rfc3339(stamp).ok())
+        {
+            Some(active) => active < forked_at,
+            None => true,
+        }
+    }
 }
 
 /// Same words as a live untitled dashboard row (`New session #` plus the first 8 id characters).
@@ -359,6 +396,7 @@ pub(crate) fn merge_with_preference(
                 last_recap: s.last_recap,
                 session_kind: s.session_kind,
                 parent_session_id: nonempty_parent(s.parent_session_id),
+                forked_at: s.forked_at.map(|stamp| stamp.to_rfc3339()),
             },
         );
     }
@@ -418,15 +456,20 @@ pub(crate) fn merge_with_preference(
                 last_recap: local.last_recap,
                 session_kind: local.session_kind,
                 parent_session_id: local.parent_session_id,
+                forked_at: local.forked_at,
             },
         );
     }
 
     let mut merged: Vec<MergedSession> = by_id.into_values().collect();
-    // Sort newest-first by the same key the picker UI shows, so the visible "time ago" column is monotonic with the list order
-    // `sort_by_cached_key` parses each timestamp once instead of on every comparison
-    // Sessions with an unparseable timestamp sort to the bottom; equal times tie-break on `session_id` ascending
+    // Newest-first. An unopened `--fork-session` copy sorts at its source's recency, immediately after that source.
+    // Its displayed time stays its own. Unparseable timestamps sort to the bottom; equal times tie-break on `session_id`.
+    let times: HashMap<String, Option<chrono::DateTime<chrono::FixedOffset>>> = merged
+        .iter()
+        .map(|session| (session.session_id.clone(), effective_sort_time(session)))
+        .collect();
     merged.sort_by_cached_key(|s| {
+        let (time, after_source) = anchored_recency(s, &times);
         (
             crate::session::resume_match::folder_band(
                 &s.cwd,
@@ -435,12 +478,14 @@ pub(crate) fn merge_with_preference(
                 s.worktree_label.as_deref(),
                 prefer_cwd,
             ),
-            Reverse(effective_sort_time(s)),
+            Reverse(time),
+            after_source,
             s.session_id.clone(),
         )
     });
     // Dedup empty sessions BEFORE truncating so the page has `limit` entries.
     // A `/fork` does not refresh its source, so that source is appended when the page would cut it.
+    // An unopened copy that the anchor moved off the page is appended when its source stayed.
     dedup_empty_sessions(&mut merged);
     let mut page = Vec::with_capacity(limit.min(merged.len()));
     let mut rest = Vec::new();
@@ -453,13 +498,44 @@ pub(crate) fn merge_with_preference(
     }
     let wanted = referenced_parent_ids(&page);
     if !wanted.is_empty() {
-        page.extend(
-            rest.into_iter()
-                .filter(|session| wanted.contains(&session.session_id)),
-        );
+        let mut kept = Vec::new();
+        let mut still_rest = Vec::new();
+        for session in rest {
+            if wanted.contains(&session.session_id) {
+                kept.push(session);
+            } else {
+                still_rest.push(session);
+            }
+        }
+        page.extend(kept);
+        rest = still_rest;
     }
+    let on_page: HashSet<String> = page
+        .iter()
+        .map(|session| session.session_id.clone())
+        .collect();
+    page.extend(rest.into_iter().filter(|session| {
+        session.is_unopened_fork_copy()
+            && session
+                .parent_session_id
+                .as_deref()
+                .is_some_and(|id| on_page.contains(id))
+    }));
     apply_fork_source_labels(&mut page);
     page
+}
+
+fn anchored_recency(
+    session: &MergedSession,
+    times: &HashMap<String, Option<chrono::DateTime<chrono::FixedOffset>>>,
+) -> (Option<chrono::DateTime<chrono::FixedOffset>>, u8) {
+    if session.is_unopened_fork_copy()
+        && let Some(parent_id) = session.parent_session_id.as_deref()
+        && let Some(parent_time) = times.get(parent_id)
+    {
+        return (*parent_time, 1);
+    }
+    (effective_sort_time(session), 0)
 }
 
 fn referenced_parent_ids(sessions: &[MergedSession]) -> HashSet<String> {
@@ -1592,6 +1668,68 @@ mod tests {
         assert_eq!(source.summary, "New session #parent01");
     }
 
+    #[test]
+    fn merge_lists_an_unopened_fork_after_its_source() {
+        let parent = make_summary("zzz-source", "Original session", "2026-07-01T00:00:00Z");
+        let mut child = make_summary("aaa-fork", "Forked copy", "2026-07-03T00:00:00Z");
+        child.parent_session_id = Some("zzz-source".into());
+        child.session_kind = Some("fork".into());
+        child.forked_at = Some("2026-07-03T00:00:00Z".parse().unwrap());
+        let ancient = make_summary("ancient-id", "Ancient", "2019-01-01T00:00:00Z");
+        let mut newer = make_summary("newer-id", "Newer work", "2026-07-04T00:00:00Z");
+        newer.last_active_at = Some("2026-07-04T00:00:00Z".parse().unwrap());
+
+        let merged = merge(
+            Vec::new(),
+            vec![
+                child.clone(),
+                ancient.clone(),
+                newer.clone(),
+                parent.clone(),
+            ],
+            None,
+            &[],
+            10,
+        );
+        let ids: Vec<&str> = merged
+            .iter()
+            .map(|session| session.session_id.as_str())
+            .collect();
+        assert_eq!(ids, ["newer-id", "zzz-source", "aaa-fork", "ancient-id"]);
+        let copy = merged
+            .iter()
+            .find(|session| session.session_id == "aaa-fork")
+            .expect("copy");
+        assert!(copy.forked_at.is_some(), "the list row keeps forked_at");
+        assert_eq!(copy.updated_at, "2026-07-03T00:00:00+00:00");
+
+        let short = merge(Vec::new(), vec![child, ancient, parent], None, &[], 1);
+        let short_ids: Vec<&str> = short
+            .iter()
+            .map(|session| session.session_id.as_str())
+            .collect();
+        assert_eq!(
+            short_ids,
+            ["zzz-source", "aaa-fork"],
+            "a one-row page keeps the unopened copy after its source"
+        );
+    }
+
+    #[test]
+    fn merge_keeps_an_opened_fork_at_its_own_recency() {
+        let parent = make_summary("zzz-source", "Original session", "2026-07-01T00:00:00Z");
+        let mut child = make_summary("aaa-fork", "Opened copy", "2026-07-03T00:00:00Z");
+        child.parent_session_id = Some("zzz-source".into());
+        child.session_kind = Some("fork".into());
+        child.forked_at = Some("2026-07-02T00:00:00Z".parse().unwrap());
+        child.last_active_at = Some("2026-07-03T00:00:00Z".parse().unwrap());
+        let merged = merge(Vec::new(), vec![parent, child], None, &[], 10);
+        assert_eq!(
+            merged.first().map(|session| session.session_id.as_str()),
+            Some("aaa-fork")
+        );
+    }
+
     // ── dedup_empty_sessions tests ──────────────────────────────────────
 
     fn make_merged(id: &str, cwd: &str, updated: &str, num_messages: usize) -> MergedSession {
@@ -1617,6 +1755,7 @@ mod tests {
             last_recap: None,
             session_kind: None,
             parent_session_id: None,
+            forked_at: None,
         }
     }
 

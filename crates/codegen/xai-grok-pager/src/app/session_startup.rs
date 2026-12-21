@@ -271,12 +271,7 @@ pub(crate) fn nth_recent_cwd_session(
                 )
             })?;
     summaries.retain(|summary| !summary.is_unused_optimistic_husk());
-    summaries.sort_by_cached_key(|summary| {
-        (
-            std::cmp::Reverse(summary.last_active_at.unwrap_or(summary.updated_at)),
-            summary.info.id.0.to_string(),
-        )
-    });
+    xai_grok_shell::session::persistence::sort_summaries_for_session_list(&mut summaries);
     if summaries.is_empty() {
         anyhow::bail!(continue_miss_message(false));
     }
@@ -2323,6 +2318,94 @@ mod tests {
                 assert_eq!(session_id, fork_id)
             }
             other => panic!("expected Resume of the empty worktree fork, got {other:?}"),
+        }
+    }
+    #[serial_test::serial(GROK_HOME)]
+    #[tokio::test]
+    async fn continue_opens_the_source_of_an_unopened_fork() {
+        let mut fx = crate::test_util::GrokHomeFixture::new();
+        let cwd = fx.cwd_str();
+        let source_id = "zzz-source".to_string();
+        let fork_id = "aaa-fork".to_string();
+        fx.write_summary(
+            &cwd,
+            &source_id,
+            serde_json::json!({
+                "updated_at": "2026-07-01T00:00:00Z",
+                "generated_title": "source",
+                "num_messages": 3,
+            }),
+        );
+        fx.write_summary(
+            &cwd,
+            &fork_id,
+            serde_json::json!({
+                "updated_at": "2026-07-03T00:00:00Z",
+                "session_kind": "fork",
+                "parent_session_id": source_id.clone(),
+                "forked_at": "2026-07-03T00:00:00Z",
+                "num_messages": 3,
+                "generated_title": "copy",
+            }),
+        );
+        let args = parse(&["grok", "-c"]);
+        let result = materialize_startup_for_cwd(
+            MaterializeCtx::from_pager_args(&args),
+            args.session_startup_intent().unwrap(),
+            &cwd,
+        )
+        .await
+        .unwrap();
+        match result {
+            MaterializedStartup::Resume { session_id, .. } => {
+                assert_eq!(session_id, source_id)
+            }
+            other => panic!("expected Resume of the source, got {other:?}"),
+        }
+    }
+    #[serial_test::serial(GROK_HOME)]
+    #[tokio::test]
+    async fn continue_opens_a_fork_after_it_is_used() {
+        let mut fx = crate::test_util::GrokHomeFixture::new();
+        let cwd = fx.cwd_str();
+        let source_id = "zzz-source".to_string();
+        let fork_id = "aaa-fork".to_string();
+        fx.write_summary(
+            &cwd,
+            &source_id,
+            serde_json::json!({
+                "updated_at": "2026-07-01T00:00:00Z",
+                "last_active_at": "2026-07-01T00:00:00Z",
+                "generated_title": "source",
+                "num_messages": 3,
+            }),
+        );
+        fx.write_summary(
+            &cwd,
+            &fork_id,
+            serde_json::json!({
+                "updated_at": "2026-07-03T00:00:00Z",
+                "last_active_at": "2026-07-03T00:00:00Z",
+                "session_kind": "fork",
+                "parent_session_id": source_id,
+                "forked_at": "2026-07-02T00:00:00Z",
+                "num_messages": 4,
+                "generated_title": "copy",
+            }),
+        );
+        let args = parse(&["grok", "-c"]);
+        let result = materialize_startup_for_cwd(
+            MaterializeCtx::from_pager_args(&args),
+            args.session_startup_intent().unwrap(),
+            &cwd,
+        )
+        .await
+        .unwrap();
+        match result {
+            MaterializedStartup::Resume { session_id, .. } => {
+                assert_eq!(session_id, fork_id)
+            }
+            other => panic!("expected Resume of the opened fork, got {other:?}"),
         }
     }
     #[serial_test::serial(GROK_HOME)]

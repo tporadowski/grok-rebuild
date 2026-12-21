@@ -56,6 +56,10 @@ Never decompile the official `grok` binary and never paste recovered pseudocode 
 
 Append new entries as `D-019`, `D-020`, and so on. Do not renumber.
 
+### D-451 — An unopened fork copy lists after its source
+
+`v104-x07`. The session list and `--continue` share one newest-first order (`sort_summaries_for_session_list` in `crates/codegen/xai-grok-shell/src/session/persistence.rs`, the same key in `merge` in `crates/codegen/xai-grok-shell/src/session/merge.rs`, and `merge_and_paginate` in `crates/codegen/xai-grok-shell/src/session/unified_list/cursor.rs`). An unopened `--fork-session` copy is kind `fork` with `forked_at` set and `last_active_at` absent or still before that copy. When its source is on the list, the copy sorts at the source's recency, immediately after the source, so `--continue` opens the source. A copy that has had a turn keeps its own recency and can be the continue target. An empty worktree fork stays kind `worktree` and stays the continue target. `forked_at` rides on the merged row, so the unified list sorts the same way after it sorts again. The copy's displayed time stays its own. A short page that ends on the source still keeps the copy. `grok -p -c` fork-session stays `v104-x05`.
+
 ### D-450 — Queued prompts stay shown after the session list stops
 
 `v104-x03`. Prompts queued behind a running turn are the shell queue broadcast `x.ai/queue/changed` (`handle_queue_changed` in `crates/codegen/xai-grok-pager/src/app/acp_handler/queue.rs`), mirrored into `shared_queue`, plus local `pending_prompts`. `QueuePane::sync_from_merged` (`crates/codegen/xai-grok-pager/src/views/queue_pane.rs`) paints them and leaves out the running id. The agent view calls `sync_queue_pane` on the next frame. The session list stops updating when `TaskResult::RosterLoaded` or `DashboardSessionsLoaded` (`crates/codegen/xai-grok-pager/src/app/dispatch/task_result.rs`) lands, when `SessionListLoaded` lands (`handle_session_list_loaded` in `crates/codegen/xai-grok-pager/src/app/dispatch/session/foreign.rs`), and when `x.ai/sessions/changed` upserts a roster row (`handle_sessions_changed`). Those paths leave the queue in place. The next pane sync still paints the queued rows. Session-list order of an unopened `--fork-session` copy stays `v104-x07`.
@@ -2053,7 +2057,7 @@ Refresh these numbers at the end of a session.
 | W4 | Hooks | 6 | 0 | 29 | 10 | 3 |
 | W5 | Workflows and goals | 2 | 0 | 36 | 7 | 0 |
 | W7 | Worktrees | 4 | 0 | 39 | 4 | 0 |
-| W8 | Sessions, resume, and dashboard | 9 | 0 | 93 | 17 | 7 |
+| W8 | Sessions, resume, and dashboard | 8 | 0 | 94 | 17 | 7 |
 | W9 | Prompt, mentions, and keyboard | 7 | 0 | 68 | 8 | 3 |
 | W10 | Transcript, density, and copy | 1 | 0 | 81 | 4 | 0 |
 | W11 | Headless mode and tools | 3 | 0 | 53 | 9 | 1 |
@@ -2064,9 +2068,9 @@ Refresh these numbers at the end of a session.
 | W15 | Performance | 6 | 0 | 25 | 6 | 5 |
 | W16 | Fork regression | 0 | 0 | 9 | 0 | 0 |
 
-Catalog rows: 1287. Pending: 178. Skipped: 10. Done: 846. Already: 139. Deferred: 114.
+Catalog rows: 1287. Pending: 177. Skipped: 10. Done: 847. Already: 139. Deferred: 114.
 
-**Next:** `v104-x07`.
+**Next:** `v104-x05`.
 
 ## Waves
 
@@ -2100,7 +2104,7 @@ Pending: 4. Done: 39 (`v90-x13`; `v51-x96`, with `v50-b01`, D-023; `v50-x30`, D-
 
 ### W8 — Sessions, resume, and dashboard
 
-Pending: 9. Done: 93 (`v102-x09`; `v101-x10`; `v99-f06`, D-391; `v95-x07`; `v95-x05`; `v91-x05`; `v91-f05`; `v91-f02`; `v90-x18`; `v90-x15`; `v90-x14`; `v90-x12`; `v90-x10`; `v90-x05`; `v90-f04`; `v90-f03`; `v89-f01`; `v88-x58`; `v88-x54`; `v88-x53`; `v88-x52`; `v88-x51`; `v88-x45`; `v88-x43`; `v88-x41`; `v88-x39`; `v88-x38`; `v88-x25`; `v88-x15`; `v88-x07`; `v88-x05`; `v88-x01`; `v88-f01`; `v87-x19`; `v87-x10`, D-308; `v86-x46`, D-273; `v86-x29`, D-271; `v86-x28`, D-270; `v86-x18`; `v86-x03`; `v86-x02`, D-268; `v51-f11`, D-096; `v51-f17`, D-097; `v51-x10`, D-098; `v51-x22`, D-099; `v51-x24`, D-100; `v51-x36`, D-101; `v51-x49`, D-102; `v51-x54`, D-103; `v51-x97`, D-104; `v51-x108`, D-105; `v59-f01`, D-106; `v60-x02`, D-107; `v61-f02`, D-108; `v61-x01`, D-109; `v62-x02`, D-110; `v64-f03`, D-111; `v65-f01`, D-112; `v66-x01`, D-113; `v69-f01`, D-115; `v69-f02`, D-116; `v73-f06`, D-118; `v74-x04`, D-119; `v74-x22`, D-120; `v74-x23`, D-121; `v75-x04`, D-122; `v77-x05`, D-123). Already: 17 (`v104-x03`, D-450; `v89-x04`, D-336; `v86-x45`, D-272; `v68-x02`, D-114; `v72-x04`, D-117; `v85-f02`, `v85-x08`, D-245). Deferred: 7 (`v115-f01`; `v116-f01`; `v92-x03`, D-346; `v89-x15`, D-332; `v87-x15`, D-309; `v86-x26`, D-269; `v81-x19`, D-228). Look first: `/resume`, dashboard, and session list in `xai-grok-pager` and `xai-grok-shell` session storage. Title matching grows across 1.0.59, 1.0.60, 1.0.61, 1.0.65, and 1.0.69. Implement the latest rule: exact id, then separator-insensitive title, then fuzzy words, other folders included, current folder first. The usage credit bar shortens so the percentage stays on the row, and a billing URL wraps instead of being cut off (`v80-x05`). Resume-picker errors already use a few sentence shapes, and the note does not name the wording to converge on (`v81-x19`, D-228). An empty session list says "No sessions in this directory", an empty directory listing says "No subfolders", and that line is clipped to the content width (`v81-x25`).
+Pending: 8. Done: 94 (`v104-x07`; `v102-x09`; `v101-x10`; `v99-f06`, D-391; `v95-x07`; `v95-x05`; `v91-x05`; `v91-f05`; `v91-f02`; `v90-x18`; `v90-x15`; `v90-x14`; `v90-x12`; `v90-x10`; `v90-x05`; `v90-f04`; `v90-f03`; `v89-f01`; `v88-x58`; `v88-x54`; `v88-x53`; `v88-x52`; `v88-x51`; `v88-x45`; `v88-x43`; `v88-x41`; `v88-x39`; `v88-x38`; `v88-x25`; `v88-x15`; `v88-x07`; `v88-x05`; `v88-x01`; `v88-f01`; `v87-x19`; `v87-x10`, D-308; `v86-x46`, D-273; `v86-x29`, D-271; `v86-x28`, D-270; `v86-x18`; `v86-x03`; `v86-x02`, D-268; `v51-f11`, D-096; `v51-f17`, D-097; `v51-x10`, D-098; `v51-x22`, D-099; `v51-x24`, D-100; `v51-x36`, D-101; `v51-x49`, D-102; `v51-x54`, D-103; `v51-x97`, D-104; `v51-x108`, D-105; `v59-f01`, D-106; `v60-x02`, D-107; `v61-f02`, D-108; `v61-x01`, D-109; `v62-x02`, D-110; `v64-f03`, D-111; `v65-f01`, D-112; `v66-x01`, D-113; `v69-f01`, D-115; `v69-f02`, D-116; `v73-f06`, D-118; `v74-x04`, D-119; `v74-x22`, D-120; `v74-x23`, D-121; `v75-x04`, D-122; `v77-x05`, D-123). Already: 17 (`v104-x03`, D-450; `v89-x04`, D-336; `v86-x45`, D-272; `v68-x02`, D-114; `v72-x04`, D-117; `v85-f02`, `v85-x08`, D-245). Deferred: 7 (`v115-f01`; `v116-f01`; `v92-x03`, D-346; `v89-x15`, D-332; `v87-x15`, D-309; `v86-x26`, D-269; `v81-x19`, D-228). Look first: `/resume`, dashboard, and session list in `xai-grok-pager` and `xai-grok-shell` session storage. Title matching grows across 1.0.59, 1.0.60, 1.0.61, 1.0.65, and 1.0.69. Implement the latest rule: exact id, then separator-insensitive title, then fuzzy words, other folders included, current folder first. The usage credit bar shortens so the percentage stays on the row, and a billing URL wraps instead of being cut off (`v80-x05`). Resume-picker errors already use a few sentence shapes, and the note does not name the wording to converge on (`v81-x19`, D-228). An empty session list says "No sessions in this directory", an empty directory listing says "No subfolders", and that line is clipped to the content width (`v81-x25`).
 
 ### W9 — Prompt, mentions, and keyboard
 
@@ -3364,7 +3368,7 @@ id | status | wave | kind | flag | covered | note
 - v101-x10 | done | W8 | Bug Fixes |  |  | **On the dashboard, `+ N more`** shows the next 8 rows. When every row is visible, the line reads `show fewer`.
 - v102-x09 | done | W8 | Bug Fixes |  |  | **Closing the session picker in Grok Build 2.0** stops its search, so the next search is not held up by the closed one.
 - v104-x03 | already | W8 | Bug Fixes |  |  | **Prompts queued behind a running turn in Grok Build 2.0** show again after the session list has stopped updating.
-- v104-x07 | pending | W8 | Bug Fixes |  |  | **Session list** in Grok Build 2.0 puts an unopened `--fork-session` copy after its source, and `--continue` opens the source.
+- v104-x07 | done | W8 | Bug Fixes |  |  | **Session list** in Grok Build 2.0 puts an unopened `--fork-session` copy after its source, and `--continue` opens the source.
 - v105-x01 | pending | W8 | Bug Fixes |  |  | **Clicking** beside text on the question card or dashboard peek no longer copies stray characters.
 - v107-x07 | pending | W8 | Bug Fixes |  |  | **In Grok Build 2.0**, the session list and search show a renamed session under its new title at once.
 - v108-x04 | pending | W8 | Bug Fixes |  |  | **`/fork` and `--fork-session`** open the new session in the same mode as the source.
