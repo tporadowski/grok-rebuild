@@ -629,50 +629,6 @@ impl ExecuteToolCallBlock {
 
         BlockOutput { lines }
     }
-
-    /// One wrapped line per openable link in the command's displayed output.
-    ///
-    /// A link already painted on the header is left there. Error text is not command output.
-    fn push_collapsed_output_links(
-        &self,
-        lines: &mut Vec<BlockLine>,
-        theme: &Theme,
-        width: usize,
-    ) {
-        let Some(output) = self.output.as_deref().filter(|output| !output.is_empty()) else {
-            return;
-        };
-        let plain = crate::render::terminal_output::render_terminal_plain(output);
-        if plain.is_empty() {
-            return;
-        }
-        let header_text = visible_block_lines_text(lines);
-        let header_links = crate::render::osc8::plain_openable_links(&header_text);
-        for link in crate::render::osc8::plain_openable_links(&plain) {
-            if header_links.contains(&link) {
-                continue;
-            }
-            push_wrapped_header(
-                lines,
-                Line::from(Span::styled(link, theme.primary())),
-                width,
-                0,
-                0,
-            );
-        }
-    }
-}
-
-/// Plain text of painted block lines, one logical line per row.
-fn visible_block_lines_text(lines: &[BlockLine]) -> String {
-    let mut out = String::new();
-    for (index, line) in lines.iter().enumerate() {
-        if index > 0 {
-            out.push('\n');
-        }
-        crate::scrollback::types::line_plain_text_into(&line.content, &mut out);
-    }
-    out
 }
 
 /// Label verb for a shell command: present while it runs, past when it has finished, cancelled when the turn closed it unanswered.
@@ -745,8 +701,6 @@ impl BlockContent for ExecuteToolCallBlock {
                     self.cancelled,
                     ctx.is_running,
                 );
-                // The body stays hidden. Each openable link from that body is its own line so it can be copied or opened.
-                self.push_collapsed_output_links(&mut lines, &theme, content_width);
                 BlockOutput { lines }
             }
             DisplayMode::Truncated => self.render_with_truncation(
@@ -989,135 +943,16 @@ mod tests {
         }
     }
 
-    /// Collapsed rows list links the command printed. The surrounding output stays hidden.
-    #[test]
-    fn collapsed_row_shows_output_links() {
-        for style in [ExecuteHeaderStyle::Shell, ExecuteHeaderStyle::Label] {
-            let block = ExecuteToolCallBlock::new("echo test").with_output(
-                "See https://example.com and https://example.com\nthen https://other.example/a\n",
-            );
-            let joined = collapsed_lines(&block, style).join("\n");
-            assert_eq!(
-                joined.matches("https://example.com").count(),
-                1,
-                "{style:?} lists a repeated output URL once: {joined}"
-            );
-            assert!(
-                joined.contains("https://other.example/a"),
-                "{style:?} keeps later links: {joined}"
-            );
-            let first = joined.find("https://example.com").expect("first url");
-            let second = joined.find("https://other.example/a").expect("second url");
-            assert!(first < second, "{style:?} keeps first-seen order: {joined}");
-            assert!(
-                !joined.contains("See ") && !joined.contains("then "),
-                "{style:?} leaves the surrounding output hidden: {joined}"
-            );
-
-            let curl = ExecuteToolCallBlock::new("curl https://example.com/status").with_output(
-                "body https://example.com/status\nhttps://fresh.example/new\n",
-            );
-            let curl_joined = collapsed_lines(&curl, style).join("\n");
-            assert_eq!(
-                curl_joined.matches("https://example.com/status").count(),
-                1,
-                "{style:?} a header URL stays on the header: {curl_joined}"
-            );
-            assert!(
-                curl_joined.contains("https://fresh.example/new"),
-                "{style:?} still lists an output URL the header does not have: {curl_joined}"
-            );
-            assert!(
-                !curl_joined.contains("body "),
-                "{style:?} leaves output prose hidden: {curl_joined}"
-            );
-
-            let described = ExecuteToolCallBlock::new("curl https://hidden.example/x")
-                .with_description("Fetch status")
-                .with_output("see https://shown.example/y\n");
-            let described_joined = collapsed_lines(&described, style).join("\n");
-            assert!(
-                described_joined.contains("https://shown.example/y"),
-                "{style:?} shows the output link under a description title: {described_joined}"
-            );
-            assert!(
-                !described_joined.contains("curl https://hidden.example/x"),
-                "{style:?} a finished description row still hides the command: {described_joined}"
-            );
-
-            let paths = ExecuteToolCallBlock::new("ls /tmp/proj").with_output(
-                "/var/log/syslog\nfile:///tmp/proj/note.txt\nmail ada@example.com now\n",
-            );
-            let path_joined = collapsed_lines(&paths, style).join("\n");
-            assert!(
-                !path_joined.contains("/var/log/syslog"),
-                "{style:?} a bare path in the output stays hidden: {path_joined}"
-            );
-            assert!(
-                path_joined.contains("file:///tmp/proj/note.txt"),
-                "{style:?} a local file URL is listed: {path_joined}"
-            );
-            assert!(
-                path_joined.contains("ada@example.com"),
-                "{style:?} an email the command printed is listed: {path_joined}"
-            );
-            assert!(
-                !path_joined.contains("mail ") && !path_joined.contains(" now"),
-                "{style:?} email prose stays hidden: {path_joined}"
-            );
-
-            let colored = ExecuteToolCallBlock::new("echo test")
-                .with_output("\u{1b}[32mhttps://colored.example/a\u{1b}[0m\n");
-            let colored_joined = collapsed_lines(&colored, style).join("\n");
-            assert!(
-                colored_joined.contains("https://colored.example/a"),
-                "{style:?} a colored URL is the text the terminal showed: {colored_joined}"
-            );
-            assert!(
-                !colored_joined.contains("[32m"),
-                "{style:?} escape codes stay out of the link line: {colored_joined}"
-            );
-
-            let failed = ExecuteToolCallBlock::new("false")
-                .with_error("boom https://error.example/x");
-            let failed_joined = collapsed_lines(&failed, style).join("\n");
-            assert!(
-                !failed_joined.contains("https://error.example/x"),
-                "{style:?} an error URL is not command output: {failed_joined}"
-            );
-        }
-
-        let block = ExecuteToolCallBlock::new("echo test")
-            .with_output("See https://example.com for the page\n");
-        for mode in [DisplayMode::Truncated, DisplayMode::Expanded] {
-            let joined = rendered_lines(&block, ExecuteHeaderStyle::Shell, mode, 80)
-                .lines
-                .iter()
-                .map(|line| line_text(&line.content))
-                .collect::<Vec<_>>()
-                .join("\n");
-            assert!(
-                joined.contains("See https://example.com for the page"),
-                "{mode:?} still paints the output body: {joined}"
-            );
-            assert_eq!(
-                joined.matches("https://example.com").count(),
-                1,
-                "{mode:?} does not add a separate link line: {joined}"
-            );
-        }
+    fn joined_text(output: &BlockOutput) -> String {
+        output
+            .lines
+            .iter()
+            .map(|line| line_text(&line.content))
+            .collect::<Vec<_>>()
+            .join("\n")
     }
 
-    #[test]
-    fn collapsed_output_link_wraps_and_stays_one_address() {
-        const URL: &str = "https://example.com/some/very/long/path?key=value";
-        let block = ExecuteToolCallBlock::new("echo test").with_output(format!("See {URL}\n"));
-        let output = rendered_lines(&block, ExecuteHeaderStyle::Shell, DisplayMode::Collapsed, 24);
-        assert!(
-            output.lines.len() >= 3,
-            "a narrow collapsed row wraps the output URL, got {}",
-            output.lines.len()
-        );
+    fn fill_overlay(output: &BlockOutput) -> crate::render::osc8::LinkOverlay {
         let mut overlay = crate::render::osc8::LinkOverlay::new();
         crate::render::osc8::scan_lines_for_url_overlays_indented(
             output.lines.iter().enumerate().map(|(index, line)| {
@@ -1132,10 +967,253 @@ mod tests {
             &[],
             &mut overlay,
         );
+        overlay
+    }
+
+    fn overlay_has_url(output: &BlockOutput, url: &str) -> bool {
+        fill_overlay(output).links().iter().any(|link| {
+            crate::render::osc8::resolve_link_target(&link.target)
+                .and_then(|resolved| resolved.osc8_url)
+                .is_some_and(|found| &*found == url)
+        })
+    }
+
+    fn overlay_opens_file_named(output: &BlockOutput, name: &str) -> bool {
+        fill_overlay(output).links().iter().any(|link| {
+            crate::render::osc8::resolve_link_target(&link.target)
+                .and_then(|resolved| resolved.open_target)
+                .is_some_and(|target| {
+                    matches!(
+                        target,
+                        crate::render::osc8::LinkTarget::File(path) if path.ends_with(name)
+                    )
+                })
+        })
+    }
+
+    /// A collapsed shell command hides output links. Opening it paints them for copy and open.
+    #[test]
+    fn collapsed_row_hides_output_links_until_the_command_is_open() {
+        for style in [ExecuteHeaderStyle::Shell, ExecuteHeaderStyle::Label] {
+            let block = ExecuteToolCallBlock::new("echo test").with_output(
+                "See https://example.com and https://example.com\nthen https://other.example/a\n",
+            );
+            let collapsed = rendered_lines(&block, style, DisplayMode::Collapsed, 80);
+            let collapsed_text = joined_text(&collapsed);
+            assert_eq!(
+                collapsed.lines.len(),
+                1,
+                "{style:?} collapsed row is the header only: {collapsed_text}"
+            );
+            assert!(
+                !collapsed_text.contains("https://example.com")
+                    && !collapsed_text.contains("https://other.example/a")
+                    && !collapsed_text.contains("See ")
+                    && !collapsed_text.contains("then "),
+                "{style:?} collapsed row hides the output: {collapsed_text}"
+            );
+            assert!(
+                !overlay_has_url(&collapsed, "https://example.com")
+                    && !overlay_has_url(&collapsed, "https://other.example/a"),
+                "{style:?} collapsed row has no output link to copy"
+            );
+            for mode in [DisplayMode::Truncated, DisplayMode::Expanded] {
+                let opened = rendered_lines(&block, style, mode, 80);
+                let opened_text = joined_text(&opened);
+                assert!(
+                    opened_text.contains("See https://example.com and https://example.com"),
+                    "{style:?} {mode:?} paints the first output line: {opened_text}"
+                );
+                assert!(
+                    opened_text.contains("then https://other.example/a"),
+                    "{style:?} {mode:?} paints the later output line: {opened_text}"
+                );
+                assert_eq!(
+                    opened_text.matches("https://example.com").count(),
+                    2,
+                    "{style:?} {mode:?} paints the repeated URL in the body: {opened_text}"
+                );
+                assert!(
+                    overlay_has_url(&opened, "https://example.com")
+                        && overlay_has_url(&opened, "https://other.example/a"),
+                    "{style:?} {mode:?} overlay resolves each output URL"
+                );
+            }
+
+            let curl = ExecuteToolCallBlock::new("curl https://example.com/status")
+                .with_output("body https://example.com/status\nhttps://fresh.example/new\n");
+            let curl_collapsed = rendered_lines(&curl, style, DisplayMode::Collapsed, 80);
+            let curl_text = joined_text(&curl_collapsed);
+            assert_eq!(
+                curl_text.matches("https://example.com/status").count(),
+                1,
+                "{style:?} a header URL stays on the header: {curl_text}"
+            );
+            assert!(
+                overlay_has_url(&curl_collapsed, "https://example.com/status"),
+                "{style:?} the header URL stays openable: {curl_text}"
+            );
+            assert!(
+                !curl_text.contains("https://fresh.example/new") && !curl_text.contains("body "),
+                "{style:?} collapsed row hides the output URL and its prose: {curl_text}"
+            );
+            assert!(
+                !overlay_has_url(&curl_collapsed, "https://fresh.example/new"),
+                "{style:?} the output URL is not its own collapsed row"
+            );
+            for mode in [DisplayMode::Truncated, DisplayMode::Expanded] {
+                let opened = rendered_lines(&curl, style, mode, 80);
+                let opened_text = joined_text(&opened);
+                assert!(
+                    opened_text.contains("body https://example.com/status"),
+                    "{style:?} {mode:?} paints the output that repeats the header URL: {opened_text}"
+                );
+                assert!(
+                    opened_text.contains("https://fresh.example/new"),
+                    "{style:?} {mode:?} paints the output URL: {opened_text}"
+                );
+                assert!(
+                    overlay_has_url(&opened, "https://fresh.example/new"),
+                    "{style:?} {mode:?} overlay resolves the output URL"
+                );
+            }
+
+            let described = ExecuteToolCallBlock::new("curl https://hidden.example/x")
+                .with_description("Fetch status")
+                .with_output("see https://shown.example/y\n");
+            let described_collapsed = rendered_lines(&described, style, DisplayMode::Collapsed, 80);
+            let described_text = joined_text(&described_collapsed);
+            assert!(
+                !described_text.contains("https://shown.example/y")
+                    && !described_text.contains("curl https://hidden.example/x")
+                    && !described_text.contains("see "),
+                "{style:?} a collapsed description row is the title: {described_text}"
+            );
+            assert!(
+                !overlay_has_url(&described_collapsed, "https://shown.example/y"),
+                "{style:?} the output link stays off the collapsed title"
+            );
+            let described_open = rendered_lines(&described, style, DisplayMode::Expanded, 80);
+            let described_open_text = joined_text(&described_open);
+            assert!(
+                described_open_text.contains("see https://shown.example/y"),
+                "{style:?} opening the command paints the output link: {described_open_text}"
+            );
+            assert!(
+                overlay_has_url(&described_open, "https://shown.example/y"),
+                "{style:?} the opened output link can be copied"
+            );
+
+            let paths = ExecuteToolCallBlock::new("ls /tmp/proj").with_output(
+                "/var/log/syslog\nfile:///tmp/proj/note.txt\nmail ada@example.com now\n",
+            );
+            let path_collapsed = rendered_lines(&paths, style, DisplayMode::Collapsed, 80);
+            let path_text = joined_text(&path_collapsed);
+            assert!(
+                !path_text.contains("/var/log/syslog")
+                    && !path_text.contains("file:///tmp/proj/note.txt")
+                    && !path_text.contains("ada@example.com")
+                    && !path_text.contains("mail ")
+                    && !path_text.contains(" now"),
+                "{style:?} collapsed row hides paths, the file URL, and the email: {path_text}"
+            );
+            let path_open = rendered_lines(&paths, style, DisplayMode::Expanded, 80);
+            let path_open_text = joined_text(&path_open);
+            assert!(
+                path_open_text.contains("/var/log/syslog")
+                    && path_open_text.contains("file:///tmp/proj/note.txt")
+                    && path_open_text.contains("mail ada@example.com now"),
+                "{style:?} opening the command paints the listing: {path_open_text}"
+            );
+            assert!(
+                overlay_opens_file_named(&path_open, "note.txt"),
+                "{style:?} the opened file URL can be opened"
+            );
+            assert!(
+                overlay_has_url(&path_open, "mailto:ada@example.com"),
+                "{style:?} the opened email can be opened"
+            );
+
+            let colored = ExecuteToolCallBlock::new("echo test")
+                .with_output("\u{1b}[32mhttps://colored.example/a\u{1b}[0m\n");
+            let colored_collapsed = rendered_lines(&colored, style, DisplayMode::Collapsed, 80);
+            assert!(
+                !joined_text(&colored_collapsed).contains("https://colored.example/a"),
+                "{style:?} collapsed row hides the colored URL"
+            );
+            let colored_open = rendered_lines(&colored, style, DisplayMode::Expanded, 80);
+            let colored_text = joined_text(&colored_open);
+            assert!(
+                colored_text.contains("https://colored.example/a"),
+                "{style:?} opening the command paints the colored URL: {colored_text}"
+            );
+            assert!(
+                !colored_text.contains("[32m") && !colored_text.contains('\u{1b}'),
+                "{style:?} escape codes stay out of the opened output: {colored_text:?}"
+            );
+            assert!(
+                overlay_has_url(&colored_open, "https://colored.example/a"),
+                "{style:?} the opened colored URL can be copied"
+            );
+
+            let failed =
+                ExecuteToolCallBlock::new("false").with_error("boom https://error.example/x");
+            let failed_collapsed = rendered_lines(&failed, style, DisplayMode::Collapsed, 80);
+            let failed_text = joined_text(&failed_collapsed);
+            assert!(
+                !failed_text.contains("https://error.example/x"),
+                "{style:?} a collapsed error stays off the header: {failed_text}"
+            );
+            assert!(
+                !overlay_has_url(&failed_collapsed, "https://error.example/x"),
+                "{style:?} the error URL is not a collapsed link"
+            );
+            for mode in [DisplayMode::Truncated, DisplayMode::Expanded] {
+                let opened = rendered_lines(&failed, style, mode, 80);
+                let opened_text = joined_text(&opened);
+                assert!(
+                    opened_text.contains("boom https://error.example/x"),
+                    "{style:?} {mode:?} paints the error: {opened_text}"
+                );
+                assert!(
+                    overlay_has_url(&opened, "https://error.example/x"),
+                    "{style:?} {mode:?} the error URL can be opened"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn opened_output_link_wraps_and_stays_one_address() {
+        const URL: &str = "https://example.com/some/very/long/path?key=value";
+        let block = ExecuteToolCallBlock::new("echo test").with_output(format!("See {URL}\n"));
+        let collapsed = rendered_lines(
+            &block,
+            ExecuteHeaderStyle::Shell,
+            DisplayMode::Collapsed,
+            24,
+        );
+        let collapsed_text = joined_text(&collapsed);
+        assert_eq!(
+            collapsed.lines.len(),
+            1,
+            "a narrow collapsed row is the header, got {collapsed_text}"
+        );
+        assert!(
+            !collapsed_text.contains("example.com"),
+            "the collapsed header leaves the output URL off the row: {collapsed_text}"
+        );
+        let output = rendered_lines(&block, ExecuteHeaderStyle::Shell, DisplayMode::Expanded, 24);
+        let opened_text = joined_text(&output);
+        assert!(
+            opened_text.contains("See"),
+            "opening the command paints the output: {opened_text}"
+        );
+        let overlay = fill_overlay(&output);
         let links = overlay.links();
         assert!(
             links.len() >= 2,
-            "the wrapped URL links on every row, got {}",
+            "the wrapped output URL links on every row, got {} from {opened_text:?}",
             links.len()
         );
         for link in links {
