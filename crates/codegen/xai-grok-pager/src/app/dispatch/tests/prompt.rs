@@ -3914,6 +3914,184 @@ fn compact_behind_a_running_compaction_still_queues() {
     assert_eq!(rows, vec![("/compact", QueueEntryKind::Command)]);
 }
 
+/// `TurnCompleted` for the running prompt. The driver stays in the turn until `PromptResponse`.
+fn deliver_turn_completed(app: &mut AppView, prompt_id: &str) {
+    use xai_acp_lib::AcpClientMessage;
+    use xai_grok_shell::extensions::notification::{SessionNotification, SessionUpdate};
+
+    let payload = SessionNotification {
+        session_id: acp::SessionId::new("test-session"),
+        update: SessionUpdate::TurnCompleted {
+            prompt_id: prompt_id.to_string(),
+            stop_reason: "end_turn".into(),
+            agent_result: Some("done".into()),
+            error_kind: None,
+            usage: None,
+            elapsed_ms: None,
+        },
+        meta: Some(serde_json::json!({ "isReplay": false })),
+    };
+    let (response_tx, _rx) = tokio::sync::oneshot::channel();
+    crate::app::acp_handler::handle(
+        AcpClientMessage::ExtNotification(xai_acp_lib::AcpArgs {
+            request: acp::ExtNotification::new(
+                "x.ai/session/update",
+                std::sync::Arc::from(serde_json::value::to_raw_value(&payload).unwrap()),
+            ),
+            response_tx,
+        }),
+        app,
+    );
+}
+
+fn end_turn_prompt_response(id: AgentId, prompt_id: &str) -> Action {
+    Action::TaskComplete(TaskResult::PromptResponse {
+        agent_id: id,
+        result: Ok(acp::PromptResponse::new(acp::StopReason::EndTurn).meta(
+            serde_json::json!({ "promptId": prompt_id })
+                .as_object()
+                .cloned(),
+        )),
+        http_status: None,
+        prompt_id: Some(prompt_id.to_string()),
+    })
+}
+
+fn assert_second_compact_stays(app: &AppView, id: AgentId, refused: &[Effect]) {
+    use crate::app::agent::QueueEntryKind;
+
+    assert!(
+        refused.is_empty(),
+        "the second compact must not enqueue or start, got {refused:?}"
+    );
+    let agent = agent_ref(app, id);
+    assert_eq!(agent.prompt.text(), "/compact");
+    assert_eq!(
+        agent.toast.as_ref().map(|(text, _)| text.as_str()),
+        Some(super::super::prompt::COMPACT_ALREADY_QUEUED_NOTICE)
+    );
+    let rows: Vec<(&str, QueueEntryKind)> = agent
+        .session
+        .pending_prompts
+        .iter()
+        .map(|row| (row.text.as_str(), row.kind))
+        .collect();
+    assert_eq!(rows, vec![("/compact", QueueEntryKind::Command)]);
+    assert!(!agent.session.state.is_compact_running());
+}
+
+/// The first `/compact` is still waiting after the turn has ended. The next one stays in the composer.
+#[test]
+fn second_compact_after_the_turn_ends_returns_to_the_composer() {
+    let mut app = test_app_with_agent();
+    let id = AgentId(0);
+    dispatch(Action::SendPrompt("running".into()), &mut app);
+    let prompt_id = agent_ref(&app, id)
+        .session
+        .current_prompt_id
+        .clone()
+        .expect("the sent prompt starts a turn");
+
+    let queued = submit_typed_line(&mut app, id, "/compact");
+    assert!(
+        queued
+            .iter()
+            .all(|effect| !matches!(effect, Effect::Compact { .. })),
+        "the first compact waits behind the running turn, got {queued:?}"
+    );
+    let history_len = agent_ref(&app, id).session.prompt_history.len();
+
+    deliver_turn_completed(&mut app, &prompt_id);
+    let agent = agent_ref(&app, id);
+    assert!(
+        agent.session.state.is_turn_running(),
+        "the driver stays in the turn until PromptResponse"
+    );
+    assert_eq!(
+        agent
+            .pending_turn_end_reconcile
+            .as_ref()
+            .map(|pending| pending.prompt_id.as_str()),
+        Some(prompt_id.as_str())
+    );
+    assert_eq!(agent.session.pending_prompts.len(), 1);
+
+    let refused = submit_typed_line(&mut app, id, "/compact");
+    assert_second_compact_stays(&app, id, &refused);
+    assert_eq!(
+        agent_ref(&app, id).session.prompt_history.len(),
+        history_len
+    );
+
+    // The server still owns the next turn, so ending this one leaves the compact waiting.
+    app.agents
+        .get_mut(&id)
+        .unwrap()
+        .shared_queue
+        .push(crate::app::prompt_queue::QueueEntryWire {
+            id: "server-next".into(),
+            version: 1,
+            owner: None,
+            last_editor: None,
+            kind: "prompt".into(),
+            text: "next".into(),
+            position: 0,
+            combined_texts: None,
+        });
+    app.agents.get_mut(&id).unwrap().prompt.set_text("");
+    let ended = dispatch(end_turn_prompt_response(id, &prompt_id), &mut app);
+    assert!(
+        ended
+            .iter()
+            .all(|effect| !matches!(effect, Effect::Compact { .. })),
+        "a server-owned next turn must not start the waiting compact, got {ended:?}"
+    );
+    let agent = agent_ref(&app, id);
+    assert!(
+        agent.session.state.is_idle(),
+        "PromptResponse ends the turn, got {:?}",
+        agent.session.state
+    );
+    assert!(agent.pending_turn_end_reconcile.is_none());
+    assert_eq!(agent.session.pending_prompts.len(), 1);
+
+    let refused = submit_typed_line(&mut app, id, "/compact");
+    assert_second_compact_stays(&app, id, &refused);
+    assert_eq!(
+        agent_ref(&app, id).session.prompt_history.len(),
+        history_len
+    );
+}
+
+/// Minimal mode has no toast, so the same post-turn refusal is a scrollback line.
+#[test]
+fn second_compact_after_the_turn_ends_is_a_scrollback_line_in_minimal_mode() {
+    let mut app = test_app_with_agent();
+    let id = AgentId(0);
+    app.screen_mode = crate::app::ScreenMode::Minimal;
+    dispatch(Action::SendPrompt("running".into()), &mut app);
+    let prompt_id = agent_ref(&app, id)
+        .session
+        .current_prompt_id
+        .clone()
+        .expect("the sent prompt starts a turn");
+    let _ = submit_typed_line(&mut app, id, "/compact");
+
+    deliver_turn_completed(&mut app, &prompt_id);
+    let refused = submit_typed_line(&mut app, id, "/compact");
+
+    assert!(refused.is_empty(), "got {refused:?}");
+    let agent = agent_ref(&app, id);
+    assert!(agent.toast.is_none());
+    assert_eq!(agent.prompt.text(), "/compact");
+    assert_eq!(
+        last_system_text(&app, id),
+        super::super::prompt::COMPACT_ALREADY_QUEUED_NOTICE
+    );
+    assert_eq!(agent.session.pending_prompts.len(), 1);
+    assert!(agent.session.state.is_turn_running());
+}
+
 #[test]
 fn edit_prompt_direct_route_preserves_nonempty_draft_and_elements() {
     let mut app = test_app_with_agent();
