@@ -3234,6 +3234,206 @@ fn roster_loaded_clears_dashboard_sessions_loading() {
     assert!(!app.dashboard_sessions_loading);
     assert_eq!(app.leader_roster.len(), 1);
 }
+
+/// Prompts queued behind a running turn stay on the queue pane after the session list stops.
+/// The list settles through a roster broadcast, `RosterLoaded`, `DashboardSessionsLoaded`, and the resume picker.
+#[test]
+fn queued_prompts_show_after_the_session_list_stops_updating() {
+    use crate::views::modal::ActiveModal;
+    use crate::views::session_picker_surface::SessionPickerHost;
+
+    fn deliver(app: &mut AppView, method: &str, params: &impl serde::Serialize) {
+        let (response_tx, _rx) = tokio::sync::oneshot::channel();
+        crate::app::acp_handler::handle(
+            xai_acp_lib::AcpClientMessage::ExtNotification(xai_acp_lib::AcpArgs {
+                request: xai_grok_test_support::acp_fixtures::ext_notification(method, params),
+                response_tx,
+            }),
+            app,
+        );
+    }
+
+    let mut app = test_app_with_agent();
+    {
+        let agent = test_agent_mut(&mut app, AgentId(0));
+        agent.session.current_prompt_id = Some("running".to_string());
+        agent.session.state = crate::app::agent::AgentState::TurnRunning;
+    }
+    app.leader_mode = true;
+    app.dashboard_sessions_loading = true;
+
+    let queued = crate::app::prompt_queue::QueueChanged {
+        session_id: "test-session".to_string(),
+        entries: vec![crate::app::prompt_queue::QueueEntryWire {
+            id: "queued".to_string(),
+            version: 1,
+            owner: None,
+            last_editor: None,
+            kind: "prompt".to_string(),
+            text: "follow up later".to_string(),
+            combined_texts: None,
+            position: 0,
+        }],
+        running_prompt_id: Some("running".to_string()),
+        running_text: Some("the running turn".to_string()),
+        running_kind: Some("prompt".to_string()),
+        running_combined_texts: None,
+    };
+    deliver(&mut app, "x.ai/queue/changed", &queued);
+    {
+        let agent = test_agent(&app, AgentId(0));
+        assert!(
+            agent
+                .shared_queue
+                .iter()
+                .any(|row| row.id == "queued" && row.text == "follow up later"),
+            "the queue broadcast must land on the running session"
+        );
+    }
+    enqueue_local(&mut app, AgentId(0), "local follow up");
+
+    let roster = serde_json::json!({
+        "upserted": [{
+            "sessionId": "test-session",
+            "title": "Working agent",
+            "cwd": "/repo",
+            "activity": "working",
+            "resident": true,
+            "lastChangeUnixMs": 2,
+            "origin": {"kind": "local"}
+        }],
+        "removed": []
+    });
+    deliver(&mut app, "x.ai/sessions/changed", &roster);
+    assert!(
+        app.dashboard_sessions_loading,
+        "a roster upsert is not the list finishing"
+    );
+    assert!(
+        app.leader_roster
+            .iter()
+            .any(|entry| entry.session_id == "test-session")
+    );
+    {
+        let agent = test_agent(&app, AgentId(0));
+        assert!(
+            agent
+                .shared_queue
+                .iter()
+                .any(|row| row.text == "follow up later")
+        );
+    }
+
+    let _ = dispatch(
+        Action::TaskComplete(TaskResult::RosterLoaded {
+            sessions: vec![idle_roster_entry("test-session", "Working agent")],
+        }),
+        &mut app,
+    );
+    assert!(!app.dashboard_sessions_loading);
+
+    app.leader_mode = false;
+    app.dashboard_sessions_loading = true;
+    let _ = dispatch(
+        Action::TaskComplete(TaskResult::DashboardSessionsLoaded {
+            sessions: vec![idle_roster_entry("disk-only", "On disk")],
+        }),
+        &mut app,
+    );
+    assert!(!app.dashboard_sessions_loading);
+
+    let effects = dispatch(Action::ShowSessionPicker(None), &mut app);
+    let [
+        Effect::FetchSessionList {
+            host: SessionPickerHost::AgentModal,
+            generation,
+            seq,
+            ..
+        },
+    ] = effects.as_slice()
+    else {
+        panic!("expected one modal session-list fetch, got {effects:?}");
+    };
+    assert_eq!(*generation, modal_picker_generation(&app));
+    let generation = *generation;
+    let seq = *seq;
+    {
+        let agent = test_agent(&app, AgentId(0));
+        assert!(matches!(
+            agent.active_modal,
+            Some(ActiveModal::SessionPicker { loading: true, .. })
+        ));
+    }
+    let _ = dispatch(
+        Action::TaskComplete(TaskResult::SessionListLoaded {
+            host: SessionPickerHost::AgentModal,
+            generation,
+            scope: xai_grok_shell::session::unified_list::ListScope::Cwd,
+            sessions: vec![make_picker_entry("test-session", "/repo")],
+            partial: None,
+            seq,
+            query: None,
+            cursor: None,
+            next_cursor: None,
+        }),
+        &mut app,
+    );
+    {
+        let agent = test_agent(&app, AgentId(0));
+        assert!(matches!(
+            agent.active_modal,
+            Some(ActiveModal::SessionPicker { loading: false, .. })
+        ));
+        assert!(
+            agent
+                .shared_queue
+                .iter()
+                .any(|row| row.id == "queued" && row.text == "follow up later"),
+            "settling the session list must keep the queued prompt"
+        );
+        assert!(
+            agent
+                .session
+                .pending_prompts
+                .iter()
+                .any(|prompt| prompt.text == "local follow up")
+        );
+    }
+
+    let agent = test_agent_mut(&mut app, AgentId(0));
+    agent.sync_queue_pane();
+    assert!(agent.queue.is_visible());
+    let area = ratatui::layout::Rect::new(0, 0, 80, 4);
+    let mut buf = ratatui::buffer::Buffer::empty(area);
+    agent.queue.render(
+        area,
+        &mut buf,
+        false,
+        &crate::appearance::LayoutConfig::default(),
+        None,
+        false,
+    );
+    let painted = (area.y..area.y.saturating_add(area.height))
+        .map(|y| {
+            (area.x..area.x.saturating_add(area.width))
+                .filter_map(|x| buf.cell((x, y)).map(|cell| cell.symbol().to_owned()))
+                .collect::<String>()
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        painted.contains("follow up later"),
+        "the server-queued prompt must paint after the list stops, got {painted:?}"
+    );
+    assert!(
+        painted.contains("local follow up"),
+        "the local queued prompt must paint after the list stops, got {painted:?}"
+    );
+    assert!(
+        !painted.contains("the running turn"),
+        "the running turn stays out of the queue pane, got {painted:?}"
+    );
+}
 #[test]
 fn roster_failed_clears_dashboard_sessions_loading() {
     let mut app = test_app();
