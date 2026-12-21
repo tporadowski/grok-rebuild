@@ -56,6 +56,10 @@ Never decompile the official `grok` binary and never paste recovered pseudocode 
 
 Append new entries as `D-019`, `D-020`, and so on. Do not renumber.
 
+### D-432 — Rewind moves past a steer under steers that vanished together
+
+`v102-x14`. `/rewind` opens the picker on the newest listed point. When that point's row is gone, the highlight moves to the nearest older point that still has a row. That older point can be a steer that is still on screen. When at least two newer listed points also have no row, those steers disappeared together, and the highlight moves past the steer under them to the next older point that still has a row. When that steer is the only row left, the highlight stays on the newest listed point. One vanished steer above a steer that is still there leaves the highlight on that steer. A newest steer that still has a row stays the highlight. The vanished points stay in the list.
+
 ### D-431 — A Windows start stops when the service cannot be read
 
 `v102-x12`. On Windows, a failed start of Grok Build 2.0 stops as soon as it cannot read the service, instead of waiting out the startup deadline. That read belongs to `gateway_bridge::local_workspace_supervisor::start_own`, the same starter as D-426. `start_own_local_workspace_if_needed` in `crates/codegen/xai-grok-shell/src/agent/mvp_agent/agent_ops.rs` is compiled only for `local-workspace` on Unix. `xai-grok-shell` leaves `local-workspace` off by default. The shell crate has no `mod gateway_bridge`. A search for the Windows service manager (`OpenSCManager`, `OpenService`, `QueryService`) and for a startup deadline found no such read. `parse_gateway_url` in `crates/codegen/xai-grok-shell-base/src/env.rs` keeps the process in local mode. The official 1.0.102 user guide does not describe this stop. A supervisor added so a missing service read can return before a deadline would invent the starter. The missing working folder when Node cannot be found stays `v103-x05`. The Node binary that cannot be run stays `v104-x06`.
@@ -1972,7 +1976,7 @@ Refresh these numbers at the end of a session.
 
 Catalog rows: 1287. Pending: 216. Skipped: 10. Done: 824. Already: 132. Deferred: 105.
 
-**Next:** `v102-x14`.
+**Next:** `v102-x09`.
 
 ## Waves
 
@@ -2929,7 +2933,7 @@ id | status | wave | kind | flag | covered | note
 - v102-x08 | already | W2 | Bug Fixes |  |  | **`/context` in Grok Build 2.0** no longer counts a prompt that an exit left unfinished.
 - v102-x11 | done | W2 | Bug Fixes |  |  | **A `/compact` during a turn in Grok Build 2.0** still shows its rows after a reconnect.
 - v102-x12 | deferred | W2 | Bug Fixes |  |  | **On Windows, a failed start of Grok Build 2.0** stops as soon as it cannot read the service, instead of waiting out the startup deadline.
-- v102-x14 | pending | W2 | Bug Fixes |  |  | **`/rewind` in Grok Build 2.0** no longer preselects a later steer when the steers above it disappear together.
+- v102-x14 | done | W2 | Bug Fixes |  |  | **`/rewind` in Grok Build 2.0** no longer preselects a later steer when the steers above it disappear together.
 - v103-x03 | pending | W2 | Bug Fixes |  |  | **Reading saved session details in Grok Build 2.0** no longer stalls the session when that read is slow.
 - v103-x04 | pending | W2 | Bug Fixes |  |  | **Opening a `/btw` answer as its own session in Grok Build 2.0** keeps images, attached files, and code citations from the source prompts.
 - v103-x05 | pending | W2 | Bug Fixes |  |  | **A failed start in Grok Build 2.0** names the missing working folder when that is why it cannot find Node.

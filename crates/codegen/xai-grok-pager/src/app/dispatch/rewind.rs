@@ -459,11 +459,45 @@ fn scrollback_has_prompt_index(scrollback: &ScrollbackState, prompt_index: usize
     })
 }
 
+fn scrollback_prompt_is_steer(scrollback: &ScrollbackState, prompt_index: usize) -> bool {
+    (0..scrollback.len()).any(|idx| {
+        scrollback.get(idx).is_some_and(|entry| {
+            matches!(
+                &entry.block,
+                RenderBlock::UserPrompt(block)
+                    if block.is_interjection && block.prompt_index == Some(prompt_index)
+            )
+        })
+    })
+}
+
+/// A steer still on screen, under at least two newer listed points that have no row.
+/// Those newer steers disappeared together, so the highlight does not start here.
+fn steer_under_vanished_run(
+    sorted: &[RewindPointInfo],
+    scrollback: &ScrollbackState,
+    index: usize,
+) -> bool {
+    let Some(point) = sorted.get(index) else {
+        return false;
+    };
+    if index < 2 || !scrollback_prompt_is_steer(scrollback, point.prompt_index) {
+        return false;
+    }
+    (0..index).all(|newer| {
+        sorted.get(newer).is_some_and(|candidate| {
+            !scrollback_has_prompt_index(scrollback, candidate.prompt_index)
+        })
+    })
+}
+
 /// Highlight for a newest-first picker.
 /// `/rewind` starts on the newest point. A listed point whose row is gone — its
 /// index lived on a steer that was removed — yields to the nearest older point
-/// that still has a row. A point that is still on screen stays put, and so does
-/// the newest point when the transcript has no prompt indices at all.
+/// that still has a row. A steer under two or more newer listed points that also
+/// have no row is not that highlight: those steers disappeared together, so the
+/// walk continues. A point that is still on screen stays put, including a newest
+/// steer, and so does the newest point when the transcript has no prompt indices.
 fn initial_picker_row(
     sorted: &[RewindPointInfo],
     desired: Option<usize>,
@@ -488,7 +522,10 @@ fn initial_picker_row(
         .iter()
         .enumerate()
         .skip(start + 1)
-        .find(|(_, point)| scrollback_has_prompt_index(scrollback, point.prompt_index))
+        .find(|(index, point)| {
+            scrollback_has_prompt_index(scrollback, point.prompt_index)
+                && !steer_under_vanished_run(sorted, scrollback, *index)
+        })
         .map(|(index, _)| index)
         .unwrap_or(start)
 }
