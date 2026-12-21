@@ -181,7 +181,6 @@ CHANNEL="enterprise"
 # direct GCS if it's unreachable. The probe doubles as the channel-pointer
 # fetch when no explicit TARGET was passed, so the happy path costs zero
 # extra HTTP requests.
-if [ -z "$TARGET" ]; then echo "Fetching latest ${CHANNEL} version..." >&2; fi
 probe_result=$(download_file "${BASE_URL_PRIMARY}/${CHANNEL}" 2>/dev/null) || true
 if [ -n "$probe_result" ]; then
     BASE_URL="$BASE_URL_PRIMARY"
@@ -204,12 +203,6 @@ fi
 if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9._]+)?$ ]]; then
     echo "Invalid version format: $version (expected X.Y.Z or X.Y.Z-suffix)" >&2
     exit 1
-fi
-
-if [ -n "$AUTH_SOURCE" ]; then
-    echo "Installing Grok $version ($platform, $AUTH_SOURCE)..." >&2
-else
-    echo "Installing Grok $version ($platform)..." >&2
 fi
 
 binary_path="$DOWNLOAD_DIR/grok-$platform"
@@ -257,12 +250,10 @@ if [ "$os" = "windows" ]; then
             fi
         fi
     done
-    echo "  Binary installed to $BIN_DIR/grok.exe and $BIN_DIR/agent.exe." >&2
 else
     chmod +x "$binary_path"
     ln -sf "$binary_path" "$BIN_DIR/grok"
     ln -sf "$binary_path" "$BIN_DIR/agent"
-    echo "  Binary linked to $BIN_DIR/grok and $BIN_DIR/agent." >&2
 fi
 
 # Generate shell completions (best-effort)
@@ -310,7 +301,6 @@ if [ -n "$GROK_DEPLOYMENT_KEY" ]; then
         echo "Error: GROK_PROXY_URL must be an https:// URL." >&2
         exit 1
     fi
-    echo "  Fetching deployment config..." >&2
     DEPLOY_RESPONSE=""
     AUTH_HEADER_FILE=$(mktemp 2>/dev/null) || AUTH_HEADER_FILE=""
     if [ -n "$AUTH_HEADER_FILE" ]; then
@@ -343,12 +333,6 @@ if [ -n "$GROK_DEPLOYMENT_KEY" ]; then
     fi
 fi
 
-if [ "$os" = "windows" ]; then
-    echo "Grok $version installed to $BIN_DIR/grok.exe" >&2
-else
-    echo "Grok $version installed to $BIN_DIR/grok" >&2
-fi
-
 # --- Ensure grok is on PATH ---
 
 path_has_dir() {
@@ -364,8 +348,6 @@ if [ "$os" != "windows" ] && ! path_has_dir "$BIN_DIR"; then
             ln -sf "$BIN_DIR/grok" "$candidate/grok"
             ln -sf "$BIN_DIR/agent" "$candidate/agent"
             SYMLINK_CREATED="$candidate"
-            echo "  Symlinked $candidate/grok -> $BIN_DIR/grok" >&2
-            echo "  Symlinked $candidate/agent -> $BIN_DIR/agent" >&2
             break
         fi
     done
@@ -441,16 +423,14 @@ export PATH="$HOME/.grok/bin:$PATH"
     fi
 
     printf '\n%s\n' "$new_block" >> "$config_file"
-    echo "  Updated $BIN_DIR in PATH in $config_file." >&2
 fi
 
-echo "" >&2
 if path_has_dir "$BIN_DIR" || [ -n "$SYMLINK_CREATED" ]; then
-    echo "Run 'grok' or 'agent' to get started!" >&2
+    echo "Grok $version installed. Run 'grok' or 'agent' to get started." >&2
 elif [ -n "$config_file" ]; then
-    echo "Restart your terminal, then run 'grok' or 'agent' to get started!" >&2
+    echo "Grok $version installed. Restart your terminal, then run 'grok' or 'agent' to get started." >&2
 else
-    echo "Add $BIN_DIR to your PATH, then run 'grok' or 'agent' to get started:" >&2
+    echo "Grok $version installed. Add $BIN_DIR to your PATH, then run 'grok' or 'agent' to get started:" >&2
     echo '  export PATH="$HOME/.grok/bin:$PATH"' >&2
 fi
 

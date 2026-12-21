@@ -82,6 +82,14 @@ while [ $# -gt 0 ]; do
   shift
 done
 if [ -n "${{FAKE_URL_LOG:-}}" ] && [ -n "$url" ]; then echo "$url" >> "$FAKE_URL_LOG"; fi
+if [ -n "${{FAKE_FAIL_SUBSTR:-}}" ] && [ -n "$url" ] && printf '%s' "$url" | grep -F -q -- "$FAKE_FAIL_SUBSTR"; then
+  exit 1
+fi
+case "$url" in
+  */deployment/config)
+    if [ -n "${{FAKE_DEPLOY_JSON:-}}" ]; then printf '%s' "$FAKE_DEPLOY_JSON"; exit 0; fi
+    ;;
+esac
 if [ "$head" = 1 ]; then
   if [ "$want_code" = 1 ]; then printf '200'; else printf 'HTTP/1.1 200 OK\r\nContent-Length: %s\r\n\r\n' "$fullsize"; fi
   exit 0
@@ -791,4 +799,344 @@ fn install_sh_shell_rc_rewrite_matrix() {
     for case in &cases {
         run_shell_rc_case(case);
     }
+}
+
+fn non_status_lines(stderr: &str) -> Vec<&str> {
+    stderr
+        .lines()
+        .filter(|line| {
+            let trimmed = line.trim();
+            !trimmed.is_empty()
+                && !trimmed.starts_with("Downloading")
+                && !trimmed.contains("Downloading...")
+                && !trimmed.starts_with("Note:")
+                && !trimmed.starts_with("Warning:")
+                && !trimmed.contains("Warning:")
+                && !trimmed.starts_with("Error:")
+                && !trimmed.starts_with("Auth:")
+                && !trimmed.starts_with("Apple Silicon")
+                && trimmed != "Managed config applied."
+                && trimmed != "Requirements applied."
+        })
+        .collect()
+}
+
+fn assert_no_success_chatter(stderr: &str) {
+    for phrase in [
+        "Fetching latest",
+        "Installing Grok",
+        "Binary linked",
+        "Binary installed",
+        "Symlinked ",
+        "installed to ",
+        "Updated ",
+        "to get started!",
+        "Fetching deployment config",
+        "Added ",
+    ] {
+        assert!(
+            !stderr.contains(phrase),
+            "success chatter {phrase:?} must stay quiet, stderr:\n{stderr}"
+        );
+    }
+}
+
+struct InstallRun {
+    script: PathBuf,
+    home: PathBuf,
+    fakebin: PathBuf,
+    mode: String,
+    shell: String,
+    bin_on_path: bool,
+    extra: Vec<(String, String)>,
+}
+
+fn run_install_captured(run: &InstallRun) -> std::process::Output {
+    let bin_dir = run.home.join(".grok").join("bin");
+    let path_env = if run.bin_on_path {
+        format!("{}:{}:/usr/bin:/bin", bin_dir.display(), run.fakebin.display())
+    } else {
+        format!("{}:/usr/bin:/bin", run.fakebin.display())
+    };
+    let mut cmd = Command::new("/bin/bash");
+    cmd.arg(&run.script)
+        .arg("0.1.181")
+        .env_clear()
+        .env("HOME", &run.home)
+        .env("PATH", path_env)
+        .env("SHELL", &run.shell)
+        .env("GROK_BIN_DIR", &bin_dir)
+        .env("GROK_CHANNEL", "stable")
+        .env("FAKE_MODE", &run.mode);
+    for (key, value) in &run.extra {
+        cmd.env(key, value);
+    }
+    cmd.output().expect("spawn bash install script")
+}
+
+/// Success is one short line. Download progress, warnings, and errors still print.
+#[test]
+fn install_sh_success_is_one_short_line() {
+    let Some(install_sh) = install_sh_path() else {
+        eprintln!("skipping: install.sh not found relative to crate; run under cargo");
+        return;
+    };
+    let Some(enterprise) = script_path("install-enterprise.sh") else {
+        eprintln!("skipping: install-enterprise.sh not found relative to crate; run under cargo");
+        return;
+    };
+    let platform = host_platform();
+
+    let ready_sentence = "Grok 0.1.181 installed. Run 'grok' or 'agent' to get started.";
+    let restart_sentence =
+        "Grok 0.1.181 installed. Restart your terminal, then run 'grok' or 'agent' to get started.";
+
+    let ready = tempfile::tempdir().unwrap();
+    let ready_fake = tempfile::tempdir().unwrap();
+    write_fake_curl(ready_fake.path());
+    seed_previous_good(ready.path(), &platform);
+    let output = run_install_captured(&InstallRun {
+        script: install_sh.clone(),
+        home: ready.path().to_path_buf(),
+        fakebin: ready_fake.path().to_path_buf(),
+        mode: "full".into(),
+        shell: "/bin/bash".into(),
+        bin_on_path: true,
+        extra: Vec::new(),
+    });
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "ready install failed:\n{stderr}");
+    assert!(
+        stderr.contains("  Downloading grok 0.1.181..."),
+        "download progress must still print:\n{stderr}"
+    );
+    assert_eq!(
+        non_status_lines(&stderr),
+        vec![ready_sentence],
+        "ready success must be one line:\n{stderr}"
+    );
+    assert_no_success_chatter(&stderr);
+    assert!(output.stdout.is_empty(), "stdout must stay empty");
+    assert_active_grok_runs(ready.path());
+    assert_single_installer_block(&ready.path().join(".bashrc"), None);
+
+    let restart = tempfile::tempdir().unwrap();
+    let restart_fake = tempfile::tempdir().unwrap();
+    write_fake_curl(restart_fake.path());
+    seed_previous_good(restart.path(), &platform);
+    let output = run_install_captured(&InstallRun {
+        script: install_sh.clone(),
+        home: restart.path().to_path_buf(),
+        fakebin: restart_fake.path().to_path_buf(),
+        mode: "full".into(),
+        shell: "/bin/bash".into(),
+        bin_on_path: false,
+        extra: Vec::new(),
+    });
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "restart install failed:\n{stderr}");
+    assert!(stderr.contains("  Downloading grok 0.1.181..."));
+    assert_eq!(
+        non_status_lines(&stderr),
+        vec![restart_sentence],
+        "a shell-config update is still one success line:\n{stderr}"
+    );
+    assert_no_success_chatter(&stderr);
+    assert_active_grok_runs(restart.path());
+    assert_single_installer_block(&restart.path().join(".bashrc"), None);
+
+    let manual = tempfile::tempdir().unwrap();
+    let manual_fake = tempfile::tempdir().unwrap();
+    write_fake_curl(manual_fake.path());
+    seed_previous_good(manual.path(), &platform);
+    let bin_dir = manual.path().join(".grok").join("bin");
+    let output = run_install_captured(&InstallRun {
+        script: install_sh.clone(),
+        home: manual.path().to_path_buf(),
+        fakebin: manual_fake.path().to_path_buf(),
+        mode: "full".into(),
+        shell: "/bin/sh".into(),
+        bin_on_path: false,
+        extra: Vec::new(),
+    });
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "manual-path install failed:\n{stderr}");
+    let manual_sentence = format!(
+        "Grok 0.1.181 installed. Add {} to your PATH, then run 'grok' or 'agent' to get started:",
+        bin_dir.display()
+    );
+    assert_eq!(
+        non_status_lines(&stderr),
+        vec![
+            manual_sentence.as_str(),
+            "  export PATH=\"$HOME/.grok/bin:$PATH\"",
+        ],
+        "a PATH-less shell keeps the export with the one success sentence:\n{stderr}"
+    );
+    assert_no_success_chatter(&stderr);
+    assert_active_grok_runs(manual.path());
+
+    let warned = tempfile::tempdir().unwrap();
+    let warned_fake = tempfile::tempdir().unwrap();
+    write_fake_curl(warned_fake.path());
+    seed_previous_good(warned.path(), &platform);
+    let output = run_install_captured(&InstallRun {
+        script: install_sh.clone(),
+        home: warned.path().to_path_buf(),
+        fakebin: warned_fake.path().to_path_buf(),
+        mode: "full".into(),
+        shell: "/bin/bash".into(),
+        bin_on_path: true,
+        extra: vec![("FAKE_FAIL_SUBSTR".into(), "https://x.ai/cli/stable".into())],
+    });
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "fallback install failed:\n{stderr}");
+    assert!(
+        stderr.contains("Note: https://x.ai/cli unreachable, falling back to direct GCS."),
+        "the fallback note must still print:\n{stderr}"
+    );
+    assert!(stderr.contains("  Downloading grok 0.1.181..."));
+    assert_eq!(
+        non_status_lines(&stderr),
+        vec![ready_sentence],
+        "a warning does not add a second success line:\n{stderr}"
+    );
+    assert_active_grok_runs(warned.path());
+
+    let deploy = tempfile::tempdir().unwrap();
+    let deploy_fake = tempfile::tempdir().unwrap();
+    write_fake_curl(deploy_fake.path());
+    seed_previous_good(deploy.path(), &platform);
+    let output = run_install_captured(&InstallRun {
+        script: install_sh.clone(),
+        home: deploy.path().to_path_buf(),
+        fakebin: deploy_fake.path().to_path_buf(),
+        mode: "full".into(),
+        shell: "/bin/bash".into(),
+        bin_on_path: true,
+        extra: vec![
+            ("GROK_DEPLOYMENT_KEY".into(), "test-deployment-key".into()),
+            ("GROK_PROXY_URL".into(), "https://proxy.example.com/v1".into()),
+            (
+                "FAKE_DEPLOY_JSON".into(),
+                r#"{"managed_config":"enabled = true","requirements":"require_auth = true"}"#
+                    .into(),
+            ),
+        ],
+    });
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success(),
+        "deployment install failed:\n{stderr}"
+    );
+    assert!(
+        stderr.contains("Auth: using deployment key."),
+        "auth notice must still print:\n{stderr}"
+    );
+    assert!(
+        stderr.contains("  Managed config applied."),
+        "applied managed config must still print:\n{stderr}"
+    );
+    assert!(
+        stderr.contains("  Requirements applied."),
+        "applied requirements must still print:\n{stderr}"
+    );
+    assert!(
+        deploy.path().join(".grok/managed_config.toml").is_file(),
+        "managed config must be written"
+    );
+    assert_eq!(
+        non_status_lines(&stderr),
+        vec![ready_sentence],
+        "deployment notices are not a second success line:\n{stderr}"
+    );
+    assert_no_success_chatter(&stderr);
+
+    let deploy_warn = tempfile::tempdir().unwrap();
+    let deploy_warn_fake = tempfile::tempdir().unwrap();
+    write_fake_curl(deploy_warn_fake.path());
+    seed_previous_good(deploy_warn.path(), &platform);
+    let output = run_install_captured(&InstallRun {
+        script: install_sh.clone(),
+        home: deploy_warn.path().to_path_buf(),
+        fakebin: deploy_warn_fake.path().to_path_buf(),
+        mode: "full".into(),
+        shell: "/bin/bash".into(),
+        bin_on_path: true,
+        extra: vec![
+            ("GROK_DEPLOYMENT_KEY".into(), "test-deployment-key".into()),
+            ("GROK_PROXY_URL".into(), "https://proxy.example.com/v1".into()),
+            ("FAKE_FAIL_SUBSTR".into(), "/deployment/config".into()),
+        ],
+    });
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success(),
+        "deployment warning install failed:\n{stderr}"
+    );
+    assert!(
+        stderr.contains(
+            "  Warning: failed to fetch deployment config from https://proxy.example.com/v1/deployment/config"
+        ),
+        "the deployment warning must still print:\n{stderr}"
+    );
+    assert_eq!(non_status_lines(&stderr), vec![ready_sentence]);
+    assert_no_success_chatter(&stderr);
+
+    let broken = tempfile::tempdir().unwrap();
+    let broken_fake = tempfile::tempdir().unwrap();
+    write_fake_curl(broken_fake.path());
+    seed_previous_good(broken.path(), &platform);
+    let output = run_install_captured(&InstallRun {
+        script: install_sh.clone(),
+        home: broken.path().to_path_buf(),
+        fakebin: broken_fake.path().to_path_buf(),
+        mode: "garbage".into(),
+        shell: "/bin/bash".into(),
+        bin_on_path: true,
+        extra: Vec::new(),
+    });
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success(), "a bad download must fail");
+    assert!(
+        stderr.contains("  Downloading grok 0.1.181..."),
+        "download progress still prints on failure:\n{stderr}"
+    );
+    assert!(
+        stderr.contains("Error: downloaded grok failed to run; keeping the existing install."),
+        "the error must still print:\n{stderr}"
+    );
+    assert!(
+        non_status_lines(&stderr).is_empty(),
+        "a failed install must not print the success line:\n{stderr}"
+    );
+    assert_active_grok_runs(broken.path());
+
+    let ent = tempfile::tempdir().unwrap();
+    let ent_fake = tempfile::tempdir().unwrap();
+    write_fake_curl(ent_fake.path());
+    seed_previous_good(ent.path(), &platform);
+    let output = run_install_captured(&InstallRun {
+        script: enterprise,
+        home: ent.path().to_path_buf(),
+        fakebin: ent_fake.path().to_path_buf(),
+        mode: "full".into(),
+        shell: "/bin/bash".into(),
+        bin_on_path: true,
+        extra: vec![("GROK_DEPLOYMENT_KEY".into(), "test-deployment-key".into())],
+    });
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success(),
+        "enterprise install failed:\n{stderr}"
+    );
+    assert!(stderr.contains("Auth: using deployment key."));
+    assert!(stderr.contains("  Downloading grok 0.1.181..."));
+    assert_eq!(
+        non_status_lines(&stderr),
+        vec![ready_sentence],
+        "enterprise success must be one line:\n{stderr}"
+    );
+    assert_no_success_chatter(&stderr);
+    assert_active_grok_runs(ent.path());
 }

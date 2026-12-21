@@ -196,8 +196,6 @@ function Install-WindowsPayload([string]$BaseUrl, [string]$Version, [string]$Pla
         }
         if ($groveFailed) {
             Write-Host "  Note: grove hook exes not installed ($groveFailed); the previous ones were kept." -ForegroundColor Yellow
-        } else {
-            Write-Host "  Installed grove.exe, grove-fsmonitor.exe and grove-credential.exe to $BinDir." -ForegroundColor DarkGray
         }
     }
     foreach ($tmp in $groveDownloads.Values) {
@@ -216,7 +214,6 @@ function Install-WindowsPayload([string]$BaseUrl, [string]$Version, [string]$Pla
     }
     $versionDir = Join-Path $gitRoot $mingitVersion
     if (Test-MinGitUsable $versionDir) {
-        Write-Host "  Bundled git $mingitVersion already installed." -ForegroundColor DarkGray
         return
     }
     $zipPath = Join-Path $DownloadDir "grok-$Platform-mingit.zip"
@@ -236,7 +233,6 @@ function Install-WindowsPayload([string]$BaseUrl, [string]$Version, [string]$Pla
         # Only an unusable leftover of this same version can exist here.
         if (Test-Path $versionDir) { Remove-Item $versionDir -Recurse -Force }
         Move-Item -Path $staging -Destination $versionDir
-        Write-Host "  Installed bundled git $mingitVersion to $versionDir." -ForegroundColor DarkGray
     } catch {
         Write-Host "  Note: bundled git not installed ($($_.Exception.Message)); grove uses git from PATH." -ForegroundColor Yellow
         if (Test-Path $staging) { Remove-Item $staging -Recurse -Force -ErrorAction SilentlyContinue }
@@ -319,7 +315,6 @@ if ($Channel -cnotmatch '^(stable|alpha|enterprise)$') {
 # Pick a working BaseUrl: try Cloudflare-fronted x.ai first, fall back to
 # direct GCS if it's unreachable. The probe doubles as the channel-pointer
 # fetch when no -Version was passed, so the happy path costs zero extra requests.
-if (-not $Version) { Write-Host "Fetching latest $Channel version..." -ForegroundColor DarkGray }
 $probeResult = Download-String "$BaseUrlPrimary/$Channel"
 if ($probeResult) {
     $BaseUrl = $BaseUrlPrimary
@@ -336,12 +331,6 @@ if ($Version) {
 } else {
     Write-Error "Failed to fetch latest version from $BaseUrlPrimary/$Channel and $BaseUrlFallback/$Channel"
     exit 1
-}
-
-if ($AuthSource) {
-    Write-Host "Installing Grok $resolvedVersion ($platform, $AuthSource)..." -ForegroundColor Cyan
-} else {
-    Write-Host "Installing Grok $resolvedVersion ($platform)..." -ForegroundColor Cyan
 }
 
 # --- Download binary ---
@@ -376,8 +365,6 @@ foreach ($binName in @('grok.exe', 'agent.exe')) {
         exit 1
     }
 }
-
-Write-Host "  Installed to $BinDir\grok.exe and $BinDir\agent.exe." -ForegroundColor DarkGray
 
 # --- Windows payload (best-effort): grove hook exes beside grok.exe + bundled MinGit ---
 
@@ -451,7 +438,6 @@ if ($env:GROK_DEPLOYMENT_KEY) {
         Write-Error "GROK_PROXY_URL must be an https:// URL."
         exit 1
     }
-    Write-Host '  Fetching deployment config...' -ForegroundColor DarkGray
     try {
         $headers = @{ 'Authorization' = "Bearer $($env:GROK_DEPLOYMENT_KEY)" }
         # IRM follows redirects and would resend the Bearer token.
@@ -484,8 +470,6 @@ if ($env:GROK_DEPLOYMENT_KEY) {
     }
 }
 
-Write-Host "Grok $resolvedVersion installed to $BinDir\grok.exe" -ForegroundColor Green
-
 # --- Ensure grok is on PATH ---
 
 $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
@@ -493,12 +477,10 @@ $pathEntries = if ($userPath) { $userPath -split ';' | Where-Object { $_ -ne '' 
 if ($pathEntries -notcontains $BinDir) {
     $newPath = (@($BinDir) + $pathEntries) -join ';'
     [Environment]::SetEnvironmentVariable('Path', $newPath, 'User')
-    Write-Host "  Added $BinDir to your User PATH." -ForegroundColor DarkGray
     # Update current session so grok works immediately.
     if ($env:Path -notlike "*$BinDir*") {
         $env:Path = "$BinDir;$env:Path"
     }
 }
 
-Write-Host ''
-Write-Host "Run 'grok' or 'agent' to get started!" -ForegroundColor Cyan
+Write-Host "Grok $resolvedVersion installed. Run 'grok' or 'agent' to get started." -ForegroundColor Green
