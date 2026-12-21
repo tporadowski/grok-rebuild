@@ -1,4 +1,6 @@
 //! Copy buttons under a rendered markdown table: TSV, CSV, and Markdown.
+//! The same cells also become an HTML table so a paste into an app that
+//! reads HTML is a formatted table. The plain export stays the button's format.
 
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
@@ -144,6 +146,45 @@ fn markdown_row<T: AsRef<str>>(row: &[T]) -> String {
     format!("| {body} |")
 }
 
+/// HTML table for a rich-text paste. `cells` is row-major. A short last row is kept.
+/// The fragment is only the `<table>`; Windows clipboard code wraps CF_HTML around it.
+pub fn html_table<T: AsRef<str>>(cells: &[T], n_cols: usize) -> String {
+    if n_cols == 0 || cells.is_empty() {
+        return String::new();
+    }
+    let mut out = String::from("<table border=\"1\">");
+    for row in cells.chunks(n_cols) {
+        out.push_str("<tr>");
+        for cell in row {
+            out.push_str("<td>");
+            push_html_text(&mut out, cell.as_ref());
+            out.push_str("</td>");
+        }
+        out.push_str("</tr>");
+    }
+    out.push_str("</table>");
+    out
+}
+
+fn push_html_text(out: &mut String, cell: &str) {
+    let mut chars = cell.chars().peekable();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '\r' => {
+                if chars.peek() == Some(&'\n') {
+                    chars.next();
+                }
+                out.push_str("<br>");
+            }
+            '\n' => out.push_str("<br>"),
+            other => out.push(other),
+        }
+    }
+}
+
 /// The button row under one table, with the cells the buttons export.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TableCopyAffordance {
@@ -156,6 +197,11 @@ pub struct TableCopyAffordance {
 impl TableCopyAffordance {
     pub fn clipboard_text(&self, format: TableCopyFormat) -> String {
         export_table(&self.cells, self.n_cols, format)
+    }
+
+    /// HTML table of these cells, independent of which plain format the button writes.
+    pub fn clipboard_html(&self) -> String {
+        html_table(&self.cells, self.n_cols)
     }
 }
 
@@ -264,6 +310,20 @@ mod tests {
         );
         assert!(export_table(&[] as &[&str], 2, TableCopyFormat::Tsv).is_empty());
         assert!(export_table(&["x"], 0, TableCopyFormat::Csv).is_empty());
+        assert_eq!(
+            html_table(&cells, 2),
+            "<table border=\"1\"><tr><td>Name</td><td>Note</td></tr>\
+<tr><td>Ada</td><td>a, b</td></tr>\
+<tr><td>Lin</td><td>say \"hi\"</td></tr>\
+<tr><td>tab\there</td><td>line<br>break</td></tr>\
+<tr><td>a|b</td><td>plain</td></tr></table>"
+        );
+        assert!(html_table(&[] as &[&str], 2).is_empty());
+        assert!(html_table(&["x"], 0).is_empty());
+        assert_eq!(
+            html_table(&["a & b", "x < y"], 2),
+            "<table border=\"1\"><tr><td>a &amp; b</td><td>x &lt; y</td></tr></table>"
+        );
 
         assert_eq!(table_copy_format_at(0, 40), Some(TableCopyFormat::Tsv));
         assert_eq!(table_copy_format_at(4, 40), Some(TableCopyFormat::Tsv));

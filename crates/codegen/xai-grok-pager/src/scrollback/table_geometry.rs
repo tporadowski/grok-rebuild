@@ -438,6 +438,30 @@ impl TableGeometry {
         }
         rows_out.join("\n")
     }
+
+    /// HTML table for the same rectangular range as [`Self::grid_tsv_with_meta`].
+    /// Cell text is the original copy text, including tabs and newlines.
+    pub fn grid_html_with_meta(
+        &self,
+        a: CellRef,
+        b: CellRef,
+        text_at: impl Fn(usize) -> Option<String>,
+        meta: Option<&TableCopyMeta>,
+    ) -> String {
+        let (r0, r1) = (a.row.min(b.row), a.row.max(b.row));
+        let (c0, c1) = (a.col.min(b.col), a.col.max(b.col));
+        let n_cols = c1.saturating_add(1).saturating_sub(c0);
+        if n_cols == 0 {
+            return String::new();
+        }
+        let mut cells = Vec::new();
+        for row in r0..=r1 {
+            for col in c0..=c1 {
+                cells.push(self.cell_text_with_meta(CellRef { row, col }, &text_at, meta));
+            }
+        }
+        crate::scrollback::table_copy::html_table(&cells, n_cols)
+    }
 }
 
 pub(super) struct WrappedCellJoiner {
@@ -709,6 +733,16 @@ mod tests {
                 Some(&meta)
             ),
             "likes  long   walks"
+        );
+        assert_eq!(
+            geom.grid_html_with_meta(
+                CellRef { row: 0, col: 0 },
+                CellRef { row: 1, col: 1 },
+                src(WRAPPED),
+                Some(&meta)
+            ),
+            "<table border=\"1\"><tr><td>Name</td><td>Notes</td></tr>\
+<tr><td>Alice</td><td>likes  long   walks</td></tr></table>"
         );
     }
 

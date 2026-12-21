@@ -580,6 +580,11 @@ mod tests {
             affordances[0].clipboard_text(TableCopyFormat::Markdown),
             "| Name | Note |\n| --- | --- |\n| Ada | a, b |"
         );
+        assert_eq!(
+            affordances[0].clipboard_html(),
+            "<table border=\"1\"><tr><td>Name</td><td>Note</td></tr>\
+<tr><td>Ada</td><td>a, b</td></tr></table>"
+        );
         assert!(!block.copy_text(false).contains("[TSV]"));
         assert_eq!(block.estimate_extra_rows(), 1);
         let texts: Vec<String> = out

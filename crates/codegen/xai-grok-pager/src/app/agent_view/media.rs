@@ -630,15 +630,18 @@ impl AgentView {
             .find(|(rect, _, _)| rect.contains(pos))
             .map(|&(_, format, idx)| (format, idx));
         if let Some((format, idx)) = table_hit {
-            let text = self
+            let copied = self
                 .inline_media_hits
                 .table_payloads
                 .get(idx)
                 .map(|(cells, n_cols)| {
-                    crate::scrollback::table_copy::export_table(cells, *n_cols, format)
+                    (
+                        crate::scrollback::table_copy::export_table(cells, *n_cols, format),
+                        crate::scrollback::table_copy::html_table(cells, *n_cols),
+                    )
                 });
-            if let Some(text) = text {
-                self.copy_to_clipboard(&text);
+            if let Some((text, html)) = copied {
+                self.copy_to_clipboard_with_html(&text, &html);
             }
             return Some(InputOutcome::Changed);
         }

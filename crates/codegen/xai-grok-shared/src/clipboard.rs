@@ -237,6 +237,14 @@ pub fn set_text_with_outcome(text: &str) -> NativeWriteOutcome {
     platform::set_text_with_outcome(text)
 }
 
+/// Put `html` on the native clipboard as `text/html`, with `alt_text` as the plain-text alternative.
+///
+/// OSC 52 and the tmux buffer are not written here. They carry one text payload, and the caller
+/// already sent `alt_text` on those legs. A failed HTML write leaves that plain clipboard in place.
+pub fn set_html_with_outcome(html: &str, alt_text: &str) -> NativeWriteOutcome {
+    platform::set_html_with_outcome(html, alt_text)
+}
+
 pub fn set_text(text: &str) -> anyhow::Result<()> {
     let outcome = platform::set_text_with_outcome(text);
     if outcome.any_ok {
@@ -949,6 +957,65 @@ mod platform {
         outcome
     }
 
+    /// Both pasteboard types go through `osascript` so this process does not link AppKit.
+    /// The plain `pbcopy` write stays in place when this exits non-zero.
+    pub(super) fn set_html_with_outcome(html: &str, alt_text: &str) -> super::NativeWriteOutcome {
+        use std::io::Write;
+
+        let mut outcome = super::NativeWriteOutcome {
+            cli_tools_tried: vec!["osascript"],
+            ..Default::default()
+        };
+        let result = (|| -> anyhow::Result<()> {
+            let mut html_file = tempfile::NamedTempFile::new()?;
+            let mut text_file = tempfile::NamedTempFile::new()?;
+            let mut script_file = tempfile::NamedTempFile::new()?;
+            html_file.write_all(html.as_bytes())?;
+            text_file.write_all(alt_text.as_bytes())?;
+            script_file.write_all(
+                "use framework \"AppKit\"\n\
+on run argv\n\
+    set htmlText to read (POSIX file (item 1 of argv)) as \u{00AB}class utf8\u{00BB}\n\
+    set plainText to read (POSIX file (item 2 of argv)) as \u{00AB}class utf8\u{00BB}\n\
+    set pb to current application's NSPasteboard's generalPasteboard()\n\
+    pb's clearContents()\n\
+    pb's setString:plainText forType:(current application's NSPasteboardTypeString)\n\
+    pb's setString:htmlText forType:(current application's NSPasteboardTypeHTML)\n\
+end run\n"
+                    .as_bytes(),
+            )?;
+            html_file.flush()?;
+            text_file.flush()?;
+            script_file.flush()?;
+            let mut cmd = Command::new("osascript");
+            cmd.arg(script_file.path())
+                .arg(html_file.path())
+                .arg(text_file.path())
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null());
+            xai_tty_utils::detach_std_command(&mut cmd);
+            #[allow(clippy::disallowed_methods)] // short-lived clipboard helper, waited on below
+            let mut child = cmd
+                .spawn()
+                .map_err(|e| anyhow::anyhow!("failed to spawn osascript: {e}"))?;
+            let status = super::wait_with_deadline(&mut child, std::time::Duration::from_secs(2))?;
+            if !status.success() {
+                anyhow::bail!("osascript exited with status {status}");
+            }
+            Ok(())
+        })();
+        match result {
+            Ok(()) => {
+                outcome.cli_ok = true;
+                outcome.cli_ok_tools.push("osascript");
+                outcome.any_ok = true;
+            }
+            Err(e) => tracing::debug!("html clipboard failed: {e}"),
+        }
+        outcome
+    }
+
     /// In-process `NSPasteboard` first; the `osascript` fallback probes PNG, TIFF, then JPEG in one invocation via this probe's temp file.
     pub fn get_image() -> anyhow::Result<ClipboardImageRead> {
         // Every shape the native read declines (legacy raster spellings included) falls through to the AppleScript coercion
@@ -1211,6 +1278,13 @@ mod platform {
     fn arboard_set_text(text: &str) -> anyhow::Result<()> {
         run_arboard_exclusive(ARBOARD_WRITE_WAIT, || {
             arboard_lease()?.lock().set_text(text)?;
+            Ok(())
+        })
+    }
+
+    fn arboard_set_html(html: &str, alt_text: &str) -> anyhow::Result<()> {
+        run_arboard_exclusive(ARBOARD_WRITE_WAIT, || {
+            arboard_lease()?.lock().set_html(html, Some(alt_text))?;
             Ok(())
         })
     }
@@ -1896,6 +1970,23 @@ mod platform {
         }
 
         outcome.any_ok = outcome.cli_ok || outcome.arboard_ok;
+        outcome
+    }
+
+    /// HTML plus the plain alternative, via arboard only.
+    /// A following `wl-copy` would replace the selection with text/plain and drop `text/html`.
+    pub(super) fn set_html_with_outcome(html: &str, alt_text: &str) -> super::NativeWriteOutcome {
+        let mut outcome = super::NativeWriteOutcome {
+            data_control: wayland_data_control_supported(),
+            ..Default::default()
+        };
+        match arboard_set_html(html, alt_text) {
+            Ok(()) => {
+                outcome.arboard_ok = true;
+                outcome.any_ok = true;
+            }
+            Err(e) => tracing::debug!("arboard set_html failed: {e}"),
+        }
         outcome
     }
 

@@ -706,6 +706,24 @@ pub fn copy_text_or_file(text: &str) -> CopyDelivery {
     resolve_delivery(clipboard, file)
 }
 
+/// Plain text on every clipboard leg, then an HTML table on the native clipboard.
+///
+/// `html` is what Outlook, Teams, and other HTML paste targets read. `text` stays the plain
+/// alternative (TSV, CSV, or Markdown). An empty `html` is a plain copy. OSC 52 and tmux still
+/// carry only `text`. The HTML write runs after the plain route so it owns the native selection.
+pub fn copy_text_or_file_with_html(text: &str, html: &str) -> CopyDelivery {
+    if html.is_empty() {
+        return copy_text_or_file(text);
+    }
+    #[cfg(any(test, feature = "test-support"))]
+    if let Some(delivery) = test_support::captured_copy_with_html(text, html) {
+        return delivery;
+    }
+    let delivery = copy_text_or_file(text);
+    let _ = xai_grok_shared::clipboard::set_html_with_outcome(html, text);
+    delivery
+}
+
 fn log_clipboard_copy_event(
     text: &str,
     route: &ClipboardRoute,
@@ -1350,6 +1368,7 @@ pub mod test_support {
         static PRIMARY_READS: Cell<u32> = const { Cell::new(0) };
         static CAPTURE_WRITES: Cell<bool> = const { Cell::new(false) };
         static CAPTURED_WRITE: RefCell<Option<String>> = const { RefCell::new(None) };
+        static CAPTURED_HTML: RefCell<Option<String>> = const { RefCell::new(None) };
     }
 
     /// Record `copy_text_or_file` text on this thread and skip the system clipboard and backup file.
@@ -1357,6 +1376,7 @@ pub mod test_support {
     pub fn set_copy_capture(enabled: bool) {
         CAPTURE_WRITES.with(|flag| flag.set(enabled));
         CAPTURED_WRITE.with(|slot| *slot.borrow_mut() = None);
+        CAPTURED_HTML.with(|slot| *slot.borrow_mut() = None);
     }
 
     /// Take the text recorded by [`set_copy_capture`], if a copy ran.
@@ -1364,13 +1384,28 @@ pub mod test_support {
         CAPTURED_WRITE.with(|slot| slot.borrow_mut().take())
     }
 
+    /// Take the HTML recorded beside a table copy, if that copy offered any.
+    pub fn take_captured_html() -> Option<String> {
+        CAPTURED_HTML.with(|slot| slot.borrow_mut().take())
+    }
+
     /// `Some` when capture is armed: the write is recorded and no system clipboard leg runs.
     pub(super) fn captured_copy(text: &str) -> Option<super::CopyDelivery> {
+        captured_rich(text, None)
+    }
+
+    /// Like [`captured_copy`], and records the HTML table offered with the plain text.
+    pub(super) fn captured_copy_with_html(text: &str, html: &str) -> Option<super::CopyDelivery> {
+        captured_rich(text, Some(html))
+    }
+
+    fn captured_rich(text: &str, html: Option<&str>) -> Option<super::CopyDelivery> {
         let enabled = CAPTURE_WRITES.with(|flag| flag.get());
         if !enabled {
             return None;
         }
         CAPTURED_WRITE.with(|slot| *slot.borrow_mut() = Some(text.to_string()));
+        CAPTURED_HTML.with(|slot| *slot.borrow_mut() = html.map(str::to_string));
         Some(super::CopyDelivery::Clipboard {
             result: super::CopyResult {
                 message: "Copied!",
@@ -1472,7 +1507,7 @@ pub use test_support::primary_selection_read_call_count;
 #[cfg(any(test, feature = "test-support"))]
 pub use test_support::{
     ClipboardProbeHook, clear_clipboard_probe_hook, clipboard_probe_call_count,
-    set_clipboard_probe_hook, set_copy_capture, take_captured_copy,
+    set_clipboard_probe_hook, set_copy_capture, take_captured_copy, take_captured_html,
 };
 
 // ===========================================================================

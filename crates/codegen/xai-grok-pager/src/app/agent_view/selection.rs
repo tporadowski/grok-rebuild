@@ -978,6 +978,43 @@ impl AgentView {
         self.note_own_scrollback_drag_copy(entry_idx, toast_ticks);
     }
 
+    /// HTML table offered beside a table-shaped drag copy.
+    /// `None` for a linear sweep, including a table drag that fell back to one.
+    /// Read the drag side-car before [`Self::persist_drag_selection`] takes it.
+    fn drag_copy_html(
+        &self,
+        drag: &ActiveTextDrag,
+        plain: &str,
+        kind: SelectionKind,
+    ) -> Option<String> {
+        let html = match kind {
+            SelectionKind::Linear => return None,
+            SelectionKind::TableCell => {
+                crate::scrollback::table_copy::html_table(std::slice::from_ref(&plain), 1)
+            }
+            SelectionKind::TableGrid { anchor, head } => {
+                let geom = self
+                    .drag_table_geometry_for(drag.anchor.entry_idx, drag.anchor.range_id)?
+                    .clone();
+                self.with_entry_table_copy_source(
+                    drag.anchor.entry_idx,
+                    drag.anchor.range_id,
+                    drag.anchor_content_width,
+                    &geom,
+                    |src, meta| {
+                        if TableGeometry::detect(src, drag.anchor.block_line_idx).as_ref()
+                            != Some(&geom)
+                        {
+                            return String::new();
+                        }
+                        geom.grid_html_with_meta(anchor, head, src, meta)
+                    },
+                )?
+            }
+        };
+        (!html.is_empty()).then_some(html)
+    }
+
     /// One frame of the Copied! debounce; true when the export-copy tip is due.
     pub(in crate::app) fn tick_export_copy_detector(&mut self) -> bool {
         self.export_copy_detector
@@ -991,6 +1028,11 @@ impl AgentView {
     pub(in crate::app) fn finish_text_drag(&mut self) -> bool {
         let drag = self.drag_selection;
         let copied = drag.and_then(|d| self.reconstruct_drag_copy(&d));
+        // HTML uses the drag side-car. Persist below moves that side-car onto the highlight.
+        let html = drag.and_then(|d| {
+            let (text, kind) = copied.as_ref()?;
+            self.drag_copy_html(&d, text, *kind)
+        });
         self.pending_text_drag = None;
         self.drag_selection = None;
         self.drag_autoscroll = None;
@@ -1003,7 +1045,11 @@ impl AgentView {
             if let Some(d) = drag {
                 self.persist_drag_selection(&d, kind);
             }
-            let delivery = self.copy_to_clipboard(&text);
+            let delivery = if let Some(html) = html.as_deref() {
+                self.copy_to_clipboard_with_html(&text, html)
+            } else {
+                self.copy_to_clipboard(&text)
+            };
             let entry_key = drag.map(|d| d.anchor.entry_idx).unwrap_or(0);
             self.note_scrollback_drag_copy(entry_key, u16::from(delivery.toast_ticks()));
             return true;
@@ -1637,7 +1683,9 @@ impl AgentView {
         self.selection_created_at = Some(Instant::now());
 
         if !clipboard_text.is_empty() {
-            self.copy_to_clipboard_debounced(&clipboard_text);
+            let html =
+                crate::scrollback::table_copy::html_table(std::slice::from_ref(&clipboard_text), 1);
+            self.copy_to_clipboard_debounced_with_html(&clipboard_text, &html);
         }
         if hit.entry_idx != BTW_OVERLAY_ENTRY_IDX {
             self.scrollback.set_selected(Some(hit.entry_idx));
@@ -1652,12 +1700,17 @@ impl AgentView {
             row: geometry.n_rows() - 1,
             col: geometry.n_cols() - 1,
         };
-        let Some(clipboard_text) = self.with_entry_table_copy_source(
+        let Some((clipboard_text, html)) = self.with_entry_table_copy_source(
             hit.entry_idx,
             hit.range_id,
             None,
             &geometry,
-            |src, meta| geometry.grid_tsv_with_meta(anchor_cell, head_cell, src, meta),
+            |src, meta| {
+                (
+                    geometry.grid_tsv_with_meta(anchor_cell, head_cell, src, meta),
+                    geometry.grid_html_with_meta(anchor_cell, head_cell, src, meta),
+                )
+            },
         ) else {
             return false;
         };
@@ -1691,7 +1744,7 @@ impl AgentView {
         self.selection_created_at = Some(Instant::now());
 
         if !clipboard_text.is_empty() {
-            self.copy_to_clipboard_debounced(&clipboard_text);
+            self.copy_to_clipboard_debounced_with_html(&clipboard_text, &html);
         }
         if hit.entry_idx != BTW_OVERLAY_ENTRY_IDX {
             self.scrollback.set_selected(Some(hit.entry_idx));
@@ -2233,6 +2286,217 @@ mod tests {
         let sel = agent.persistent_text_selection.expect("selection persists");
         assert_eq!(sel.kind, drag.kind);
         assert!(agent.table_selection_geometry.is_some());
+    }
+
+    /// A table drag whose copy falls back to the linear sweep stays plain text.
+    /// HTML is only offered when the copied kind is still a table.
+    #[test]
+    fn linear_drag_copy_does_not_offer_html() {
+        let _capture = TitleCopyCapture::arm();
+        let mut agent = agent_with_visible_table_lines_only();
+        agent.drag_selection = Some(table_drag());
+
+        assert!(agent.finish_text_drag());
+        let plain = crate::clipboard::take_captured_copy().unwrap_or_default();
+        assert!(
+            plain.contains('│'),
+            "fallback is the linear row sweep: {plain:?}"
+        );
+        assert!(
+            crate::clipboard::take_captured_html().is_none(),
+            "a linear copy does not offer an HTML table"
+        );
+        assert_eq!(
+            agent
+                .persistent_text_selection
+                .expect("selection persists")
+                .kind,
+            SelectionKind::Linear
+        );
+    }
+
+    const HTML_TABLE_MD: &str = "| Name | Note |\n| --- | --- |\n| Ada | a & b |\n";
+
+    /// Paint one finished agent message and install that frame's selection model.
+    fn agent_with_rendered_table(markdown: &str) -> AgentView {
+        use crate::scrollback::render::ScratchBuffer;
+        use crate::scrollback::scrollback_pane::ScrollbackPane;
+        use ratatui::buffer::Buffer;
+
+        let mut agent = make_agent();
+        agent
+            .scrollback
+            .push_block(crate::scrollback::block::RenderBlock::agent_message(markdown));
+        let area = Rect::new(0, 0, 80, 24);
+        agent.pane_areas.scrollback = area;
+        agent.active_pane = AgentPane::Scrollback;
+        agent.scrollback.prepare_layout(area.width, area.height);
+        let mut buffer = Buffer::empty(area);
+        let mut scratch = ScratchBuffer::new();
+        let rendered = ScrollbackPane::new().render_with_scratch_and_selection_boundaries(
+            area,
+            &mut buffer,
+            &agent.scrollback,
+            &mut scratch,
+        );
+        agent.update_scrollback_selection_state(
+            rendered.output.selection_model,
+            rendered.selection_boundaries,
+        );
+        agent
+    }
+
+    /// Screen column of `needle` on the first selectable line that contains it.
+    fn screen_of(agent: &AgentView, needle: &str) -> (u16, u16) {
+        let line = agent
+            .last_scrollback_selection_model
+            .ranges
+            .iter()
+            .flat_map(|range| range.lines.iter())
+            .find(|line| line.text.contains(needle))
+            .unwrap_or_else(|| panic!("rendered line containing {needle}"));
+        let at = line.text.find(needle).expect("needle");
+        let col = line
+            .screen_x
+            .saturating_add(line.selectable_cols.start)
+            .saturating_add(at as u16);
+        (col, line.screen_y)
+    }
+
+    /// Releasing a drag that sweeps the rendered table copies TSV and an HTML table.
+    #[test]
+    fn table_drag_release_offers_html_beside_tsv() {
+        let _capture = TitleCopyCapture::arm();
+        let mut agent = agent_with_rendered_table(HTML_TABLE_MD);
+        let reg = ActionRegistry::defaults();
+        let (name_col, name_row) = screen_of(&agent, "Name");
+        let (note_col, note_row) = screen_of(&agent, "a & b");
+
+        let _ = agent.handle_input(&Event::Mouse(mouse_down(name_col, name_row)), &reg);
+        assert!(
+            agent.pending_text_drag.is_some(),
+            "press on the header cell arms a text drag"
+        );
+        let _ = agent.handle_input(&Event::Mouse(mouse_drag(note_col, note_row)), &reg);
+        let drag = agent.drag_selection.expect("drag promoted across cells");
+        assert!(
+            matches!(drag.kind, SelectionKind::TableGrid { .. }),
+            "the sweep is a table grid, got {:?}",
+            drag.kind
+        );
+        let _ = agent.handle_input(&Event::Mouse(mouse_up(note_col, note_row)), &reg);
+
+        assert_eq!(
+            crate::clipboard::take_captured_copy().as_deref(),
+            Some("Name\tNote\nAda\ta & b")
+        );
+        assert_eq!(
+            crate::clipboard::take_captured_html().as_deref(),
+            Some(
+                "<table border=\"1\"><tr><td>Name</td><td>Note</td></tr>\
+<tr><td>Ada</td><td>a &amp; b</td></tr></table>"
+            )
+        );
+    }
+
+    /// Triple-click selection of one cell, and of the whole grid, offers that same HTML shape.
+    #[test]
+    fn table_cell_and_whole_table_copies_offer_html() {
+        let _capture = TitleCopyCapture::arm();
+        let mut agent = agent_with_rendered_table(HTML_TABLE_MD);
+        let (col, row) = screen_of(&agent, "a & b");
+        let hit = agent
+            .last_scrollback_selection_model
+            .hit_test_text_exact(col, row)
+            .expect("cell hit");
+        assert!(agent.select_cell_at(&hit));
+        assert_eq!(
+            agent
+                .persistent_text_selection
+                .expect("cell selection")
+                .kind,
+            SelectionKind::TableCell
+        );
+        assert_eq!(
+            crate::clipboard::take_captured_copy().as_deref(),
+            Some("a & b")
+        );
+        assert_eq!(
+            crate::clipboard::take_captured_html().as_deref(),
+            Some("<table border=\"1\"><tr><td>a &amp; b</td></tr></table>")
+        );
+
+        let border = agent
+            .last_scrollback_selection_model
+            .ranges
+            .iter()
+            .flat_map(|range| range.lines.iter())
+            .find(|line| line.text.contains('┌'))
+            .expect("top border");
+        let border_col = border.screen_x.saturating_add(border.selectable_cols.start);
+        let border_hit = agent
+            .last_scrollback_selection_model
+            .hit_test_text_exact(border_col, border.screen_y)
+            .expect("border hit");
+        assert!(agent.select_cell_at(&border_hit));
+        assert!(matches!(
+            agent.persistent_text_selection.expect("whole table").kind,
+            SelectionKind::TableGrid { .. }
+        ));
+        assert_eq!(
+            crate::clipboard::take_captured_copy().as_deref(),
+            Some("Name\tNote\nAda\ta & b")
+        );
+        assert_eq!(
+            crate::clipboard::take_captured_html().as_deref(),
+            Some(
+                "<table border=\"1\"><tr><td>Name</td><td>Note</td></tr>\
+<tr><td>Ada</td><td>a &amp; b</td></tr></table>"
+            )
+        );
+    }
+
+    /// Each copy button keeps its plain format and also offers the HTML table.
+    /// A code-block copy stays plain text.
+    #[test]
+    fn table_copy_button_offers_html_beside_each_plain_format() {
+        use crate::scrollback::table_copy::TableCopyPlacement;
+
+        let _capture = TitleCopyCapture::arm();
+        let mut agent = make_agent();
+        agent.register_table_copy_hits(vec![TableCopyPlacement {
+            screen_rect: Rect::new(2, 4, 40, 1),
+            cells: vec!["Name".into(), "Note".into(), "Ada".into(), "a & b".into()],
+            n_cols: 2,
+        }]);
+        let html = "<table border=\"1\"><tr><td>Name</td><td>Note</td></tr>\
+<tr><td>Ada</td><td>a &amp; b</td></tr></table>";
+        let cases = [
+            (2u16, "Name\tNote\nAda\ta & b"),
+            (9, "Name,Note\nAda,a & b"),
+            (16, "| Name | Note |\n| --- | --- |\n| Ada | a & b |"),
+        ];
+        for (col, plain) in cases {
+            assert!(matches!(
+                agent.handle_inline_media_click(col, 4),
+                Some(InputOutcome::Changed)
+            ));
+            assert_eq!(crate::clipboard::take_captured_copy().as_deref(), Some(plain));
+            assert_eq!(crate::clipboard::take_captured_html().as_deref(), Some(html));
+        }
+        assert!(agent.handle_inline_media_click(7, 4).is_none(), "the gap is not a button");
+
+        agent.inline_media_hits.code_payloads = vec!["fn main() {}".into()];
+        agent.inline_media_hits.code_buttons = vec![(Rect::new(1, 2, 6, 1), 0)];
+        assert!(matches!(
+            agent.handle_inline_media_click(1, 2),
+            Some(InputOutcome::Changed)
+        ));
+        assert_eq!(
+            crate::clipboard::take_captured_copy().as_deref(),
+            Some("fn main() {}")
+        );
+        assert!(crate::clipboard::take_captured_html().is_none());
     }
 
     /// Run one double-click gesture (two clicks 100ms apart) at `t` on `idx`, threading `last_click` the way the mouse caller does.

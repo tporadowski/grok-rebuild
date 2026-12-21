@@ -326,6 +326,17 @@ impl AgentView {
         delivery
     }
 
+    /// Plain `text` on every clipboard leg, and `html` on the native clipboard for HTML paste targets.
+    pub fn copy_to_clipboard_with_html(
+        &mut self,
+        text: &str,
+        html: &str,
+    ) -> crate::clipboard::CopyDelivery {
+        let delivery = crate::clipboard::copy_text_or_file_with_html(text, html);
+        self.show_toast_ticks(delivery.toast_message().as_ref(), delivery.toast_ticks());
+        delivery
+    }
+
     /// Like [`copy_to_clipboard`] but debounces the toast to prevent rapid flickering during quick word/line selections.
     pub(super) fn copy_to_clipboard_debounced(&mut self, text: &str) {
         let now = Instant::now();
@@ -339,6 +350,20 @@ impl AgentView {
         }
         self.last_clipboard_toast_at = Some(now);
         self.copy_to_clipboard(text);
+    }
+
+    /// Like [`copy_to_clipboard_debounced`], and offers `html` beside the plain text.
+    pub(super) fn copy_to_clipboard_debounced_with_html(&mut self, text: &str, html: &str) {
+        let now = Instant::now();
+        let too_soon = self
+            .last_clipboard_toast_at
+            .is_some_and(|t| now.duration_since(t).as_millis() < CLIPBOARD_TOAST_DEBOUNCE_MS);
+        if too_soon {
+            let _ = crate::clipboard::copy_text_or_file_with_html(text, html);
+            return;
+        }
+        self.last_clipboard_toast_at = Some(now);
+        self.copy_to_clipboard_with_html(text, html);
     }
 
     /// Returns `true` if the terminal can render pixel images.
