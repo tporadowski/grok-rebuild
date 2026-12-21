@@ -199,6 +199,72 @@ fn cancel_offer_cancels_and_lists_in_one_ordered_effect() {
     );
 }
 
+/// `/rewind` while the driver is still settling stays on the cancel offer.
+/// A live turn-completed signal leaves the turn running until PromptResponse, so the point list stays closed.
+#[test]
+fn rewind_does_not_open_its_list_while_the_turn_is_settling() {
+    use xai_acp_lib::AcpClientMessage;
+    use xai_grok_shell::extensions::notification::{SessionNotification, SessionUpdate};
+
+    let mut app = test_app_with_agent();
+    let id = AgentId(0);
+    dispatch(Action::SendPrompt("still settling".into()), &mut app);
+    let prompt_id = agent_ref(&app, id)
+        .session
+        .current_prompt_id
+        .clone()
+        .expect("the sent prompt starts a turn");
+    assert!(agent_ref(&app, id).session.state.is_turn_running());
+
+    let payload = SessionNotification {
+        session_id: acp::SessionId::new("test-session"),
+        update: SessionUpdate::TurnCompleted {
+            prompt_id: prompt_id.clone(),
+            stop_reason: "end_turn".into(),
+            agent_result: Some("done".into()),
+            error_kind: None,
+            usage: None,
+            elapsed_ms: None,
+        },
+        meta: Some(serde_json::json!({ "isReplay": false })),
+    };
+    let (response_tx, _rx) = tokio::sync::oneshot::channel();
+    crate::app::acp_handler::handle(
+        AcpClientMessage::ExtNotification(xai_acp_lib::AcpArgs {
+            request: acp::ExtNotification::new(
+                "x.ai/session/update",
+                std::sync::Arc::from(serde_json::value::to_raw_value(&payload).unwrap()),
+            ),
+            response_tx,
+        }),
+        &mut app,
+    );
+
+    let agent = agent_ref(&app, id);
+    assert!(
+        agent.session.state.is_turn_running(),
+        "the driver stays in the turn until PromptResponse"
+    );
+    assert_eq!(
+        agent
+            .pending_turn_end_reconcile
+            .as_ref()
+            .map(|pending| pending.prompt_id.as_str()),
+        Some(prompt_id.as_str()),
+        "the terminal signal is the settle window"
+    );
+
+    let effects = dispatch(Action::SendPrompt("/rewind".into()), &mut app);
+    assert!(
+        effects.is_empty(),
+        "a settling turn fetches no point list, got {effects:?}"
+    );
+    match agent_ref(&app, id).rewind_state.as_ref().unwrap().phase {
+        crate::views::rewind::RewindPhase::CancelOffer { .. } => {}
+        ref other => panic!("expected the cancel offer, got {other:?}"),
+    }
+}
+
 /// Classic `/rewind` with a selected turn also lands on the confirm when confirm-before-rewind is on (default).
 #[test]
 fn classic_rewind_target_zero_opens_confirm() {
