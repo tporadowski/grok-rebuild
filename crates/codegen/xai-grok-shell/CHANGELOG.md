@@ -1,5 +1,32 @@
 # Changelog
 
+# 1.0.102 — 2026-12-02
+
+## Features
+
+- **Plugin install failures** explain when git is missing, and that you should install git and restart Grok.
+
+## Bug Fixes
+
+- **Sign-in in Grok Build 2.0** shows why the account was refused, and tells you to run `/login` with another account.
+- **Send Now during a running goal in Grok Build 2.0** drops a recap that would leave that message out.
+- **`/context` in Grok Build 2.0** updates its turn count after a rewind even when that rewind's turn start was not shown.
+- **A failed start in Grok Build 2.0** no longer repeats the same system error twice.
+- **The MCP startup chip** is no longer shown in the top row. `/mcps` still lists each server.
+- **A prompt given back unsent in Grok Build 2.0** from a steer or Send Now keeps its literal mark, so the next send does not treat it as a command.
+- **`/rewind` in Grok Build 2.0** no longer preselects the point that moved into a steer row that disappeared.
+- **`/context` in Grok Build 2.0** no longer counts a prompt that an exit left unfinished.
+- **Closing the session picker in Grok Build 2.0** stops its search, so the next search is not held up by the closed one.
+- **Canceling a queued retry** after a subscription upgrade also removes the Retrying line from the transcript.
+- **A `/compact` during a turn in Grok Build 2.0** still shows its rows after a reconnect.
+- **On Windows, a failed start of Grok Build 2.0** stops as soon as it cannot read the service, instead of waiting out the startup deadline.
+- **Cursor CLI chat lookup** treats a symlink under a chat id as no chat.
+- **`/rewind` in Grok Build 2.0** no longer preselects a later steer when the steers above it disappear together.
+- **The installer** prints one short line on success. Download progress, warnings, and errors still print.
+- **A `/plugins` action that fails after its window closes** leaves a notice in the transcript. A failed plugin auto-update is reported as well.
+- **An Execute script whose runtime is killed** while it writes an answer stops that script and its running command. Queued calls still run, and the next Execute says that earlier bindings are gone.
+
+
 # 1.0.101 — 2026-12-02
 
 ## Features
