@@ -414,6 +414,14 @@ pub fn render_peek_panel(
         return PeekRenderResult::default();
     }
 
+    // Blank the box. `set_style` keeps the glyph already in the cell, and a click
+    // beside the text copies that leftover character. The border is painted over this.
+    let bg = Style::reset().bg(theme.bg_base);
+    let fill = " ".repeat(area.width as usize);
+    for dy in 0..area.height {
+        buf.set_string(area.x, area.y + dy, &fill, bg);
+    }
+
     // Focus-aware chrome, mirroring the dispatch box's two-focus model
     // A focused reply input gets the bright selection border (and a caret below); an unfocused one (Tab) dims to the prompt border and hides the caret
     let border_fg = if panel.focused {
@@ -1523,6 +1531,61 @@ mod tests {
                 content_differs,
                 "unfocused simple peek must fade its content, not only the border",
             );
+        }
+    }
+
+    /// A click beside peek text selects cells the panel did not paint. Those cells must be
+    /// spaces, on a question panel and on the ordinary transcript peek. A leftover glyph from
+    /// the dispatch box underneath is what gets copied.
+    #[test]
+    fn click_beside_peek_text_copies_no_stray_glyph() {
+        use ratatui::buffer::Buffer;
+        use ratatui::layout::Rect;
+
+        let area = Rect::new(0, 0, 80, 8);
+        let theme = Theme::current();
+        // Question panel, then the ordinary transcript peek.
+        for question in [true, false] {
+            let mut clean = Buffer::empty(area);
+            let mut dirty = Buffer::empty(area);
+            for cell in dirty.content.iter_mut() {
+                cell.set_symbol("Q");
+            }
+            for buf in [&mut clean, &mut dirty] {
+                let mut panel_fields = fields(if question {
+                    "Awaiting your input"
+                } else {
+                    "Idle"
+                });
+                if question {
+                    panel_fields.question = Some("Hi?".into());
+                    panel_fields.options = vec![("yes".into(), "Yes".into())];
+                }
+                let panel = PeekPanelState::new(DashboardRowId::TopLevel(AgentId(0)), panel_fields);
+                let mut reply = test_reply();
+                let _ = render_peek_panel(
+                    buf,
+                    area,
+                    &panel,
+                    &mut reply,
+                    &theme,
+                    false,
+                    None,
+                    false,
+                    None,
+                    None,
+                    None,
+                );
+            }
+            let clean_syms: Vec<String> =
+                clean.content.iter().map(|c| c.symbol().to_string()).collect();
+            let dirty_syms: Vec<String> =
+                dirty.content.iter().map(|c| c.symbol().to_string()).collect();
+            assert_eq!(
+                clean_syms, dirty_syms,
+                "stale glyphs survived beside the peek text"
+            );
+            assert!(dirty_syms.iter().all(|s| s != "Q"));
         }
     }
 

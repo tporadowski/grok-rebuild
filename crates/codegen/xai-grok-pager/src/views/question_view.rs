@@ -1631,9 +1631,13 @@ pub fn render_question_view(
 
     let content_w = area.width.saturating_sub(QUESTION_VIEW_HPAD) as usize;
 
-    // Fill background, same as the focused prompt (bg_light)
-    let bg = Style::default().bg(theme.bg_light);
-    buf.set_style(area, bg);
+    // Blank the card. `set_style` keeps the glyph already in the cell, and a click
+    // beside the text copies that leftover character. Same fill the dispatch box uses.
+    let bg = Style::reset().bg(theme.bg_light);
+    let fill = " ".repeat(area.width as usize);
+    for dy in 0..area.height {
+        buf.set_string(area.x, area.y + dy, &fill, bg);
+    }
 
     // Accent line ┃ on the left column, blue to match the shortcut key color
     let accent_style = Style::default().fg(theme.accent_user);
@@ -1989,6 +1993,69 @@ mod tests {
         let text = option_clipboard_text("Run", "run `ls`");
         assert_eq!(text, "Run\nrun `ls`");
         assert!(text.contains("`ls`"));
+    }
+
+    /// A click beside the option text selects the cells the card did not paint.
+    /// Those cells must be spaces. A leftover glyph from the prompt underneath is what gets copied.
+    #[test]
+    fn click_beside_question_text_copies_no_stray_glyph() {
+        let theme = Theme::default();
+        let state = QuestionViewState::new(
+            "q".into(),
+            vec![Question {
+                question: "Pick?".into(),
+                options: vec![QuestionOption {
+                    label: "Yes".into(),
+                    description: String::new(),
+                    preview: None,
+                    id: None,
+                }],
+                multi_select: None,
+                id: None,
+            }],
+            StashedPrompt::default(),
+        );
+        let area = Rect::new(0, 0, 40, 12);
+        let mut clean = Buffer::empty(area);
+        let mut dirty = Buffer::empty(area);
+        for cell in dirty.content.iter_mut() {
+            cell.set_symbol("Q");
+        }
+        render_question_view(&mut clean, area, &state, None, &theme, true);
+        render_question_view(&mut dirty, area, &state, None, &theme, true);
+        let clean_syms: Vec<String> = clean
+            .content
+            .iter()
+            .map(|c| c.symbol().to_string())
+            .collect();
+        let dirty_syms: Vec<String> = dirty
+            .content
+            .iter()
+            .map(|c| c.symbol().to_string())
+            .collect();
+        assert_eq!(
+            clean_syms, dirty_syms,
+            "stale glyphs survived beside the question text"
+        );
+        let row = (0..area.height)
+            .find(|&y| {
+                (0..area.width).any(|x| dirty.cell((x, y)).is_some_and(|c| c.symbol() == "Y"))
+            })
+            .expect("option row");
+        let last_glyph = (0..area.width)
+            .rev()
+            .find(|&x| dirty.cell((x, row)).is_some_and(|c| c.symbol() != " "))
+            .expect("option text");
+        assert!(
+            last_glyph + 1 < area.width,
+            "option row filled the card; padding beside the text is missing"
+        );
+        assert_eq!(
+            dirty.cell((last_glyph + 1, row)).map(|c| c.symbol()),
+            Some(" ")
+        );
+        assert!(dirty_syms.iter().any(|s| s == "Y"));
+        assert!(dirty_syms.iter().all(|s| s != "Q"));
     }
 
     fn at<'a, T>(xs: &'a [T], i: usize) -> &'a T {
