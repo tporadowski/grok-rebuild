@@ -3232,6 +3232,77 @@ mod tests {
         }
     }
 
+    fn host_turn_user_chunk(text: &str) -> SessionUpdate {
+        let chunk = acp::ContentChunk::new(acp::ContentBlock::Text(acp::TextContent::new(
+            text.to_string(),
+        )))
+        .meta(serde_json::json!({ "hostTurn": true }).as_object().cloned());
+        SessionUpdate::Acp(Box::new(acp::SessionNotification::new(
+            acp::SessionId::new("s"),
+            acp::SessionUpdate::UserMessageChunk(chunk),
+        )))
+    }
+
+    fn user_chunk_text(update: &SessionUpdate) -> Option<&str> {
+        let SessionUpdate::Acp(notification) = update else {
+            return None;
+        };
+        let acp::SessionUpdate::UserMessageChunk(chunk) = &notification.update else {
+            return None;
+        };
+        let acp::ContentBlock::Text(text) = &chunk.content else {
+            return None;
+        };
+        Some(text.text.as_str())
+    }
+
+    #[test]
+    fn rewind_keeps_a_typed_compact_prompt_after_the_marker() {
+        let updates = vec![
+            user_chunk("keep", Some(0)),
+            agent_chunk("a0"),
+            user_chunk("drop", Some(1)),
+            host_turn_user_chunk("/compact-before"),
+            agent_chunk("a1"),
+            SessionUpdate::Xai(Box::new(
+                crate::extensions::notification::SessionNotification {
+                    session_id: acp::SessionId::new("s"),
+                    update: crate::extensions::notification::SessionUpdate::RewindMarker {
+                        target_prompt_index: 1,
+                        created_at: "2026-01-01T00:00:00Z".to_string(),
+                    },
+                    meta: None,
+                },
+            )),
+            host_turn_user_chunk("/compact"),
+            agent_chunk("after"),
+        ];
+        let kept = filter_rewind_updates(updates.clone());
+        let texts: Vec<&str> = kept.iter().filter_map(user_chunk_text).collect();
+        assert_eq!(texts, vec!["keep", "/compact"]);
+
+        let lines: Vec<String> = updates
+            .iter()
+            .map(|update| {
+                let envelope = SessionUpdateEnvelope::from_update(update).unwrap();
+                serde_json::to_string(&envelope).unwrap()
+            })
+            .collect();
+        let refs: Vec<&str> = lines.iter().map(String::as_str).collect();
+        let kept_lines = filter_rewind_lines(refs);
+        assert!(
+            kept_lines.iter().any(|line| line.contains("/compact\"")),
+            "reload must keep the compact typed after rewind"
+        );
+        assert!(
+            kept_lines
+                .iter()
+                .all(|line| !line.contains("/compact-before")),
+            "a compact inside the rewound branch stays rewound"
+        );
+        assert!(kept_lines.iter().all(|line| !line.contains("\"drop\"")));
+    }
+
     #[test]
     fn updates_truncate_ignores_unmarked_phantoms_when_markers_present() {
         let updates = vec![
