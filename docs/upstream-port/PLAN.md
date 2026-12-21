@@ -1976,7 +1976,7 @@ Refresh these numbers at the end of a session.
 
 Catalog rows: 1287. Pending: 216. Skipped: 10. Done: 824. Already: 132. Deferred: 105.
 
-**Next:** `v102-f01`.
+**Next:** `v102-x13`.
 
 ## Waves
 
@@ -3156,7 +3156,7 @@ id | status | wave | kind | flag | covered | note
 - v101-f01 | done | W14 | Features |  |  | **`.cursor/rules/*.mdc` files** load by their frontmatter (`alwaysApply`, `globs`, and `description`).
 - v101-x03 | done | W14 | Bug Fixes |  |  | **A failed start with exit status 127** explains that the shell could not find or start the command.
 - v101-x07 | done | W14 | Bug Fixes |  |  | **`/rewind`** no longer selects the wrong point when a steer row disappears during turn cancellation.
-- v102-f01 | pending | W14 | Features |  |  | **Plugin install failures** explain when git is missing, and that you should install git and restart Grok.
+- v102-f01 | done | W14 | Features |  |  | **Plugin install failures** explain when git is missing, and that you should install git and restart Grok.
 - v102-x13 | pending | W14 | Bug Fixes |  |  | **Cursor CLI chat lookup** treats a symlink under a chat id as no chat.
 - v102-x15 | pending | W14 | Bug Fixes |  |  | **The installer** prints one short line on success. Download progress, warnings, and errors still print.
 - v102-x17 | pending | W14 | Bug Fixes |  |  | **An Execute script whose runtime is killed** while it writes an answer stops that script and its running command. Queued calls still run, and the next Execute says that earlier bindings are gone.

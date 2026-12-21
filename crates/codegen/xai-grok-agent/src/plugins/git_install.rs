@@ -415,7 +415,7 @@ fn clone_repo(
     tracing::info!(url, target = %target.display(), "cloning plugin repo");
 
     let output = cmd.output().map_err(|e| InstallError::InstallFailed {
-        detail: format!("failed to run git clone: {e}"),
+        detail: xai_tty_utils::git_spawn_failure(&e, format!("failed to run git clone: {e}")),
     })?;
 
     if !output.status.success() {
@@ -481,9 +481,12 @@ fn run_git_in_capture(cwd: &Path, args: &[&str]) -> Result<std::process::Output,
     // Same auth/LFS/SSH suppression as marketplace cache clones.
     let mut cmd = xai_tty_utils::git_command();
     cmd.args(args).current_dir(cwd);
-    let output = cmd
-        .output()
-        .map_err(|e| format!("failed to run git {}: {e}", args.first().unwrap_or(&"")))?;
+    let output = cmd.output().map_err(|e| {
+        xai_tty_utils::git_spawn_failure(
+            &e,
+            format!("failed to run git {}: {e}", args.first().unwrap_or(&"")),
+        )
+    })?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         return Err(format!(
@@ -742,7 +745,10 @@ pub fn update_repo(
             let mut cmd = xai_tty_utils::git_command();
             cmd.args(["pull", "--ff-only"]).current_dir(repo_path);
             let output = cmd.output().map_err(|e| InstallError::InstallFailed {
-                detail: format!("failed to run git pull: {e}"),
+                detail: xai_tty_utils::git_spawn_failure(
+                    &e,
+                    format!("failed to run git pull: {e}"),
+                ),
             })?;
 
             if !output.status.success() {

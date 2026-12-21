@@ -20,6 +20,7 @@ xai-hooks-plugins-types = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }
+xai-grok-agent = { workspace = true }
 
 [lints]
 workspace = true

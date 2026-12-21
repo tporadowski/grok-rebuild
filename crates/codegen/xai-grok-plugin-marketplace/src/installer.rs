@@ -496,7 +496,7 @@ fn clone_repo_to_path(
     }
     cmd.arg("--").arg(url).arg(target);
     let output = cmd.output().map_err(|e| InstallError::InstallFailed {
-        detail: format!("failed to run git clone: {e}"),
+        detail: xai_tty_utils::git_spawn_failure(&e, format!("failed to run git clone: {e}")),
     })?;
     if !output.status.success() {
         let _ = remove_path_if_exists(target);
@@ -552,9 +552,12 @@ fn run_git_in(cwd: &Path, args: &[&str]) -> Result<(), String> {
 fn run_git_in_capture(cwd: &Path, args: &[&str]) -> Result<std::process::Output, String> {
     let mut cmd = xai_tty_utils::git_command();
     cmd.args(args).current_dir(cwd);
-    let output = cmd
-        .output()
-        .map_err(|e| format!("failed to run git {}: {e}", args.first().unwrap_or(&"")))?;
+    let output = cmd.output().map_err(|e| {
+        xai_tty_utils::git_spawn_failure(
+            &e,
+            format!("failed to run git {}: {e}", args.first().unwrap_or(&"")),
+        )
+    })?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         return Err(format!(

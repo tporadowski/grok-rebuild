@@ -153,9 +153,9 @@ pub fn is_pinned_commit_mismatch(error: &str) -> bool {
 fn checked_out_commit(repo_dir: &Path) -> Result<String, String> {
     let mut cmd = git_command();
     cmd.current_dir(repo_dir).args(["rev-parse", "HEAD"]);
-    let output = cmd
-        .output()
-        .map_err(|err| format!("git rev-parse failed: {err}"))?;
+    let output = cmd.output().map_err(|err| {
+        xai_tty_utils::git_spawn_failure(&err, format!("git rev-parse failed: {err}"))
+    })?;
     if !output.status.success() {
         return Err(git_failure_message("rev-parse", &output.stderr));
     }
@@ -312,9 +312,9 @@ fn run_git_timed(cmd: &mut Command, what: &str, timeout: Duration) -> Result<(),
     cmd.stdout(Stdio::null());
     cmd.stderr(Stdio::piped());
     #[allow(clippy::disallowed_methods)] // The child is enrolled before any waiter thread starts
-    let mut child = cmd
-        .spawn()
-        .map_err(|e| format!("failed to run git {what}: {e}"))?;
+    let mut child = cmd.spawn().map_err(|e| {
+        xai_tty_utils::git_spawn_failure(&e, format!("failed to run git {what}: {e}"))
+    })?;
     let group = match xai_tty_utils::global_process_scope().enroll_std(&child) {
         Ok(group) => group,
         Err(error) => {
@@ -761,9 +761,9 @@ fn pick_advertised_ref(git_ref: &str, names: &[String]) -> Option<String> {
 fn advertised_head_and_tag_refs(url: &str) -> Result<Vec<String>, String> {
     let mut cmd = git_command();
     cmd.args(["ls-remote", "--heads", "--tags", "--", url]);
-    let output = cmd
-        .output()
-        .map_err(|err| format!("git ls-remote failed: {err}"))?;
+    let output = cmd.output().map_err(|err| {
+        xai_tty_utils::git_spawn_failure(&err, format!("git ls-remote failed: {err}"))
+    })?;
     if !output.status.success() {
         return Err(git_failure_message("ls-remote", &output.stderr));
     }

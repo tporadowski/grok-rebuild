@@ -1046,6 +1046,24 @@ fn git_command_base() -> std::process::Command {
     cmd
 }
 
+/// Sentence shown when the git binary itself cannot be started.
+/// Any other spawn error returns `None` so the caller keeps its own text.
+pub fn missing_git_install_message(error: &std::io::Error) -> Option<&'static str> {
+    if error.kind() == std::io::ErrorKind::NotFound {
+        Some("Git is missing. Install git and restart Grok.")
+    } else {
+        None
+    }
+}
+
+/// Plugin-install detail for a failed git spawn.
+/// A missing binary uses [`missing_git_install_message`]; every other error uses `fallback`.
+pub fn git_spawn_failure(error: &std::io::Error, fallback: String) -> String {
+    missing_git_install_message(error)
+        .map(str::to_string)
+        .unwrap_or(fallback)
+}
+
 fn passthrough_pager() -> &'static str {
     #[cfg(unix)]
     {
@@ -1402,6 +1420,37 @@ mod tests {
         let lock_envs: HashMap<_, _> = locking.get_envs().collect();
         let read_envs: HashMap<_, _> = reading.get_envs().collect();
         assert_eq!(lock_envs, read_envs);
+    }
+
+    #[test]
+    fn missing_git_binary_says_to_install_git_and_restart() {
+        let missing = std::env::temp_dir().join("grok-v102-f01-missing-git");
+        let err = std::process::Command::new(&missing)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .output()
+            .expect_err("a path that is not a git binary");
+        assert_eq!(err.kind(), std::io::ErrorKind::NotFound);
+        assert_eq!(
+            missing_git_install_message(&err),
+            Some("Git is missing. Install git and restart Grok.")
+        );
+        let shown = git_spawn_failure(&err, format!("failed to run git clone: {err}"));
+        assert_eq!(shown, "Git is missing. Install git and restart Grok.");
+        assert!(!shown.contains("failed to run git"));
+
+        let denied = std::process::Command::new("/tmp")
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .output()
+            .expect_err("a directory is not a git binary");
+        assert_eq!(denied.kind(), std::io::ErrorKind::PermissionDenied);
+        assert!(missing_git_install_message(&denied).is_none());
+        let kept = git_spawn_failure(&denied, format!("failed to run git clone: {denied}"));
+        assert_eq!(kept, format!("failed to run git clone: {denied}"));
+        assert!(!kept.contains("restart Grok"));
     }
 
     #[cfg(unix)]
