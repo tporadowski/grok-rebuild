@@ -3236,15 +3236,15 @@ fn signaled_while_unreaped(pid: u32) -> bool {
 /// macOS has `waitid`, and that nix release leaves the wrapper out.
 #[cfg(target_os = "macos")]
 fn signaled_while_unreaped(pid: u32) -> bool {
-    let Ok(id) = libc::id_t::try_from(pid) else {
+    let Ok(id) = nix::libc::id_t::try_from(pid) else {
         return false;
     };
-    let mut info = std::mem::MaybeUninit::<libc::siginfo_t>::zeroed();
-    let options = libc::WEXITED | libc::WNOHANG | libc::WNOWAIT;
+    let mut info = std::mem::MaybeUninit::<nix::libc::siginfo_t>::zeroed();
+    let options = nix::libc::WEXITED | nix::libc::WNOHANG | nix::libc::WNOWAIT;
     // SAFETY: `info` is a zeroed out-buffer. WNOWAIT leaves the child unreaped,
     // so a later `try_wait` still observes the same exit.
     let info = unsafe {
-        let rc = libc::waitid(libc::P_PID, id, info.as_mut_ptr(), options);
+        let rc = nix::libc::waitid(nix::libc::P_PID, id, info.as_mut_ptr(), options);
         if rc != 0 {
             return false;
         }
@@ -3253,7 +3253,7 @@ fn signaled_while_unreaped(pid: u32) -> bool {
     if info.si_pid == 0 {
         return false;
     }
-    info.si_code == libc::CLD_KILLED || info.si_code == libc::CLD_DUMPED
+    info.si_code == nix::libc::CLD_KILLED || info.si_code == nix::libc::CLD_DUMPED
 }
 
 /// No non-reaping wait on the remaining Unix targets.
