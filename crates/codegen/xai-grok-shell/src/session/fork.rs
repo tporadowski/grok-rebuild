@@ -416,6 +416,141 @@ mod tests {
         assert!(reminder.contains(&format!("The source checkout is {source_cwd}.")));
     }
 
+    /// A full `--fork-session` copy keeps the host-turn `/compact` echo, and replay still drops one that sat in the rewound branch.
+    #[tokio::test]
+    async fn fork_session_keeps_a_typed_compact_prompt_for_replay() {
+        use crate::session::persistence::default_model_id;
+        use crate::session::storage::{
+            SessionUpdate, StorageAdapter, is_host_turn_chunk, prepare_replay_lines,
+        };
+
+        let root = tempfile::TempDir::new().unwrap();
+        let adapter = JsonlStorageAdapter::with_root(root.path().to_path_buf());
+        let source = Info {
+            id: acp::SessionId::new("source-compact-copy"),
+            cwd: "/src".to_string(),
+        };
+        adapter
+            .init_session(&source, default_model_id())
+            .await
+            .unwrap();
+
+        let user = |text: &str, prompt_index: usize| {
+            let chunk = acp::ContentChunk::new(acp::ContentBlock::Text(acp::TextContent::new(
+                text.to_string(),
+            )))
+            .meta(
+                serde_json::json!({ "promptIndex": prompt_index })
+                    .as_object()
+                    .cloned(),
+            );
+            SessionUpdate::Acp(Box::new(acp::SessionNotification::new(
+                source.id.clone(),
+                acp::SessionUpdate::UserMessageChunk(chunk),
+            )))
+        };
+        let host = |text: &str| {
+            let chunk = acp::ContentChunk::new(acp::ContentBlock::Text(acp::TextContent::new(
+                text.to_string(),
+            )))
+            .meta(serde_json::json!({ "hostTurn": true }).as_object().cloned());
+            SessionUpdate::Acp(Box::new(acp::SessionNotification::new(
+                source.id.clone(),
+                acp::SessionUpdate::UserMessageChunk(chunk),
+            )))
+        };
+        let agent = |text: &str| {
+            SessionUpdate::Acp(Box::new(acp::SessionNotification::new(
+                source.id.clone(),
+                acp::SessionUpdate::AgentMessageChunk(acp::ContentChunk::new(
+                    acp::ContentBlock::Text(acp::TextContent::new(text.to_string())),
+                )),
+            )))
+        };
+        let marker = SessionUpdate::Xai(Box::new(
+            crate::extensions::notification::SessionNotification {
+                session_id: source.id.clone(),
+                update: crate::extensions::notification::SessionUpdate::RewindMarker {
+                    target_prompt_index: 1,
+                    created_at: "2026-01-01T00:00:00Z".to_string(),
+                },
+                meta: None,
+            },
+        ));
+        for update in [
+            user("keep", 0),
+            agent("a0"),
+            user("drop", 1),
+            host("/compact-before"),
+            marker,
+            host("/compact"),
+        ] {
+            adapter.append_update(&source, &update).await.unwrap();
+        }
+
+        let response = fork_session_in(
+            ForkSessionRequest {
+                source_session_id: source.id.to_string(),
+                source_cwd: source.cwd.clone(),
+                new_cwd: source.cwd.clone(),
+                new_session_id: Some("forked-compact".to_string()),
+                ..Default::default()
+            },
+            "agent",
+            None,
+            root.path(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(response.new_session_id, "forked-compact");
+
+        let target = Info {
+            id: acp::SessionId::new(response.new_session_id),
+            cwd: source.cwd.clone(),
+        };
+        let loaded = adapter.load_session(&target).await.unwrap();
+        let copied = loaded.updates.iter().find(|update| {
+            let SessionUpdate::Acp(notification) = update else {
+                return false;
+            };
+            let acp::SessionUpdate::UserMessageChunk(chunk) = &notification.update else {
+                return false;
+            };
+            let acp::ContentBlock::Text(text) = &chunk.content else {
+                return false;
+            };
+            text.text == "/compact" && is_host_turn_chunk(chunk)
+        });
+        let Some(SessionUpdate::Acp(notification)) = copied else {
+            panic!("fork must keep the typed /compact host-turn echo");
+        };
+        assert_eq!(notification.session_id.to_string(), "forked-compact");
+
+        let path = adapter
+            .updates_file_path(&target)
+            .expect("fork writes updates.jsonl");
+        let contents = std::fs::read_to_string(path).unwrap();
+        assert!(
+            contents.contains("/compact-before"),
+            "a full copy keeps the rewound branch on disk"
+        );
+        let replay = prepare_replay_lines(&contents, None);
+        assert!(
+            replay
+                .lines
+                .iter()
+                .any(|line| line.contains("/compact\"") && line.contains("hostTurn")),
+            "reload of the fork must keep the compact typed after rewind"
+        );
+        assert!(
+            replay
+                .lines
+                .iter()
+                .all(|line| !line.contains("/compact-before")),
+            "a compact inside the rewound branch stays rewound"
+        );
+    }
+
     #[tokio::test]
     async fn worktree_fork_keeps_the_title_captured_before_the_source_is_renamed() {
         use crate::session::persistence::default_model_id;
