@@ -56,6 +56,14 @@ Never decompile the official `grok` binary and never paste recovered pseudocode 
 
 Append new entries as `D-019`, `D-020`, and so on. Do not renumber.
 
+### D-439 — A refused send or a model switch that does not fit has no literal mark to keep
+
+`v103-x11`. A prompt the server refused goes back through `restore_refused_prompt_for_manual_resend` in `crates/codegen/xai-grok-pager/src/app/dispatch/auth.rs`. That writes `InFlightPrompt` text, chips, images, and the cursor into an empty composer. A send the agent never acknowledges goes back through `rewind_in_flight_prompt` in `crates/codegen/xai-grok-pager/src/app/dispatch/turn.rs`, which `fire_fail_safe` in `crates/codegen/xai-grok-pager/src/app/dispatch/prompt_ack.rs` calls. That restore writes the same fields.
+
+A model switch that does not fit is `SwitchModelError::IncompatibleAgent` in `handle_switch_model_complete` (`crates/codegen/xai-grok-pager/src/app/dispatch/session/lifecycle.rs`). It opens `open_agent_type_mismatch_question`, which calls `prompt.stash()`. Closing the question restores that snapshot in `submit_question_answers` (`crates/codegen/xai-grok-pager/src/app/agent_view/interactions.rs`) via `prompt.restore`. `StashedPrompt` in `crates/codegen/xai-grok-pager/src/views/prompt_widget/mod.rs` stores text, cursor, images, chips, the image counter, and the image undo stash.
+
+`InFlightPrompt` and `StashedPrompt` have no field for a literal mark. The send path's `literal` argument still skips slash parsing for that one call only (D-427). The next Enter on the restored text has nothing to read, so an unmarked `/compact` still runs as a command (`v54-x14`). Keeping literal and run-alone options on any unsent restore stays `v100-x01` (D-408).
+
 ### D-438 — `/context` already keeps the rewound turn count after a reload that missed that turn's start
 
 `v103-x09`. `/context` reads `ContextInfo.turn_count` from `build_session_info` in `crates/codegen/xai-grok-shell/src/session/acp_session_impl/session_setup.rs`. That field is `signals.turn_count`. A conversation rewind clips the counter to the rewind target and queues `PersistenceMsg::Signals` from `handle_rewind` in `crates/codegen/xai-grok-shell/src/session/acp_session_impl/rewind.rs`. Cold load in `crates/codegen/xai-grok-shell/src/session/acp_session_impl/spawn.rs` calls `restore_signals` when `signals.json` is present. With no file, `seed_counts` uses the user-item count minus one and counts tool calls from assistant items. A reload whose rewind turn never stored its start still returns the clipped count and the tool-call count stored in that file. Reseeding the reloaded transcript produces a different turn count and a tool-call count of zero.
@@ -1987,7 +1995,7 @@ Refresh these numbers at the end of a session.
 | Wave | Name | Pending | Skipped | Done | Already | Deferred |
 |---|---|---:|---:|---:|---:|---:|
 | W1 | Breaking changes | 0 | 0 | 6 | 0 | 2 |
-| W2 | CLI surface | 45 | 0 | 37 | 8 | 16 |
+| W2 | CLI surface | 44 | 0 | 37 | 8 | 17 |
 | W3 | Permissions, sandbox, and config | 31 | 0 | 34 | 14 | 13 |
 | W6 | Memory | 0 | 0 | 6 | 1 | 0 |
 | W4 | Hooks | 6 | 0 | 29 | 10 | 3 |
@@ -2004,9 +2012,9 @@ Refresh these numbers at the end of a session.
 | W15 | Performance | 6 | 0 | 25 | 6 | 5 |
 | W16 | Fork regression | 0 | 0 | 9 | 0 | 0 |
 
-Catalog rows: 1287. Pending: 192. Skipped: 10. Done: 839. Already: 135. Deferred: 111.
+Catalog rows: 1287. Pending: 191. Skipped: 10. Done: 839. Already: 135. Deferred: 112.
 
-**Next:** `v103-x11`.
+**Next:** `v103-x12`.
 
 ## Waves
 
@@ -2016,7 +2024,7 @@ Pending: 0. Done: 6. Deferred: 2 (`v108-b01`; `v51-b01`, D-020). Look first: Sha
 
 ### W2 — CLI surface
 
-Pending: 45. Done: 37 (`v103-x10`; `v103-x03`; `v102-x14`, D-432; `v102-x11`, D-430; `v102-x07`, D-428; `v102-x03`, D-425; `v102-x02`, D-424; `v101-x04`, D-416; `v101-x02`, D-415; `v101-x01`, D-414; `v100-x02`, D-403; `v99-f07`, D-387; `v99-f05`, D-386; `v99-f03`, D-384; `v92-f01`; `v91-f04`; `v91-f03`; `v89-f02`). Already: 8 (`v103-x09`, D-438; `v103-x07`, D-437; `v102-x08`, D-429; `v100-x06`, D-406; `v100-x05`, D-405; `v100-x03`, D-404; `v99-f08`, D-388; `v89-x07`, D-335). Deferred: 16 (`v103-x05`, D-436; `v103-x04`, D-435; `v102-x12`, D-431; `v102-x06`, D-427; `v102-x04`, D-426; `v101-x08`, D-417; `v99-f04`, D-385; `v99-x08`; `v99-x14`; `v109-f05`; `v110-f02`; `v111-f02`; `v111-x15`; `v112-x06`; `v112-x15`; `v86-x21`, D-265). Look first: Clap structs in `crates/codegen/xai-grok-pager-bin/src/main.rs`. `grok -p --resume` with another flag names that flag (`v86-x32`, D-266). Cursor worker already exists: `xai-grok-shell/src/agent/cursor_worker_config.rs` and the leader's `CursorWorkerStartArgs`. `grok usage` today prints session tokens. A plan-limit query that needs a background service not present in this tree is deferred, not invented. Bundled MinGit selects schannel in its system gitconfig when a child is given that git, and when the installer publishes the tree. A global or repo backend still wins. Windows was not run (`v83-x03`, D-239).
+Pending: 44. Done: 37 (`v103-x10`; `v103-x03`; `v102-x14`, D-432; `v102-x11`, D-430; `v102-x07`, D-428; `v102-x03`, D-425; `v102-x02`, D-424; `v101-x04`, D-416; `v101-x02`, D-415; `v101-x01`, D-414; `v100-x02`, D-403; `v99-f07`, D-387; `v99-f05`, D-386; `v99-f03`, D-384; `v92-f01`; `v91-f04`; `v91-f03`; `v89-f02`). Already: 8 (`v103-x09`, D-438; `v103-x07`, D-437; `v102-x08`, D-429; `v100-x06`, D-406; `v100-x05`, D-405; `v100-x03`, D-404; `v99-f08`, D-388; `v89-x07`, D-335). Deferred: 17 (`v103-x11`, D-439; `v103-x05`, D-436; `v103-x04`, D-435; `v102-x12`, D-431; `v102-x06`, D-427; `v102-x04`, D-426; `v101-x08`, D-417; `v99-f04`, D-385; `v99-x08`; `v99-x14`; `v109-f05`; `v110-f02`; `v111-f02`; `v111-x15`; `v112-x06`; `v112-x15`; `v86-x21`, D-265). Look first: Clap structs in `crates/codegen/xai-grok-pager-bin/src/main.rs`. `grok -p --resume` with another flag names that flag (`v86-x32`, D-266). Cursor worker already exists: `xai-grok-shell/src/agent/cursor_worker_config.rs` and the leader's `CursorWorkerStartArgs`. `grok usage` today prints session tokens. A plan-limit query that needs a background service not present in this tree is deferred, not invented. Bundled MinGit selects schannel in its system gitconfig when a child is given that git, and when the installer publishes the tree. A global or repo backend still wins. Windows was not run (`v83-x03`, D-239).
 
 ### W3 — Permissions, sandbox, and config
 
@@ -2970,7 +2978,7 @@ id | status | wave | kind | flag | covered | note
 - v103-x07 | already | W2 | Bug Fixes |  |  | **`/rewind` in Grok Build 2.0** does not open its list when the session is still busy as the turn settles.
 - v103-x09 | already | W2 | Bug Fixes |  |  | **`/context` in Grok Build 2.0** keeps its turn count after a reload when a reconnect missed the start of the turn that carried a `/rewind`.
 - v103-x10 | done | W2 | Bug Fixes |  |  | **After a reconnect in Grok Build 2.0**, a row you selected stays selected when the reconnect finishes.
-- v103-x11 | pending | W2 | Bug Fixes |  |  | **A prompt given back unsent in Grok Build 2.0** because the send was refused, or after a model switch that does not fit, keeps its literal mark.
+- v103-x11 | deferred | W2 | Bug Fixes |  |  | **A prompt given back unsent in Grok Build 2.0** because the send was refused, or after a model switch that does not fit, keeps its literal mark.
 - v103-x12 | pending | W2 | Bug Fixes |  |  | **`/compact` in Grok Build 2.0** keeps its start and result lines in place after a reload, including in minimal mode.
 - v104-f01 | pending | W2 | Features |  |  | **Tables** copied from Grok now paste as formatted tables into Outlook, Teams, and other apps that accept HTML.
 - v104-x04 | pending | W2 | Bug Fixes |  |  | **Send Now** in Grok Build 2.0 no longer drops a message sent into a running goal when that round ends first.
