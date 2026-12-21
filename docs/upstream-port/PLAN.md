@@ -56,6 +56,10 @@ Never decompile the official `grok` binary and never paste recovered pseudocode 
 
 Append new entries as `D-019`, `D-020`, and so on. Do not renumber.
 
+### D-436 — A failed start still has no supervisor to name the missing folder
+
+`v103-x05`. The note names the missing working folder when a failed start of Grok Build 2.0 cannot find Node for that reason. That sentence belongs to `gateway_bridge::local_workspace_supervisor::start_own`, the same starter as D-426 and D-431. `start_own_local_workspace_if_needed` in `crates/codegen/xai-grok-shell/src/agent/mvp_agent/agent_ops.rs` is compiled only for `local-workspace` on Unix. `xai-grok-shell` leaves `local-workspace` off by default (`default = []`). The shell crate has no `mod gateway_bridge`. A search for a Node lookup on that start found no message to change. A supervisor added so a missing folder can be named would invent the starter. The Node binary a start cannot run stays `v104-x06`.
+
 ### D-435 — A /btw answer still has no path into its own session
 
 `v103-x04`. The note keeps images, attached files, and code citations when a finished `/btw` answer is opened as its own session. D-309 still holds. `x.ai/btw` (`crates/codegen/xai-grok-shell/src/extensions/btw.rs`) sends `SessionCommand::SideQuestion` and returns the answer. `handle_side_question` stores a `BtwEntry` on the parent session's `btw_history.jsonl` under a `btw-` id. That id is not a session directory. The overlay (`crates/codegen/xai-grok-pager/src/views/btw_overlay.rs`) offers copy and close. The folded row (`crates/codegen/xai-grok-pager/src/scrollback/blocks/btw.rs`) offers copy. Neither calls `switch_to_agent` or `dispatch_new_session_from_tab`. A same-directory fork that already keeps those prompt parts stays `v100-x03` (D-404). Usage on a session opened from a `/btw` answer stays `v104-x08`. A full copy that keeps a typed `/compact` row stays `v104-x11`.
@@ -1973,7 +1977,7 @@ Refresh these numbers at the end of a session.
 | Wave | Name | Pending | Skipped | Done | Already | Deferred |
 |---|---|---:|---:|---:|---:|---:|
 | W1 | Breaking changes | 0 | 0 | 6 | 0 | 2 |
-| W2 | CLI surface | 49 | 0 | 36 | 6 | 15 |
+| W2 | CLI surface | 48 | 0 | 36 | 6 | 16 |
 | W3 | Permissions, sandbox, and config | 31 | 0 | 34 | 14 | 13 |
 | W6 | Memory | 0 | 0 | 6 | 1 | 0 |
 | W4 | Hooks | 6 | 0 | 29 | 10 | 3 |
@@ -1990,9 +1994,9 @@ Refresh these numbers at the end of a session.
 | W15 | Performance | 6 | 0 | 25 | 6 | 5 |
 | W16 | Fork regression | 0 | 0 | 9 | 0 | 0 |
 
-Catalog rows: 1287. Pending: 196. Skipped: 10. Done: 838. Already: 133. Deferred: 110.
+Catalog rows: 1287. Pending: 195. Skipped: 10. Done: 838. Already: 133. Deferred: 111.
 
-**Next:** `v103-x05`.
+**Next:** `v103-x07`.
 
 ## Waves
 
@@ -2002,7 +2006,7 @@ Pending: 0. Done: 6. Deferred: 2 (`v108-b01`; `v51-b01`, D-020). Look first: Sha
 
 ### W2 — CLI surface
 
-Pending: 49. Done: 36 (`v103-x03`; `v102-x14`, D-432; `v102-x11`, D-430; `v102-x07`, D-428; `v102-x03`, D-425; `v102-x02`, D-424; `v101-x04`, D-416; `v101-x02`, D-415; `v101-x01`, D-414; `v100-x02`, D-403; `v99-f07`, D-387; `v99-f05`, D-386; `v99-f03`, D-384; `v92-f01`; `v91-f04`; `v91-f03`; `v89-f02`). Already: 6 (`v102-x08`, D-429; `v100-x06`, D-406; `v100-x05`, D-405; `v100-x03`, D-404; `v99-f08`, D-388; `v89-x07`, D-335). Deferred: 15 (`v103-x04`, D-435; `v102-x12`, D-431; `v102-x06`, D-427; `v102-x04`, D-426; `v101-x08`, D-417; `v99-f04`, D-385; `v99-x08`; `v99-x14`; `v109-f05`; `v110-f02`; `v111-f02`; `v111-x15`; `v112-x06`; `v112-x15`; `v86-x21`, D-265). Look first: Clap structs in `crates/codegen/xai-grok-pager-bin/src/main.rs`. `grok -p --resume` with another flag names that flag (`v86-x32`, D-266). Cursor worker already exists: `xai-grok-shell/src/agent/cursor_worker_config.rs` and the leader's `CursorWorkerStartArgs`. `grok usage` today prints session tokens. A plan-limit query that needs a background service not present in this tree is deferred, not invented. Bundled MinGit selects schannel in its system gitconfig when a child is given that git, and when the installer publishes the tree. A global or repo backend still wins. Windows was not run (`v83-x03`, D-239).
+Pending: 48. Done: 36 (`v103-x03`; `v102-x14`, D-432; `v102-x11`, D-430; `v102-x07`, D-428; `v102-x03`, D-425; `v102-x02`, D-424; `v101-x04`, D-416; `v101-x02`, D-415; `v101-x01`, D-414; `v100-x02`, D-403; `v99-f07`, D-387; `v99-f05`, D-386; `v99-f03`, D-384; `v92-f01`; `v91-f04`; `v91-f03`; `v89-f02`). Already: 6 (`v102-x08`, D-429; `v100-x06`, D-406; `v100-x05`, D-405; `v100-x03`, D-404; `v99-f08`, D-388; `v89-x07`, D-335). Deferred: 16 (`v103-x05`, D-436; `v103-x04`, D-435; `v102-x12`, D-431; `v102-x06`, D-427; `v102-x04`, D-426; `v101-x08`, D-417; `v99-f04`, D-385; `v99-x08`; `v99-x14`; `v109-f05`; `v110-f02`; `v111-f02`; `v111-x15`; `v112-x06`; `v112-x15`; `v86-x21`, D-265). Look first: Clap structs in `crates/codegen/xai-grok-pager-bin/src/main.rs`. `grok -p --resume` with another flag names that flag (`v86-x32`, D-266). Cursor worker already exists: `xai-grok-shell/src/agent/cursor_worker_config.rs` and the leader's `CursorWorkerStartArgs`. `grok usage` today prints session tokens. A plan-limit query that needs a background service not present in this tree is deferred, not invented. Bundled MinGit selects schannel in its system gitconfig when a child is given that git, and when the installer publishes the tree. A global or repo backend still wins. Windows was not run (`v83-x03`, D-239).
 
 ### W3 — Permissions, sandbox, and config
 
@@ -2952,7 +2956,7 @@ id | status | wave | kind | flag | covered | note
 - v102-x14 | done | W2 | Bug Fixes |  |  | **`/rewind` in Grok Build 2.0** no longer preselects a later steer when the steers above it disappear together.
 - v103-x03 | done | W2 | Bug Fixes |  |  | **Reading saved session details in Grok Build 2.0** no longer stalls the session when that read is slow.
 - v103-x04 | deferred | W2 | Bug Fixes |  |  | **Opening a `/btw` answer as its own session in Grok Build 2.0** keeps images, attached files, and code citations from the source prompts.
-- v103-x05 | pending | W2 | Bug Fixes |  |  | **A failed start in Grok Build 2.0** names the missing working folder when that is why it cannot find Node.
+- v103-x05 | deferred | W2 | Bug Fixes |  |  | **A failed start in Grok Build 2.0** names the missing working folder when that is why it cannot find Node.
 - v103-x07 | pending | W2 | Bug Fixes |  |  | **`/rewind` in Grok Build 2.0** does not open its list when the session is still busy as the turn settles.
 - v103-x09 | pending | W2 | Bug Fixes |  |  | **`/context` in Grok Build 2.0** keeps its turn count after a reload when a reconnect missed the start of the turn that carried a `/rewind`.
 - v103-x10 | pending | W2 | Bug Fixes |  |  | **After a reconnect in Grok Build 2.0**, a row you selected stays selected when the reconnect finishes.
