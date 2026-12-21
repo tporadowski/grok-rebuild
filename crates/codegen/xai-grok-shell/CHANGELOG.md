@@ -1,5 +1,26 @@
 # Changelog
 
+# 1.0.104 — 2026-12-04
+
+## Features
+
+- **Tables** copied from Grok now paste as formatted tables into Outlook, Teams, and other apps that accept HTML.
+
+## Bug Fixes
+
+- **`/model`** shows newly added models when you open it, even if the cached list is a few minutes old.
+- **`grok inspect`** and **`grok mcp doctor`** now name servers from `~/.cursor/mcp.json` or a project's `.cursor/mcp.json`, and doctor quotes a working `--trust` command.
+- **Prompts queued behind a running turn in Grok Build 2.0** show again after the session list has stopped updating.
+- **Send Now** in Grok Build 2.0 no longer drops a message sent into a running goal when that round ends first.
+- **`grok -p <prompt> -c`** in Grok Build 2.0 suggests `--fork-session` when that session is already open in another Grok.
+- **A failed start in Grok Build 2.0** names the Node binary it cannot run, instead of telling you to install Node.
+- **Session list** in Grok Build 2.0 puts an unopened `--fork-session` copy after its source, and `--continue` opens the source.
+- **`grok usage`** in Grok Build 2.0, on a session opened from a `/btw` answer, includes the usage from the source session.
+- **A typed `/compact` in Grok Build 2.0** shows as a prompt row again when the session is reloaded.
+- **A `/compact` typed right after `/rewind` in Grok Build 2.0** still shows that prompt row after a reload.
+- **A full session copy in Grok Build 2.0** (`--fork-session`, or a `/btw` opened as its own session) keeps a typed `/compact` prompt row.
+
+
 # 1.0.103 — 2026-12-03
 
 ## Bug Fixes
