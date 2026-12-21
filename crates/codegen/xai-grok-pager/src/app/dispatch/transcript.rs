@@ -837,34 +837,52 @@ pub(super) fn handle_mcp_toggle_done(
     }]
 }
 
+fn plugin_auto_update_failure_line(name: &str, message: &str) -> String {
+    let glyph = crate::glyphs::diamond_filled();
+    let message = message.trim().trim_end_matches('.').trim();
+    if message.is_empty() {
+        format!("{glyph} Plugin auto-update failed: {name}.")
+    } else {
+        format!("{glyph} Plugin auto-update failed: {name}. {message}.")
+    }
+}
+
 pub(super) fn handle_marketplace_updates_available(
     app: &mut AppView,
     agent_id: AgentId,
     // (name, installed_ver, latest_ver)
     updates: Vec<(String, String, String)>,
+    failures: Vec<(String, String)>,
 ) -> Vec<Effect> {
-    if !updates.is_empty()
-        && let Some(agent) = app.agents.get_mut(&agent_id)
-    {
-        let names: Vec<String> = updates
-            .iter()
-            .map(|(name, old, new)| format!("{name} (v{old} \u{2192} v{new})"))
-            .collect();
-        let summary = if names.len() <= 2 {
-            names.join(", ")
-        } else {
-            format!(
-                "{} and {} more",
-                names.iter().take(2).cloned().collect::<Vec<_>>().join(", "),
-                names.len() - 2
-            )
-        };
-        agent
-            .scrollback
-            .push_block(crate::scrollback::block::RenderBlock::system(format!(
-                "{} Plugins auto-updated: {summary}.",
-                crate::glyphs::diamond_filled()
-            )));
+    if let Some(agent) = app.agents.get_mut(&agent_id) {
+        if !updates.is_empty() {
+            let names: Vec<String> = updates
+                .iter()
+                .map(|(name, old, new)| format!("{name} (v{old} \u{2192} v{new})"))
+                .collect();
+            let summary = if names.len() <= 2 {
+                names.join(", ")
+            } else {
+                format!(
+                    "{} and {} more",
+                    names.iter().take(2).cloned().collect::<Vec<_>>().join(", "),
+                    names.len() - 2
+                )
+            };
+            agent
+                .scrollback
+                .push_block(crate::scrollback::block::RenderBlock::system(format!(
+                    "{} Plugins auto-updated: {summary}.",
+                    crate::glyphs::diamond_filled()
+                )));
+        }
+        for (name, message) in failures {
+            agent
+                .scrollback
+                .push_block(crate::scrollback::block::RenderBlock::system(
+                    plugin_auto_update_failure_line(&name, &message),
+                ));
+        }
     }
     vec![]
 }

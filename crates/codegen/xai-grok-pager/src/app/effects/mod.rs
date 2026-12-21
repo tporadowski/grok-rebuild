@@ -3237,9 +3237,11 @@ pub(crate) fn execute(
                         return TaskResult::MarketplaceUpdatesAvailable {
                             agent_id,
                             updates: Vec::new(),
+                            failures: Vec::new(),
                         };
                     }
                     let mut succeeded = Vec::new();
+                    let mut failed = Vec::new();
                     for (name, old, new, source_url, rel_path) in outdated {
                         let action = xai_hooks_plugins_types::MarketplaceAction::Update {
                             source_url_or_path: source_url.clone(),
@@ -3255,24 +3257,42 @@ pub(crate) fn execute(
                                 .expect("serialize marketplace/action params")
                                 .into(),
                         );
-                        let update_succeeded = match acp_send(update_req, &tx).await {
+                        match acp_send(update_req, &tx).await {
                             Ok(resp) => {
                                 let wrapper: serde_json::Value = serde_json::from_str(
                                         resp.0.get(),
                                     )
                                     .unwrap_or_default();
                                 let inner = wrapper.get("result").unwrap_or(&wrapper);
-                                serde_json::from_value::<
+                                match serde_json::from_value::<
                                     xai_hooks_plugins_types::ActionOutcome,
                                 >(inner.clone())
-                                    .is_ok_and(|outcome| marketplace_outcome_succeeded(
-                                        &outcome,
-                                    ))
+                                {
+                                    Ok(outcome) if marketplace_outcome_succeeded(&outcome) => {
+                                        succeeded.push((name, old, new));
+                                    }
+                                    Ok(outcome) => {
+                                        failed.push((
+                                            name,
+                                            plugin_auto_update_failure_message(&outcome.message),
+                                        ));
+                                    }
+                                    Err(_) => {
+                                        failed.push((
+                                            name,
+                                            "couldn't update plugin".to_string(),
+                                        ));
+                                    }
+                                }
                             }
-                            Err(_) => false,
-                        };
-                        if update_succeeded {
-                            succeeded.push((name, old, new));
+                            Err(e) => {
+                                failed.push((
+                                    name,
+                                    sanitize_user_error(&format!(
+                                        "couldn't update plugin: {e}"
+                                    )),
+                                ));
+                            }
                         }
                     }
                     if !succeeded.is_empty() {
@@ -3291,6 +3311,7 @@ pub(crate) fn execute(
                     TaskResult::MarketplaceUpdatesAvailable {
                         agent_id,
                         updates: succeeded,
+                        failures: failed,
                     }
                 });
         }

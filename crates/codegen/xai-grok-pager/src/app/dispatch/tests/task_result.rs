@@ -1043,6 +1043,158 @@ fn confirmation_required_builds_plugins_confirmation_with_confirmed_true() {
     }
 }
 
+fn system_lines(app: &AppView, id: AgentId) -> Vec<String> {
+    let agent = expect_agent(app, id);
+    (0..agent.scrollback.len())
+        .filter_map(|index| {
+            let entry = agent.scrollback.entry(index)?;
+            match &entry.block {
+                RenderBlock::System(sys) => Some(sys.text.clone()),
+                _ => None,
+            }
+        })
+        .collect()
+}
+
+#[test]
+fn plugins_action_failure_after_the_window_closes_leaves_a_transcript_notice() {
+    let mut app = test_app_with_agent();
+    let id = AgentId(0);
+    assert!(expect_agent(&app, id).extensions_modal.is_none());
+
+    dispatch(
+        Action::TaskComplete(TaskResult::PluginsActionResult {
+            agent_id: id,
+            result: Ok(xai_hooks_plugins_types::ActionOutcome {
+                status: xai_hooks_plugins_types::OutcomeStatus::InternalError,
+                message: "Git sync failed: could not read from remote".into(),
+                requires_reload: false,
+                requires_restart: false,
+            }),
+        }),
+        &mut app,
+    );
+
+    assert_eq!(
+        system_lines(&app, id),
+        vec!["Git sync failed: could not read from remote".to_string()]
+    );
+}
+
+#[test]
+fn plugins_action_transport_error_after_the_window_closes_leaves_a_transcript_notice() {
+    let mut app = test_app_with_agent();
+    let id = AgentId(0);
+
+    dispatch(
+        Action::TaskComplete(TaskResult::PluginsActionResult {
+            agent_id: id,
+            result: Err("couldn't complete plugins action: connection reset".into()),
+        }),
+        &mut app,
+    );
+
+    assert_eq!(
+        last_system_text(&app, id),
+        "couldn't complete plugins action: connection reset"
+    );
+}
+
+#[test]
+fn plugins_action_failure_while_the_window_is_open_stays_on_the_modal() {
+    use crate::views::extensions_modal::{ExtensionsModalState, ExtensionsTab, ModalMessage};
+
+    let mut app = test_app_with_agent();
+    let id = AgentId(0);
+    app.agents.get_mut(&id).unwrap().extensions_modal =
+        Some(ExtensionsModalState::new(ExtensionsTab::Plugins));
+
+    dispatch(
+        Action::TaskComplete(TaskResult::PluginsActionResult {
+            agent_id: id,
+            result: Ok(xai_hooks_plugins_types::ActionOutcome {
+                status: xai_hooks_plugins_types::OutcomeStatus::InternalError,
+                message: "Git sync failed: could not read from remote".into(),
+                requires_reload: false,
+                requires_restart: false,
+            }),
+        }),
+        &mut app,
+    );
+
+    let modal = expect_agent(&app, id).extensions_modal.as_ref().unwrap();
+    match &modal.modal_message {
+        Some(ModalMessage::Error(message)) => {
+            assert_eq!(message, "Git sync failed: could not read from remote");
+        }
+        other => panic!("expected a modal error, got {other:?}"),
+    }
+    assert!(
+        system_lines(&app, id).is_empty(),
+        "an open window keeps the failure on the modal"
+    );
+}
+
+#[test]
+fn failed_plugin_auto_update_is_reported_in_the_transcript() {
+    let mut app = test_app_with_agent();
+    let id = AgentId(0);
+    dispatch(
+        Action::TaskComplete(TaskResult::MarketplaceUpdatesAvailable {
+            agent_id: id,
+            updates: Vec::new(),
+            failures: vec![("test-plugin".into(), "update failed".into())],
+        }),
+        &mut app,
+    );
+    let glyph = crate::glyphs::diamond_filled();
+    assert_eq!(
+        system_lines(&app, id),
+        vec![format!(
+            "{glyph} Plugin auto-update failed: test-plugin. update failed."
+        )]
+    );
+}
+
+#[test]
+fn successful_plugin_auto_update_still_reports_the_updated_plugins() {
+    let mut app = test_app_with_agent();
+    let id = AgentId(0);
+    dispatch(
+        Action::TaskComplete(TaskResult::MarketplaceUpdatesAvailable {
+            agent_id: id,
+            updates: vec![("demo".into(), "1.0.0".into(), "2.0.0".into())],
+            failures: Vec::new(),
+        }),
+        &mut app,
+    );
+    let glyph = crate::glyphs::diamond_filled();
+    assert_eq!(
+        system_lines(&app, id),
+        vec![format!(
+            "{glyph} Plugins auto-updated: demo (v1.0.0 \u{2192} v2.0.0)."
+        )]
+    );
+}
+
+#[test]
+fn plugin_auto_update_reports_successes_and_failures() {
+    let mut app = test_app_with_agent();
+    let id = AgentId(0);
+    dispatch(
+        Action::TaskComplete(TaskResult::MarketplaceUpdatesAvailable {
+            agent_id: id,
+            updates: vec![("demo".into(), "1.0.0".into(), "2.0.0".into())],
+            failures: vec![("other".into(), "update failed".into())],
+        }),
+        &mut app,
+    );
+    let lines = system_lines(&app, id);
+    assert_eq!(lines.len(), 2);
+    assert!(lines[0].contains("Plugins auto-updated: demo"));
+    assert!(lines[1].contains("Plugin auto-update failed: other. update failed."));
+}
+
 /// Regression: a failed `x.ai/subagent/cancel` RPC must NOT finalize the row; the subagent may still be running.
 /// Only a shell response of "nothing live" finalizes it.
 #[test]

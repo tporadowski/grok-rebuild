@@ -1365,9 +1365,11 @@ pub(super) fn dispatch_task_result(result: TaskResult, app: &mut AppView) -> Vec
         TaskResult::McpToggleDone { agent_id, result } => {
             handle_mcp_toggle_done(app, agent_id, result)
         }
-        TaskResult::MarketplaceUpdatesAvailable { agent_id, updates } => {
-            handle_marketplace_updates_available(app, agent_id, updates)
-        }
+        TaskResult::MarketplaceUpdatesAvailable {
+            agent_id,
+            updates,
+            failures,
+        } => handle_marketplace_updates_available(app, agent_id, updates, failures),
         TaskResult::MarketplaceListLoaded { agent_id, result } => {
             handle_marketplace_list_loaded(app, agent_id, result)
         }

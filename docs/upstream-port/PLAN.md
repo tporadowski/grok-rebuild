@@ -1976,7 +1976,7 @@ Refresh these numbers at the end of a session.
 
 Catalog rows: 1287. Pending: 216. Skipped: 10. Done: 824. Already: 132. Deferred: 105.
 
-**Next:** `v102-x16`.
+**Next:** `v102-x05`.
 
 ## Waves
 
@@ -3105,7 +3105,7 @@ id | status | wave | kind | flag | covered | note
 - v99-x04 | done | W10 | Bug Fixes |  |  | **Retry prompts** no longer leave stray messages in the scrollback when the session is reconnecting.
 - v101-x06 | done | W10 | Bug Fixes |  |  | **Transcript** no longer shows a stray 'Retrying' line after an incompatible model switch returns a queued prompt.
 - v102-x10 | done | W10 | Bug Fixes |  |  | **Canceling a queued retry** after a subscription upgrade also removes the Retrying line from the transcript.
-- v102-x16 | pending | W10 | Bug Fixes |  |  | **A `/plugins` action that fails after its window closes** leaves a notice in the transcript. A failed plugin auto-update is reported as well.
+- v102-x16 | done | W10 | Bug Fixes |  |  | **A `/plugins` action that fails after its window closes** leaves a notice in the transcript. A failed plugin auto-update is reported as well.
 - v103-x02 | pending | W10 | Bug Fixes |  |  | **A collapsed shell command** no longer shows a separate link row. Open the command to copy or open a link in its output.
 - v103-x08 | pending | W10 | Bug Fixes |  |  | **Deleting a queued upgrade retry with `x`** also removes the Retrying line from the transcript.
 - v113-x08 | pending | W10 | Bug Fixes |  |  | **Voice dictation** no longer drops the end of a recording from the transcript.

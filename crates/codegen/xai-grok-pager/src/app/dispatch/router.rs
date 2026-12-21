@@ -1751,6 +1751,8 @@ pub(super) fn dispatch_action_result(
                 modal.pending_action = None;
                 modal.pending_entry_index = None;
                 modal.modal_message = Some(crate::views::extensions_modal::ModalMessage::Error(e));
+            } else {
+                push_closed_extensions_notice(agent, &e);
             }
             vec![]
         }
@@ -1849,9 +1851,26 @@ pub(super) fn dispatch_action_result(
                     modal.modal_message = Some(
                         crate::views::extensions_modal::ModalMessage::Error(outcome.message),
                     );
+                } else {
+                    push_closed_extensions_notice(agent, &outcome.message);
                 }
                 vec![]
             }
         },
     }
+}
+
+/// The extensions window is already gone, so the failure is written into the transcript.
+fn push_closed_extensions_notice(agent: &mut crate::app::agent_view::AgentView, message: &str) {
+    let trimmed = message.trim();
+    let text = if trimmed.is_empty() {
+        "couldn't complete the action"
+    } else {
+        trimmed
+    };
+    agent
+        .scrollback
+        .push_block(crate::scrollback::block::RenderBlock::system(
+            text.to_string(),
+        ));
 }

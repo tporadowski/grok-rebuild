@@ -2880,9 +2880,11 @@ pub enum TaskResult {
         result: Result<xai_grok_shell::extensions::skills::SkillsListResponse, String>,
     },
     /// Background marketplace auto-update completed.
+    /// `updates` are the plugins that updated. `failures` are name and reason for each that did not.
     MarketplaceUpdatesAvailable {
         agent_id: AgentId,
         updates: Vec<(String, String, String)>,
+        failures: Vec<(String, String)>,
     },
     /// Marketplace action completed.
     MarketplaceActionResult {

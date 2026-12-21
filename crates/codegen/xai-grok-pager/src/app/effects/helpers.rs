@@ -1591,6 +1591,15 @@ pub(super) fn marketplace_outcome_succeeded(
 ) -> bool {
     outcome.status == xai_hooks_plugins_types::OutcomeStatus::Success
 }
+/// Reason stored for a plugin auto-update that did not succeed.
+pub(super) fn plugin_auto_update_failure_message(message: &str) -> String {
+    let trimmed = message.trim().trim_end_matches('.').trim();
+    if trimmed.is_empty() {
+        "couldn't update plugin".to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
 /// The agent serializes `ExtMethodResult<KillTaskResponse>`, so the outcome lives at `result.outcome` (`{"result":{"taskId":..,"outcome":"not_found"}}`).
 /// Deserializes through the same wire DTOs the agent serializes so the contract stays typed end-to-end.
 /// Probing the top level with untyped JSON here was why the tasks-pane ✗ never removed stale (`not_found`) rows after a session resume.

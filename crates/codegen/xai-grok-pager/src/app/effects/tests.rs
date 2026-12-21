@@ -1598,6 +1598,14 @@ fn marketplace_outcome_succeeded_only_accepts_success_status() {
     };
     assert!(marketplace_outcome_succeeded(&success));
     assert!(!marketplace_outcome_succeeded(&failed));
+    assert_eq!(
+        plugin_auto_update_failure_message("update failed."),
+        "update failed"
+    );
+    assert_eq!(
+        plugin_auto_update_failure_message("  "),
+        "couldn't update plugin"
+    );
 }
 #[tokio::test]
 async fn check_marketplace_updates_dispatches_update_and_skips_failed_notifications() {
@@ -1723,9 +1731,17 @@ async fn check_marketplace_updates_dispatches_update_and_skips_failed_notificati
         .expect("task should complete")
         .expect("task should not panic");
     match result {
-        TaskResult::MarketplaceUpdatesAvailable { agent_id, updates } => {
+        TaskResult::MarketplaceUpdatesAvailable {
+            agent_id,
+            updates,
+            failures,
+        } => {
             assert_eq!(agent_id, AgentId(7));
             assert!(updates.is_empty());
+            assert_eq!(
+                failures,
+                vec![("test-plugin".to_string(), "update failed".to_string())]
+            );
         }
         other => panic!("expected MarketplaceUpdatesAvailable, got {other:?}"),
     }
