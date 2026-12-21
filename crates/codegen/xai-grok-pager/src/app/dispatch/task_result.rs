@@ -2159,15 +2159,12 @@ pub(super) fn dispatch_task_result(result: TaskResult, app: &mut AppView) -> Vec
                         .session
                         .pending_prompts
                         .push_front(crate::app::agent::QueuedPrompt {
-                            id,
-                            text,
-                            kind: crate::app::agent::QueueEntryKind::Prompt,
-                            wire_blocks: None,
                             images,
-                            display_as_skill: false,
-                            chip_elements: Vec::new(),
-                            skill_token_ranges: Vec::new(),
-                            combined_texts: Vec::new(),
+                            ..crate::app::agent::QueuedPrompt::plain(
+                                id,
+                                text,
+                                crate::app::agent::QueueEntryKind::Prompt,
+                            )
                         });
                 }
                 agent.show_toast(&requeued_failure_toast("Interjection", &error));

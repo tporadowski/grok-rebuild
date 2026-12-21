@@ -609,6 +609,190 @@ fn successful_model_switch_sends_the_queued_upgrade_retry() {
     assert!(scrollback_has_user_prompt(agent, "retry me"));
 }
 
+/// Paint the upgrade line and leave the marked prompt queued behind a model switch.
+fn hold_queued_upgrade_retry(app: &mut AppView) {
+    {
+        let agent = app.agents.get_mut(&AgentId(0)).unwrap();
+        agent
+            .scrollback
+            .push_block(crate::scrollback::block::RenderBlock::system(
+                "other notice",
+            ));
+        agent.credit_limit_stashed_prompt = Some(test_stashed_prompt("retry me"));
+        agent.session.model_switch_pending = true;
+    }
+    let effects = dispatch_tier_upgrade_recheck(app);
+    assert!(
+        !sends_any_prompt(&effects),
+        "the pending switch holds the retry, got {effects:?}"
+    );
+    let agent = app.agents.get(&AgentId(0)).unwrap();
+    assert!(scrollback_has_upgrade_retry(agent));
+    assert!(
+        agent
+            .session
+            .pending_prompts
+            .iter()
+            .any(|prompt| prompt.text == "retry me" && prompt.upgrade_retry),
+        "the recheck marks the queued upgrade retry"
+    );
+}
+
+fn pending_id(agent: &crate::app::agent_view::AgentView, text: &str) -> u64 {
+    match agent
+        .session
+        .pending_prompts
+        .iter()
+        .find(|prompt| prompt.text == text)
+    {
+        Some(prompt) => prompt.id,
+        None => panic!("expected queued prompt {text}"),
+    }
+}
+
+/// Render the queue and left-click its `[cancel]` button, the same path as a real click.
+fn click_queue_cancel(
+    agent: &mut crate::app::agent_view::AgentView,
+    selected_id: u64,
+) -> crate::app::app_view::InputOutcome {
+    use crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+    use ratatui::buffer::Buffer;
+    use ratatui::layout::Rect;
+
+    agent.sync_queue_pane();
+    agent.queue.list_state.select_by_id(selected_id);
+    let area = Rect::new(0, 0, 80, 8);
+    let mut buf = Buffer::empty(area);
+    let layout_cfg = crate::appearance::LayoutConfig::default();
+    agent.queue.render(
+        area,
+        &mut buf,
+        true,
+        &layout_cfg,
+        None,
+        agent.can_send_now(),
+    );
+    agent.pane_areas.queue = area;
+    let mut found = None;
+    'find: for row in area.y..area.y + area.height {
+        for col in area.x..area.x + area.width {
+            if agent.queue.delete_click(col, row) == Some(selected_id) {
+                found = Some((col, row));
+                break 'find;
+            }
+        }
+    }
+    let (column, row) = match found {
+        Some(hit) => hit,
+        None => panic!("queue [cancel] must render for the selected row"),
+    };
+    agent.handle_mouse(&MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column,
+        row,
+        modifiers: KeyModifiers::empty(),
+    })
+}
+
+/// Press `x` on the selected queue row, the keyboard delete path.
+fn press_queue_delete_x(
+    agent: &mut crate::app::agent_view::AgentView,
+    selected_id: u64,
+) -> crate::app::app_view::InputOutcome {
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+    agent.sync_queue_pane();
+    agent.queue.list_state.select_by_id(selected_id);
+    let key = KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE);
+    let registry = crate::actions::ActionRegistry::defaults();
+    agent.handle_queue_key(&key, &registry)
+}
+
+#[test]
+fn canceling_the_queued_upgrade_retry_drops_the_retrying_line() {
+    let mut app = test_app_with_agent();
+    hold_queued_upgrade_retry(&mut app);
+    let agent = app.agents.get_mut(&AgentId(0)).unwrap();
+    let id = pending_id(agent, "retry me");
+    let outcome = click_queue_cancel(agent, id);
+    assert!(
+        matches!(outcome, crate::app::app_view::InputOutcome::Changed),
+        "cancel removes the local row, got {outcome:?}"
+    );
+    assert!(!scrollback_has_upgrade_retry(agent));
+    assert!(!queue_holds(agent, "retry me"));
+    assert!(scrollback_has_system(agent, "other notice"));
+}
+
+#[test]
+fn deleting_the_queued_upgrade_retry_with_x_keeps_the_retrying_line() {
+    let mut app = test_app_with_agent();
+    hold_queued_upgrade_retry(&mut app);
+    let agent = app.agents.get_mut(&AgentId(0)).unwrap();
+    let id = pending_id(agent, "retry me");
+    let outcome = press_queue_delete_x(agent, id);
+    assert!(
+        matches!(outcome, crate::app::app_view::InputOutcome::Changed),
+        "x removes the local row, got {outcome:?}"
+    );
+    assert!(scrollback_has_upgrade_retry(agent));
+    assert!(!queue_holds(agent, "retry me"));
+    assert!(scrollback_has_system(agent, "other notice"));
+}
+
+#[test]
+fn canceling_another_row_keeps_the_upgrade_retry_line() {
+    let mut app = test_app_with_agent();
+    hold_queued_upgrade_retry(&mut app);
+    let agent = app.agents.get_mut(&AgentId(0)).unwrap();
+    agent.session.enqueue_prompt("other queued".into());
+    let other_id = pending_id(agent, "other queued");
+    let outcome = click_queue_cancel(agent, other_id);
+    assert!(
+        matches!(outcome, crate::app::app_view::InputOutcome::Changed),
+        "cancel removes the other row, got {outcome:?}"
+    );
+    assert!(scrollback_has_upgrade_retry(agent));
+    assert!(queue_holds(agent, "retry me"));
+    assert!(!queue_holds(agent, "other queued"));
+    assert!(
+        agent
+            .session
+            .pending_prompts
+            .iter()
+            .any(|prompt| prompt.text == "retry me" && prompt.upgrade_retry)
+    );
+    assert!(scrollback_has_system(agent, "other notice"));
+}
+
+#[test]
+fn try_again_queue_is_not_an_upgrade_retry() {
+    let mut app = test_app_with_agent();
+    {
+        let agent = app.agents.get_mut(&AgentId(0)).unwrap();
+        agent.credit_limit_stashed_prompt = Some(test_stashed_prompt("retry me"));
+        agent.session.model_switch_pending = true;
+    }
+    let effects = dispatch(Action::RetryCreditLimitPrompt, &mut app);
+    assert!(
+        !sends_any_prompt(&effects),
+        "the pending switch holds try again, got {effects:?}"
+    );
+    let agent = app.agents.get_mut(&AgentId(0)).unwrap();
+    assert!(!scrollback_has_upgrade_retry(agent));
+    assert!(
+        agent
+            .session
+            .pending_prompts
+            .iter()
+            .any(|prompt| prompt.text == "retry me" && !prompt.upgrade_retry)
+    );
+    let id = pending_id(agent, "retry me");
+    let _ = click_queue_cancel(agent, id);
+    assert!(!scrollback_has_upgrade_retry(agent));
+    assert!(!queue_holds(agent, "retry me"));
+}
+
 #[test]
 fn retry_credit_limit_prompt_toasts_when_stash_empty() {
     let mut app = test_app_with_agent();

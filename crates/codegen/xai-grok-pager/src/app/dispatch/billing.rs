@@ -479,7 +479,15 @@ pub(super) fn handle_credit_limit_recheck_complete(
             agent.scrollback.push_block(RenderBlock::system(format!(
                 "Subscription upgraded to {tier_name}. Retrying\u{2026}"
             )));
-            agent.session.enqueue_in_flight_prompt_front(prompt);
+            let queued_id = agent.session.enqueue_in_flight_prompt_front(prompt);
+            if let Some(row) = agent
+                .session
+                .pending_prompts
+                .iter_mut()
+                .find(|row| row.id == queued_id)
+            {
+                row.upgrade_retry = true;
+            }
         }
     } else if !user_moved_on {
         let balance = agent

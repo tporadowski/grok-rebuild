@@ -64,6 +64,9 @@ pub struct QueuedPrompt {
     pub chip_elements: Vec<ChipElement>,
     /// Combined-turn display segments (always at least two); drain paints one bubble each.
     pub combined_texts: Vec<String>,
+    /// Prompt a subscription-upgrade recheck placed back on the queue.
+    /// The queue pane's `[cancel]` button drops the unsent Retrying line with this row.
+    pub upgrade_retry: bool,
 }
 impl QueuedPrompt {
     /// Base row with every optional field at its default.
@@ -80,6 +83,7 @@ impl QueuedPrompt {
             skill_token_ranges: Vec::new(),
             chip_elements: Vec::new(),
             combined_texts: Vec::new(),
+            upgrade_retry: false,
         }
     }
     /// Whether the wire payload is exactly the display text.

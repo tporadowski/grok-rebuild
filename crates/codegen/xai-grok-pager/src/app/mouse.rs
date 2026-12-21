@@ -507,7 +507,10 @@ impl AgentView {
                                 return InputOutcome::Changed;
                             }
                             let was_drain_blocked = self.drain_blocked();
-                            self.remove_local_queue_row(id);
+                            let removed = self.remove_local_queue_row(id);
+                            if removed.is_some_and(|prompt| prompt.upgrade_retry) {
+                                self.drop_unsent_upgrade_retry_lines();
+                            }
                             if was_drain_blocked {
                                 return InputOutcome::Action(Action::DrainQueue);
                             }
