@@ -42,6 +42,10 @@ const INIT_TIMEOUT: Duration = Duration::from_secs(15);
 /// the reader would hang forever without this.
 const DUMP_READ_TIMEOUT: Duration = Duration::from_secs(5);
 
+/// Printed once, at the start of the next command, when this shell was killed
+/// before it finished writing its state dump.
+pub const KILLED_RUNTIME_BINDINGS_NOTICE: &str = "warning: earlier bindings are gone\n";
+
 /// Environment overrides applied to every agent terminal / persistent shell spawn.
 /// Prevents color/pager noise in captured output and marks the process as agent-driven.
 pub fn shell_env_overrides() -> HashMap<String, String> {
@@ -494,6 +498,11 @@ impl ShellState {
                 false
             }
         }
+    }
+
+    /// Drop the replayed env, functions, aliases, and options. The directory stays.
+    pub fn forget_bindings_after_killed_runtime(&mut self) {
+        self.snapshot.clear();
     }
 }
 
@@ -1015,6 +1024,24 @@ mod tests {
         assert!(!state.update_from_dump("garbage output\n"));
         assert_eq!(state.cwd, PathBuf::from("/original"));
         assert_eq!(state.snapshot, "old stuff");
+    }
+
+    #[test]
+    fn killed_runtime_notice_says_bindings_are_gone() {
+        assert!(KILLED_RUNTIME_BINDINGS_NOTICE.contains("earlier bindings are gone"));
+        assert!(KILLED_RUNTIME_BINDINGS_NOTICE.ends_with('\n'));
+    }
+
+    #[test]
+    fn forget_bindings_after_killed_runtime_clears_the_snapshot() {
+        let mut state = ShellState {
+            cwd: PathBuf::from("/still/here"),
+            snapshot: "export GROK_BINDING_PROBE=kept\n".into(),
+            shell: ShellKind::Bash,
+        };
+        state.forget_bindings_after_killed_runtime();
+        assert!(state.snapshot.is_empty());
+        assert_eq!(state.cwd, PathBuf::from("/still/here"));
     }
 
     /// A snapshot as the dump script writes one, with `script` as its `export -p` block.

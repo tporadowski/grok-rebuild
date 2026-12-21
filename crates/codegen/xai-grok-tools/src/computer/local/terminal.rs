@@ -115,6 +115,15 @@ fn missing_directory_notice(missing: &std::path::Path, fallback: &std::path::Pat
     )
 }
 
+fn combine_spawn_notices(killed: Option<&str>, directory: Option<&str>) -> Option<String> {
+    match (killed, directory) {
+        (Some(killed), Some(directory)) => Some(format!("{killed}{directory}")),
+        (Some(killed), None) => Some(killed.to_string()),
+        (None, Some(directory)) => Some(directory.to_string()),
+        (None, None) => None,
+    }
+}
+
 async fn path_is_dir(path: &std::path::Path) -> bool {
     match tokio::fs::metadata(path).await {
         Ok(meta) => meta.is_dir(),
@@ -705,6 +714,10 @@ struct LocalTerminalActor {
     #[cfg(unix)]
     shell_state: Option<shell_state::ShellState>,
 
+    /// One-shot text for the next persistent command after a killed runtime.
+    #[cfg(unix)]
+    killed_runtime_notice: Option<String>,
+
     #[cfg(unix)]
     static_shell: Option<super::static_shell::StaticShellSnapshot>,
 
@@ -759,6 +772,8 @@ impl LocalTerminalActor {
             search_shadows,
             #[cfg(unix)]
             shell_state: None,
+            #[cfg(unix)]
+            killed_runtime_notice: None,
             #[cfg(unix)]
             static_shell: None,
             #[cfg(unix)]
@@ -960,6 +975,7 @@ impl LocalTerminalActor {
         use command_fds::CommandFdExt;
 
         self.ensure_persistent_shell_initialized(cwd).await;
+        let killed_notice = self.killed_runtime_notice.clone();
 
         let shell_state = self.shell_state.as_ref().unwrap();
         let tracked_cwd_alive = match tokio::fs::metadata(&shell_state.cwd).await {
@@ -995,6 +1011,7 @@ impl LocalTerminalActor {
                 (None, notice)
             };
         let cwd_override = cwd_override.or(owned_fallback.as_deref());
+        let spawn_notice = combine_spawn_notices(killed_notice.as_deref(), spawn_notice.as_deref());
         let prep = shell_state
             .prepare_command(
                 command,
@@ -1039,6 +1056,7 @@ impl LocalTerminalActor {
         }
 
         let snapshot = shell_state.snapshot.clone();
+        drop(shell_state);
         tokio::spawn(async move {
             if let Err(e) =
                 shell_state::write_snapshot_to_pipe(&snapshot, prep.state_in_write).await
@@ -1052,6 +1070,9 @@ impl LocalTerminalActor {
                 async move { shell_state::read_dump_from_pipe(prep.state_out_read).await },
             );
 
+        if killed_notice.is_some() {
+            self.killed_runtime_notice = None;
+        }
         Ok(SpawnResult {
             child,
             process_group,
@@ -1431,7 +1452,24 @@ impl LocalTerminalActor {
         // Must precede the kill signal so the exit watcher's snapshot carries the flag.
         process.explicitly_killed = true;
 
+        #[cfg(unix)]
+        let persistent_shell = self.persistent_shell;
+        #[cfg(unix)]
+        let discard_dump = persistent_shell
+            && !process.bg_status.is_backgrounded()
+            && process.state_dump_handle.is_some();
+
         let outcome = kill_and_finalize(process, source).await;
+
+        #[cfg(unix)]
+        if discard_dump
+            && self
+                .processes
+                .get(terminal_id)
+                .is_some_and(|process| process.state_dump_handle.is_none())
+        {
+            self.forget_bindings_after_killed_runtime();
+        }
 
         // Resolve waiters here so wait_for_completion unblocks immediately.
         let mut any_delivered = false;
@@ -1754,7 +1792,7 @@ impl LocalTerminalActor {
         #[cfg(unix)]
         if self.persistent_shell {
             for task_id in task_ids {
-                let handle = {
+                let (handle, killed) = {
                     let Some(process) = self.processes.get_mut(task_id) else {
                         continue;
                     };
@@ -1762,25 +1800,47 @@ impl LocalTerminalActor {
                     if !process.lifecycle.has_exited() || process.bg_status.is_backgrounded() {
                         continue;
                     }
-                    process.state_dump_handle.take()
+                    let killed = process
+                        .lifecycle
+                        .exit_status()
+                        .is_some_and(|status| status.signal.is_some());
+                    (process.state_dump_handle.take(), killed)
                 };
                 if let Some(handle) = handle {
-                    match handle.await {
-                        Ok(Ok(dump)) => {
-                            if let Some(ref mut state) = self.shell_state {
-                                state.update_from_dump(&dump);
-                            }
+                    let updated = match handle.await {
+                        Ok(Ok(dump)) => self
+                            .shell_state
+                            .as_mut()
+                            .is_some_and(|state| state.update_from_dump(&dump)),
+                        Ok(Err(error)) => {
+                            tracing::debug!("failed to read shell state dump: {error}");
+                            false
                         }
-                        Ok(Err(e)) => {
-                            tracing::debug!("failed to read shell state dump: {e}");
+                        Err(error) => {
+                            tracing::debug!("shell state dump task panicked: {error}");
+                            false
                         }
-                        Err(e) => {
-                            tracing::debug!("shell state dump task panicked: {e}");
-                        }
+                    };
+                    // A normal exit with a missing dump keeps the previous snapshot:
+                    // a background child can hold fd 4 open. A killed runtime did
+                    // not finish writing, so those bindings are gone.
+                    if killed && !updated {
+                        self.forget_bindings_after_killed_runtime();
                     }
                 }
             }
         }
+    }
+
+    #[cfg(unix)]
+    fn forget_bindings_after_killed_runtime(&mut self) {
+        if !self.persistent_shell {
+            return;
+        }
+        if let Some(state) = self.shell_state.as_mut() {
+            state.forget_bindings_after_killed_runtime();
+        }
+        self.killed_runtime_notice = Some(shell_state::KILLED_RUNTIME_BINDINGS_NOTICE.to_string());
     }
 
     async fn notify_completion_waiters(&mut self) {
@@ -1985,6 +2045,8 @@ impl LocalTerminalActor {
                 Lifecycle::Exiting { since, .. } => Some(*since),
                 Lifecycle::Running | Lifecycle::Finished { .. } | Lifecycle::Swept { .. } => None,
             };
+            #[cfg(unix)]
+            stop_signaled_runtime_command(process);
             match process.child.try_wait() {
                 Ok(None) if process.is_complete() => {
                     // Already abandoned; keep the kill fresh and keep trying to collect.
@@ -2150,6 +2212,8 @@ impl LocalTerminalActor {
         // Post-exit drains run off the actor: fast commands can exit before the
         // reads above see their output, but a due deadline elsewhere must not
         // wait out this task's DRAIN_TIMEOUT.
+        #[cfg(unix)]
+        stop_signaled_runtime_command(process);
         match process.child.try_wait() {
             Ok(Some(status)) => {
                 process.draining = true;
@@ -2318,8 +2382,17 @@ impl LocalTerminalActor {
             .map(|(id, _)| id.clone())
             .collect();
 
+        #[cfg(unix)]
+        let persistent_shell = self.persistent_shell;
+        #[cfg(unix)]
+        let mut discarded_dump = false;
+
         for id in &fg_ids {
             if let Some(process) = self.processes.get_mut(id) {
+                #[cfg(unix)]
+                if persistent_shell && process.state_dump_handle.is_some() {
+                    discarded_dump = true;
+                }
                 send_sigkill_to_group(process);
 
                 let _ =
@@ -2344,6 +2417,11 @@ impl LocalTerminalActor {
             }
         }
 
+        #[cfg(unix)]
+        if discarded_dump {
+            self.forget_bindings_after_killed_runtime();
+        }
+
         for id in &fg_ids {
             self.processes.remove(id);
         }
@@ -2361,8 +2439,17 @@ impl LocalTerminalActor {
             .map(|(id, _)| id.clone())
             .collect();
 
+        #[cfg(unix)]
+        let persistent_shell = self.persistent_shell;
+        #[cfg(unix)]
+        let mut discarded_dump = false;
+
         for id in &fg_ids {
             if let Some(process) = self.processes.get_mut(id) {
+                #[cfg(unix)]
+                if persistent_shell && process.state_dump_handle.is_some() {
+                    discarded_dump = true;
+                }
                 send_sigkill_to_group(process);
                 let _ =
                     tokio::time::timeout(std::time::Duration::from_secs(5), process.child.wait())
@@ -2379,6 +2466,11 @@ impl LocalTerminalActor {
                 let result = Ok(process.to_result());
                 process.notify_waiters(result);
             }
+        }
+
+        #[cfg(unix)]
+        if discarded_dump {
+            self.forget_bindings_after_killed_runtime();
         }
 
         for id in &fg_ids {
@@ -2399,8 +2491,17 @@ impl LocalTerminalActor {
             .map(|(id, _)| id.clone())
             .collect();
 
+        #[cfg(unix)]
+        let persistent_shell = self.persistent_shell;
+        #[cfg(unix)]
+        let mut discarded_dump = false;
+
         for id in &ids {
             if let Some(process) = self.processes.get_mut(id) {
+                #[cfg(unix)]
+                if persistent_shell && process.state_dump_handle.is_some() {
+                    discarded_dump = true;
+                }
                 send_sigkill_to_group(process);
                 let _ =
                     tokio::time::timeout(std::time::Duration::from_secs(5), process.child.wait())
@@ -2417,6 +2518,11 @@ impl LocalTerminalActor {
                 let result = Ok(process.to_result());
                 process.notify_waiters(result);
             }
+        }
+
+        #[cfg(unix)]
+        if discarded_dump {
+            self.forget_bindings_after_killed_runtime();
         }
 
         for id in &ids {
@@ -3090,6 +3196,37 @@ fn send_sigkill_to_group(process: &mut ProcessState) {
     let _ = process.child.start_kill();
 }
 
+/// A shell killed by a signal does not take the command it started with it.
+/// Signal the group while the leader is still unreaped: after `try_wait` the
+/// stored pid may be recycled, and [`send_sigkill_to_group`] refuses to use it.
+#[cfg(unix)]
+fn stop_signaled_runtime_command(process: &mut ProcessState) {
+    if process.bg_status.is_backgrounded() {
+        return;
+    }
+    let Some(pid) = process.child.id() else {
+        return;
+    };
+    if !signaled_while_unreaped(pid) {
+        return;
+    }
+    send_sigkill_to_group(process);
+}
+
+#[cfg(unix)]
+fn signaled_while_unreaped(pid: u32) -> bool {
+    use nix::sys::wait::{Id, WaitPidFlag, WaitStatus, waitid};
+    use nix::unistd::Pid;
+    let Ok(raw) = i32::try_from(pid) else {
+        return false;
+    };
+    let flags = WaitPidFlag::WEXITED | WaitPidFlag::WNOHANG | WaitPidFlag::WNOWAIT;
+    matches!(
+        waitid(Id::Pid(Pid::from_raw(raw)), flags),
+        Ok(WaitStatus::Signaled(_, _, _))
+    )
+}
+
 /// Drains the taken pipes off the actor, then hands the output and the
 /// already-determined exit status back as a [`TerminalCommand::DrainedOutput`].
 fn retain_bounded(buf: &mut Vec<u8>, chunk: &[u8], limit: usize) {
@@ -3302,6 +3439,8 @@ async fn kill_and_finalize(process: &mut ProcessState, source: KillSource) -> Ki
     }
 
     let synthetic = synthetic_kill_signal(source);
+    #[cfg(unix)]
+    stop_signaled_runtime_command(process);
     match process.child.try_wait() {
         Ok(Some(status)) => {
             drain_remaining_output(process).await;
@@ -5345,6 +5484,320 @@ mod tests {
             "hello123",
             "env var should persist across commands"
         );
+    }
+
+    #[test]
+    fn spawn_notices_combine_killed_runtime_and_directory() {
+        assert_eq!(combine_spawn_notices(None, None), None);
+        assert_eq!(
+            combine_spawn_notices(Some("warning: earlier bindings are gone\n"), None).as_deref(),
+            Some("warning: earlier bindings are gone\n")
+        );
+        let both = combine_spawn_notices(
+            Some("warning: earlier bindings are gone\n"),
+            Some("warning: dir\n"),
+        )
+        .expect("both notices");
+        assert!(both.starts_with("warning: earlier bindings are gone\n"));
+        assert!(both.ends_with("warning: dir\n"));
+    }
+
+    #[cfg(unix)]
+    fn pid_alive(pid: u32) -> bool {
+        let Ok(raw) = i32::try_from(pid) else {
+            return false;
+        };
+        nix::sys::signal::kill(nix::unistd::Pid::from_raw(raw), None).is_ok()
+    }
+
+    #[cfg(unix)]
+    struct KillPidOnDrop(Option<u32>);
+
+    #[cfg(unix)]
+    impl Drop for KillPidOnDrop {
+        fn drop(&mut self) {
+            let Some(pid) = self.0.take() else {
+                return;
+            };
+            let Ok(raw) = i32::try_from(pid) else {
+                return;
+            };
+            let _ = nix::sys::signal::kill(
+                nix::unistd::Pid::from_raw(raw),
+                nix::sys::signal::Signal::SIGKILL,
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    async fn wait_for_pidfile(path: &std::path::Path, budget: Duration) -> Option<u32> {
+        let deadline = Instant::now() + budget;
+        while Instant::now() < deadline {
+            if let Ok(text) = std::fs::read_to_string(path)
+                && let Ok(pid) = text.trim().parse::<u32>()
+                && pid > 1
+            {
+                return Some(pid);
+            }
+            tokio::time::sleep(Duration::from_millis(30)).await;
+        }
+        None
+    }
+
+    #[cfg(unix)]
+    async fn wait_until_pid_dead(pid: u32) -> bool {
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while Instant::now() < deadline {
+            if !pid_alive(pid) {
+                return true;
+            }
+            tokio::time::sleep(Duration::from_millis(30)).await;
+        }
+        !pid_alive(pid)
+    }
+
+    /// A runtime killed while it is writing stops the command it started.
+    /// The next Execute runs, and it says the earlier bindings are gone.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn killed_execute_runtime_stops_the_command_and_drops_bindings() {
+        let backend = LocalTerminalBackend::with_persistent_shell();
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos();
+        let marker =
+            std::env::temp_dir().join(format!("grok-x17-marker-{}-{stamp}", std::process::id()));
+        let pidfile =
+            std::env::temp_dir().join(format!("grok-x17-pid-{}-{stamp}", std::process::id()));
+        let _remove_marker = RemoveFileOnDrop(marker.clone());
+        let _remove_pid = RemoveFileOnDrop(pidfile.clone());
+
+        let exported = backend
+            .run(make_request("export GROK_BINDING_PROBE=kept"))
+            .await
+            .expect("export");
+        assert_eq!(
+            exported.exit_code,
+            Some(0),
+            "{:?}",
+            exported.combined_output
+        );
+        let shown = backend
+            .run(make_request("printf '%s\\n' \"[$GROK_BINDING_PROBE]\""))
+            .await
+            .expect("show binding");
+        assert!(
+            shown.combined_output.contains("[kept]"),
+            "the binding must be live before the kill: {:?}",
+            shown.combined_output
+        );
+
+        let command = format!(
+            "while true; do echo tick >> {}; sleep 0.2; done &\necho $! > {}\necho writing-answer\nsleep 0.4\nkill -9 $$\n",
+            marker.display(),
+            pidfile.display()
+        );
+        let mut killed = make_request(&command);
+        killed.timeout = Duration::from_secs(20);
+        let result = tokio::time::timeout(Duration::from_secs(20), backend.run(killed))
+            .await
+            .expect("a killed runtime must return so a queued execute can run")
+            .expect("killed run");
+        assert!(
+            result.combined_output.contains("writing-answer"),
+            "the script must be writing when its runtime is killed: {:?}",
+            result.combined_output
+        );
+        assert_eq!(
+            result.signal.as_deref(),
+            Some("signal 9"),
+            "signal={:?} output={:?}",
+            result.signal,
+            result.combined_output
+        );
+        let pid: u32 = std::fs::read_to_string(&pidfile)
+            .expect("the running command records its pid")
+            .trim()
+            .parse()
+            .expect("pid");
+        let mut guard = KillPidOnDrop(Some(pid));
+        assert!(
+            wait_until_pid_dead(pid).await,
+            "the command started by the killed runtime is still running ({pid})"
+        );
+        guard.0 = None;
+
+        let next = tokio::time::timeout(
+            Duration::from_secs(15),
+            backend.run(make_request("printf '%s\\n' \"[$GROK_BINDING_PROBE]\"")),
+        )
+        .await
+        .expect("the next execute must run")
+        .expect("next execute");
+        assert!(
+            next.combined_output.contains("earlier bindings are gone"),
+            "the next execute must say the bindings are gone: {:?}",
+            next.combined_output
+        );
+        assert!(
+            next.combined_output.contains("[]"),
+            "the earlier binding must not be replayed: {:?}",
+            next.combined_output
+        );
+        assert!(
+            !next.combined_output.contains("kept"),
+            "the earlier binding must not be replayed: {:?}",
+            next.combined_output
+        );
+
+        let later = backend
+            .run(make_request("printf '%s\\n' still"))
+            .await
+            .expect("later execute");
+        assert!(
+            !later.combined_output.contains("earlier bindings are gone"),
+            "the notice is only on the next execute: {:?}",
+            later.combined_output
+        );
+    }
+
+    /// Killing the running Execute from outside the script stops its command
+    /// and tells the next Execute that the bindings are gone.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn killed_execute_runtime_from_a_foreground_kill_drops_bindings() {
+        let backend = std::sync::Arc::new(LocalTerminalBackend::with_persistent_shell());
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos();
+        let marker =
+            std::env::temp_dir().join(format!("grok-x17-fg-marker-{}-{stamp}", std::process::id()));
+        let pidfile =
+            std::env::temp_dir().join(format!("grok-x17-fg-pid-{}-{stamp}", std::process::id()));
+        let _remove_marker = RemoveFileOnDrop(marker.clone());
+        let _remove_pid = RemoveFileOnDrop(pidfile.clone());
+
+        let exported = backend
+            .run(make_request("export GROK_BINDING_PROBE=kept"))
+            .await
+            .expect("export");
+        assert_eq!(
+            exported.exit_code,
+            Some(0),
+            "{:?}",
+            exported.combined_output
+        );
+
+        let command = format!(
+            "echo writing-answer\nwhile true; do echo tick >> {}; sleep 0.2; done &\necho $! > {}\nsleep 60\n",
+            marker.display(),
+            pidfile.display()
+        );
+        let running = {
+            let backend = std::sync::Arc::clone(&backend);
+            let mut request = make_request(&command);
+            request.timeout = Duration::from_secs(30);
+            tokio::spawn(async move { backend.run(request).await })
+        };
+        let pid = wait_for_pidfile(&pidfile, Duration::from_secs(20))
+            .await
+            .expect("the command starts before the runtime is killed");
+        let mut guard = KillPidOnDrop(Some(pid));
+        backend.kill_foreground_commands().await;
+        let result = tokio::time::timeout(Duration::from_secs(15), running)
+            .await
+            .expect("killing the runtime must let the execute return")
+            .expect("join")
+            .expect("killed run");
+        assert_eq!(
+            result.signal.as_deref(),
+            Some("cancelled"),
+            "signal={:?} output={:?}",
+            result.signal,
+            result.combined_output
+        );
+        assert!(
+            wait_until_pid_dead(pid).await,
+            "the command started by the killed runtime is still running ({pid})"
+        );
+        guard.0 = None;
+
+        let next = tokio::time::timeout(
+            Duration::from_secs(15),
+            backend.run(make_request("printf '%s\\n' \"[$GROK_BINDING_PROBE]\"")),
+        )
+        .await
+        .expect("the next execute must run")
+        .expect("next execute");
+        assert!(
+            next.combined_output.contains("earlier bindings are gone"),
+            "the next execute must say the bindings are gone: {:?}",
+            next.combined_output
+        );
+        assert!(
+            !next.combined_output.contains("kept"),
+            "the earlier binding must not be replayed: {:?}",
+            next.combined_output
+        );
+    }
+
+    /// A command that exits on its own keeps its bindings when a child is still running.
+    #[tokio::test]
+    async fn finished_execute_keeps_bindings_while_a_child_runs() {
+        let backend = LocalTerminalBackend::with_persistent_shell();
+        let exported = backend
+            .run(make_request("export GROK_BINDING_PROBE=kept"))
+            .await
+            .expect("export");
+        assert_eq!(
+            exported.exit_code,
+            Some(0),
+            "{:?}",
+            exported.combined_output
+        );
+
+        let finished = backend
+            .run(make_request("sleep 1 &\necho done"))
+            .await
+            .expect("finished");
+        assert_eq!(
+            finished.exit_code,
+            Some(0),
+            "{:?}",
+            finished.combined_output
+        );
+        assert!(
+            !finished
+                .combined_output
+                .contains("earlier bindings are gone"),
+            "{:?}",
+            finished.combined_output
+        );
+
+        let next = backend
+            .run(make_request("printf '%s\\n' \"[$GROK_BINDING_PROBE]\""))
+            .await
+            .expect("next");
+        assert!(
+            next.combined_output.contains("[kept]"),
+            "a finished execute must keep its bindings: {:?}",
+            next.combined_output
+        );
+        assert!(
+            !next.combined_output.contains("earlier bindings are gone"),
+            "{:?}",
+            next.combined_output
+        );
+    }
+
+    struct RemoveFileOnDrop(PathBuf);
+
+    impl Drop for RemoveFileOnDrop {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+        }
     }
 
     #[tokio::test]

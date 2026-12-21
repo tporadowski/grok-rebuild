@@ -1980,7 +1980,7 @@ Refresh these numbers at the end of a session.
 
 Catalog rows: 1287. Pending: 216. Skipped: 10. Done: 824. Already: 132. Deferred: 105.
 
-**Next:** `v102-x17`.
+**Next:** `v103-x03`.
 
 ## Waves
 
@@ -3163,7 +3163,7 @@ id | status | wave | kind | flag | covered | note
 - v102-f01 | done | W14 | Features |  |  | **Plugin install failures** explain when git is missing, and that you should install git and restart Grok.
 - v102-x13 | deferred | W14 | Bug Fixes |  |  | **Cursor CLI chat lookup** treats a symlink under a chat id as no chat.
 - v102-x15 | done | W14 | Bug Fixes |  |  | **The installer** prints one short line on success. Download progress, warnings, and errors still print.
-- v102-x17 | pending | W14 | Bug Fixes |  |  | **An Execute script whose runtime is killed** while it writes an answer stops that script and its running command. Queued calls still run, and the next Execute says that earlier bindings are gone.
+- v102-x17 | done | W14 | Bug Fixes |  |  | **An Execute script whose runtime is killed** while it writes an answer stops that script and its running command. Queued calls still run, and the next Execute says that earlier bindings are gone.
 - v103-x01 | pending | W14 | Bug Fixes |  |  | **Right or `e`** on a folded `/btw` row after scrolling brings the answer into view.
 - v104-x01 | pending | W14 | Bug Fixes |  |  | **`/model`** shows newly added models when you open it, even if the cached list is a few minutes old.
 - v105-x02 | pending | W14 | Bug Fixes |  |  | **Long session loads** no longer drop earlier turns after 30 seconds.
