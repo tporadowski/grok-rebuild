@@ -52,3 +52,36 @@ fn host_turn_stamps_fresh_turn_start() {
         });
     });
 }
+
+#[test]
+fn typed_compact_persists_a_host_turn_prompt() {
+    block_on_session(|| {
+        current_thread_local(async {
+            let (gateway_tx, _gateway_rx) =
+                mpsc::unbounded_channel::<xai_acp_lib::AcpClientMessage>();
+            let (persistence_tx, mut persistence_rx) = mpsc::unbounded_channel::<PersistenceMsg>();
+            let actor =
+                Arc::new(create_test_actor(0, 256_000, 85, gateway_tx, persistence_tx).await);
+            while persistence_rx.try_recv().is_ok() {}
+            actor.persist_typed_compact_prompt();
+            let message = persistence_rx.try_recv().expect("compact prompt persisted");
+            let PersistenceMsg::Update(crate::session::storage::SessionUpdate::Acp(
+                notification,
+            )) = message
+            else {
+                panic!("expected an ACP update, got {message:?}");
+            };
+            let acp::SessionUpdate::UserMessageChunk(chunk) = &notification.update else {
+                panic!("expected a user chunk, got {:?}", notification.update);
+            };
+            assert!(
+                crate::session::storage::is_host_turn_chunk(chunk),
+                "typed /compact must stay a host turn"
+            );
+            let acp::ContentBlock::Text(text) = &chunk.content else {
+                panic!("expected text, got {:?}", chunk.content);
+            };
+            assert_eq!(text.text, "/compact");
+        });
+    });
+}

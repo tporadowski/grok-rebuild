@@ -56,6 +56,10 @@ Never decompile the official `grok` binary and never paste recovered pseudocode 
 
 Append new entries as `D-019`, `D-020`, and so on. Do not renumber.
 
+### D-447 — A typed `/compact` is a prompt row after reload
+
+`v104-x09`. A typed `/compact` is a local queue command (`QueueEntryKind::Command` in `crates/codegen/xai-grok-pager/src/app/dispatch/queue.rs`). The drain paints that text as a prompt row, then `CompactStarted`. `SessionCommand::CompactSession` in `crates/codegen/xai-grok-shell/src/session/acp_session_impl/run_loop.rs` writes the same text with `persist_typed_compact_prompt` before `run_compact`. Reload paints that host-turn echo as a prompt row, then the start and result lines from the stored completion (`v103-x12`). The outcome of a compact is inserted before the first prompt that follows that run's `CompactStarted`. The echo stays out of the model conversation. A `/compact` typed right after `/rewind` stays `v104-x10`. A full copy that keeps the row stays `v104-x11`.
+
 ### D-446 — Usage from a `/btw` answer has no session to read
 
 `v104-x08`. `grok usage` reads one session's `usage.json` (`crates/codegen/xai-grok-pager/src/usage_cmd.rs`, `SessionUsageFile::load_for_session`). A `/btw` answer is a `BtwEntry` on the parent session's `btw_history.jsonl`. Its `btw_session_id` is `btw-…`, and that id is not a session directory (D-435). The overlay and the folded row copy or close. They do not open a session. There is no session whose usage can include the source. Opening that session stays `v103-x04`. A full copy that keeps a typed `/compact` row stays `v104-x11`.
@@ -2031,7 +2035,7 @@ Refresh these numbers at the end of a session.
 | Wave | Name | Pending | Skipped | Done | Already | Deferred |
 |---|---|---:|---:|---:|---:|---:|
 | W1 | Breaking changes | 0 | 0 | 6 | 0 | 2 |
-| W2 | CLI surface | 39 | 0 | 40 | 8 | 19 |
+| W2 | CLI surface | 38 | 0 | 41 | 8 | 19 |
 | W3 | Permissions, sandbox, and config | 31 | 0 | 34 | 14 | 13 |
 | W6 | Memory | 0 | 0 | 6 | 1 | 0 |
 | W4 | Hooks | 6 | 0 | 29 | 10 | 3 |
@@ -2048,9 +2052,9 @@ Refresh these numbers at the end of a session.
 | W15 | Performance | 6 | 0 | 25 | 6 | 5 |
 | W16 | Fork regression | 0 | 0 | 9 | 0 | 0 |
 
-Catalog rows: 1287. Pending: 182. Skipped: 10. Done: 845. Already: 136. Deferred: 114.
+Catalog rows: 1287. Pending: 181. Skipped: 10. Done: 846. Already: 136. Deferred: 114.
 
-**Next:** `v104-x09`.
+**Next:** `v104-x10`.
 
 ## Waves
 
@@ -2060,7 +2064,7 @@ Pending: 0. Done: 6. Deferred: 2 (`v108-b01`; `v51-b01`, D-020). Look first: Sha
 
 ### W2 — CLI surface
 
-Pending: 39. Done: 40 (`v104-x04`, D-444; `v104-f01`, D-443; `v103-x12`; `v103-x10`; `v103-x03`; `v102-x14`, D-432; `v102-x11`, D-430; `v102-x07`, D-428; `v102-x03`, D-425; `v102-x02`, D-424; `v101-x04`, D-416; `v101-x02`, D-415; `v101-x01`, D-414; `v100-x02`, D-403; `v99-f07`, D-387; `v99-f05`, D-386; `v99-f03`, D-384; `v92-f01`; `v91-f04`; `v91-f03`; `v89-f02`). Already: 8 (`v103-x09`, D-438; `v103-x07`, D-437; `v102-x08`, D-429; `v100-x06`, D-406; `v100-x05`, D-405; `v100-x03`, D-404; `v99-f08`, D-388; `v89-x07`, D-335). Deferred: 19 (`v104-x08`, D-446; `v104-x06`, D-445; `v103-x11`, D-439; `v103-x05`, D-436; `v103-x04`, D-435; `v102-x12`, D-431; `v102-x06`, D-427; `v102-x04`, D-426; `v101-x08`, D-417; `v99-f04`, D-385; `v99-x08`; `v99-x14`; `v109-f05`; `v110-f02`; `v111-f02`; `v111-x15`; `v112-x06`; `v112-x15`; `v86-x21`, D-265). Look first: Clap structs in `crates/codegen/xai-grok-pager-bin/src/main.rs`. `grok -p --resume` with another flag names that flag (`v86-x32`, D-266). Cursor worker already exists: `xai-grok-shell/src/agent/cursor_worker_config.rs` and the leader's `CursorWorkerStartArgs`. `grok usage` today prints session tokens. A plan-limit query that needs a background service not present in this tree is deferred, not invented. Bundled MinGit selects schannel in its system gitconfig when a child is given that git, and when the installer publishes the tree. A global or repo backend still wins. Windows was not run (`v83-x03`, D-239).
+Pending: 38. Done: 41 (`v104-x09`, D-447; `v104-x04`, D-444; `v104-f01`, D-443; `v103-x12`; `v103-x10`; `v103-x03`; `v102-x14`, D-432; `v102-x11`, D-430; `v102-x07`, D-428; `v102-x03`, D-425; `v102-x02`, D-424; `v101-x04`, D-416; `v101-x02`, D-415; `v101-x01`, D-414; `v100-x02`, D-403; `v99-f07`, D-387; `v99-f05`, D-386; `v99-f03`, D-384; `v92-f01`; `v91-f04`; `v91-f03`; `v89-f02`). Already: 8 (`v103-x09`, D-438; `v103-x07`, D-437; `v102-x08`, D-429; `v100-x06`, D-406; `v100-x05`, D-405; `v100-x03`, D-404; `v99-f08`, D-388; `v89-x07`, D-335). Deferred: 19 (`v104-x08`, D-446; `v104-x06`, D-445; `v103-x11`, D-439; `v103-x05`, D-436; `v103-x04`, D-435; `v102-x12`, D-431; `v102-x06`, D-427; `v102-x04`, D-426; `v101-x08`, D-417; `v99-f04`, D-385; `v99-x08`; `v99-x14`; `v109-f05`; `v110-f02`; `v111-f02`; `v111-x15`; `v112-x06`; `v112-x15`; `v86-x21`, D-265). Look first: Clap structs in `crates/codegen/xai-grok-pager-bin/src/main.rs`. `grok -p --resume` with another flag names that flag (`v86-x32`, D-266). Cursor worker already exists: `xai-grok-shell/src/agent/cursor_worker_config.rs` and the leader's `CursorWorkerStartArgs`. `grok usage` today prints session tokens. A plan-limit query that needs a background service not present in this tree is deferred, not invented. Bundled MinGit selects schannel in its system gitconfig when a child is given that git, and when the installer publishes the tree. A global or repo backend still wins. Windows was not run (`v83-x03`, D-239).
 
 ### W3 — Permissions, sandbox, and config
 
@@ -3020,7 +3024,7 @@ id | status | wave | kind | flag | covered | note
 - v104-x04 | done | W2 | Bug Fixes |  |  | **Send Now** in Grok Build 2.0 no longer drops a message sent into a running goal when that round ends first.
 - v104-x06 | deferred | W2 | Bug Fixes |  |  | **A failed start in Grok Build 2.0** names the Node binary it cannot run, instead of telling you to install Node.
 - v104-x08 | deferred | W2 | Bug Fixes |  |  | **`grok usage`** in Grok Build 2.0, on a session opened from a `/btw` answer, includes the usage from the source session.
-- v104-x09 | pending | W2 | Bug Fixes |  |  | **A typed `/compact` in Grok Build 2.0** shows as a prompt row again when the session is reloaded.
+- v104-x09 | done | W2 | Bug Fixes |  |  | **A typed `/compact` in Grok Build 2.0** shows as a prompt row again when the session is reloaded.
 - v104-x10 | pending | W2 | Bug Fixes |  |  | **A `/compact` typed right after `/rewind` in Grok Build 2.0** still shows that prompt row after a reload.
 - v104-x11 | pending | W2 | Bug Fixes |  |  | **A full session copy in Grok Build 2.0** (`--fork-session`, or a `/btw` opened as its own session) keeps a typed `/compact` prompt row.
 - v106-f01 | pending | W2 | Features |  |  | **`gork`** is a command alias that runs the same Grok CLI.

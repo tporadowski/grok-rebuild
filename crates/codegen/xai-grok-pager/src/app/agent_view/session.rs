@@ -3042,6 +3042,79 @@ mod reconnect_compact_row_tests {
         );
     }
 
+    fn replay_typed_compact(agent: &mut super::AgentView) {
+        let mut chunk_meta = serde_json::Map::new();
+        chunk_meta.insert("hostTurn".into(), serde_json::json!(true));
+        let chunk = agent_client_protocol::ContentChunk::new(
+            agent_client_protocol::ContentBlock::Text(agent_client_protocol::TextContent::new(
+                "/compact",
+            )),
+        )
+        .meta(Some(chunk_meta));
+        let meta = crate::acp::meta::NotificationMeta {
+            is_replay: true,
+            ..crate::acp::meta::NotificationMeta::default()
+        };
+        assert!(agent.session.handle_update(
+            agent_client_protocol::SessionUpdate::UserMessageChunk(chunk),
+            &meta,
+            &mut agent.scrollback,
+        ));
+    }
+
+    #[test]
+    fn reload_paints_a_typed_compact_prompt_before_its_lines() {
+        let mut agent = test_agent_view(Some("s1"), std::path::PathBuf::from("/tmp"));
+        agent.begin_replay_window();
+        agent.scrollback.push_block(user_block("before"));
+        agent.scrollback.mark_committed(0);
+        replay_typed_compact(&mut agent);
+        apply_stored_compact(&mut agent, Some(1_500), true);
+        assert_eq!(
+            transcript(&agent),
+            vec![
+                "user:before".to_string(),
+                "user:/compact".to_string(),
+                "Compacting conversation…".to_string(),
+                "Compaction completed in 1.5s".to_string(),
+            ]
+        );
+    }
+
+    #[test]
+    fn replay_reconnect_keeps_the_typed_compact_row_with_the_lines() {
+        let mut agent = test_agent_view(Some("s1"), std::path::PathBuf::from("/tmp"));
+        agent.scrollback.push_block(user_block("turn"));
+        agent
+            .scrollback
+            .push_block(RenderBlock::UserPrompt(UserPromptBlock::skill("/compact")));
+        agent
+            .scrollback
+            .push_block(RenderBlock::session_event(SessionEvent::CompactStarted));
+        agent
+            .scrollback
+            .push_block(RenderBlock::session_event(SessionEvent::CompactCompleted {
+                elapsed: Duration::from_millis(1200),
+            }));
+        agent.scrollback.push_block(user_block("next"));
+        replay_reload(&mut agent);
+        agent.scrollback.push_block(user_block("turn"));
+        replay_typed_compact(&mut agent);
+        apply_stored_compact(&mut agent, None, true);
+        agent.scrollback.push_block(user_block("next"));
+        assert!(agent.finish_session_reload(1, true));
+        assert_eq!(
+            transcript(&agent),
+            vec![
+                "user:turn".to_string(),
+                "user:/compact".to_string(),
+                "Compacting conversation…".to_string(),
+                "Compaction completed in 1.2s".to_string(),
+                "user:next".to_string(),
+            ]
+        );
+    }
+
     #[test]
     fn reload_keeps_the_stored_manual_elapsed() {
         let mut agent = test_agent_view(Some("s1"), std::path::PathBuf::from("/tmp"));

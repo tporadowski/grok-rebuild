@@ -2136,20 +2136,30 @@ fn push_compact_outcome(agent: &mut AgentView, event: SessionEvent) {
 fn first_prompt_after_compact_start(
     scrollback: &crate::scrollback::state::ScrollbackState,
 ) -> Option<crate::scrollback::EntryId> {
-    let mut seen_start = false;
+    let mut start = None;
     for index in 0..scrollback.len() {
         let Some(entry) = scrollback.entry(index) else {
             continue;
         };
-        match &entry.block {
-            RenderBlock::SessionEvent(event)
-                if matches!(event.event, SessionEvent::CompactStarted) =>
-            {
-                seen_start = true;
-            }
-            RenderBlock::UserPrompt(_) if seen_start => return Some(entry.id),
-            _ => {}
+        if let RenderBlock::SessionEvent(event) = &entry.block
+            && matches!(event.event, SessionEvent::CompactStarted)
+        {
+            start = Some(index);
         }
+    }
+    let Some(start) = start else {
+        return None;
+    };
+    let mut index = start.saturating_add(1);
+    while index < scrollback.len() {
+        let Some(entry) = scrollback.entry(index) else {
+            index = index.saturating_add(1);
+            continue;
+        };
+        if let RenderBlock::UserPrompt(_) = &entry.block {
+            return Some(entry.id);
+        }
+        index = index.saturating_add(1);
     }
     None
 }

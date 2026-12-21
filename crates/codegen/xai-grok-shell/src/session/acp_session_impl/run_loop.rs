@@ -1193,6 +1193,7 @@ pub(super) async fn run_session(
                         SessionCommand::CompactSession { respond_to } => {
                             let s = session.clone();
                             tokio::task::spawn_local(async move {
+                                s.persist_typed_compact_prompt();
                                 let compact_session = s.run_compact().await;
                                 let _ = respond_to.send(compact_session);
                             });

@@ -665,9 +665,14 @@ pub(super) fn maybe_drain_queue(agent: &mut AgentView, notices: &mut Vec<String>
             // The command owns the pane; a leftover wake marker must not shadow stop.
             agent.running_wake_turn = None;
             agent.turn_started_at = Some(Instant::now());
-            // Invocation marker: each run visibly owns its outcome line (completed/cancelled/failed)
-            // For `/compact` this matches the auto path's "Context N% full. Compacting…".
-            // Local block only: like the outcome lines it is not persisted, so resume replays neither
+            // The typed `/compact` is a prompt row. `CompactSession` persists that text;
+            // this paint is the live copy. The marker stays local. Reload paints the
+            // stored completion as the start and result lines.
+            if matches!(command, AgentCommand::Compact) {
+                agent.scrollback.push_block(RenderBlock::UserPrompt(
+                    crate::scrollback::blocks::UserPromptBlock::skill(queued.text.clone()),
+                ));
+            }
             agent
                 .scrollback
                 .push_block(RenderBlock::session_event(started));
@@ -1634,6 +1639,38 @@ mod tests {
                 .iter()
                 .any(|ev| matches!(ev, SessionEvent::CompactionStarted { .. })),
             "the manual marker must not double as the auto marker"
+        );
+    }
+
+    #[test]
+    fn compact_drain_paints_the_typed_command_as_a_prompt_row() {
+        use crate::scrollback::block::RenderBlock;
+
+        let mut app = test_app_with_agent();
+        let id = AgentId(0);
+        let agent = app.agents.get_mut(&id).unwrap();
+        agent.session.enqueue_command("/compact".into());
+        let drain = maybe_drain_queue(agent, &mut app.pending_image_notices);
+        assert!(matches!(drain.effects.as_slice(), [Effect::Compact { .. }]));
+
+        let agent = test_agent(&app, id);
+        let mut lines = Vec::new();
+        for index in 0..agent.scrollback.len() {
+            let Some(entry) = agent.scrollback.entry(index) else {
+                continue;
+            };
+            match &entry.block {
+                RenderBlock::UserPrompt(block) => lines.push(format!("user:{}", block.text)),
+                RenderBlock::SessionEvent(block) => lines.push(block.event.message()),
+                _ => lines.push("other".to_string()),
+            }
+        }
+        assert_eq!(
+            lines,
+            vec![
+                "user:/compact".to_string(),
+                "Compacting conversation…".to_string(),
+            ]
         );
     }
 

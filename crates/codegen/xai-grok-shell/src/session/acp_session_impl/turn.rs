@@ -447,6 +447,11 @@ impl SessionActor {
                 crate::session::storage::SessionUpdate::Acp(Box::new(notification)),
             ));
     }
+    /// A pager `/compact` is a session command, not a prompt turn. The typed
+    /// text still has to be in the session log so a reload paints it as a prompt row.
+    pub(crate) fn persist_typed_compact_prompt(&self) {
+        self.persist_host_turn_user_echo("/compact", "compact");
+    }
     #[cfg(test)]
     pub(super) async fn handle_prompt(
         self: &Arc<Self>,
