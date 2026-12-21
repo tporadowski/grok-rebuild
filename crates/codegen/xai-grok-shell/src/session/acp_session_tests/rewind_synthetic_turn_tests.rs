@@ -4,9 +4,10 @@
 //! Those turns increment `prompt_index` but push a *synthetic* `User` item.
 //! Truncation that counts only non-synthetic `User` items therefore leaves the "rewound" turn in the model's context.
 
-use super::support::create_test_actor;
+use super::support::{create_test_actor, create_test_actor_with_chat_persistence};
 
 use crate::sampling::ConversationItem;
+use crate::session::storage::StorageAdapter;
 use crate::session::{RewindMode, RewindRequest};
 
 /// Build the canonical session shape that triggered the bug.
@@ -723,6 +724,167 @@ async fn context_turn_count_follows_a_rewind_whose_turn_start_was_not_stored() {
             assert_eq!(actor.build_session_info().await.context.turn_count, 2);
         })
         .await;
+}
+
+/// A reload keeps the clipped count when the rewind turn's start was never stored.
+/// The reloaded transcript's user-item seed is a different number, and it has no tool call.
+#[tokio::test(flavor = "current_thread")]
+async fn context_turn_count_survives_reload_when_the_rewind_turn_start_was_missed() {
+    let local = tokio::task::LocalSet::new();
+    local
+        .run_until(async {
+            let session_dir = tempfile::tempdir().expect("tempdir");
+            let session_info = crate::session::info::Info {
+                id: agent_client_protocol::SessionId::new("v103-x09-reload"),
+                cwd: session_dir.path().to_string_lossy().to_string(),
+            };
+            let sampling_client = crate::sampling::Client::new(xai_grok_sampler::SamplerConfig {
+                api_key: Some("test-key".to_string()),
+                base_url: "http://localhost".to_string(),
+                model: "test-model".to_string(),
+                context_window: 200_000,
+                ..Default::default()
+            })
+            .expect("sampling client");
+            let persistence = crate::session::persistence::new_with_explicit_dir(
+                &session_info,
+                session_dir.path().to_path_buf(),
+                agent_client_protocol::ModelId::new("test-model"),
+                sampling_client,
+                crate::test_support::TEST_MODEL.to_owned(),
+                crate::session::persistence::ExplicitSessionOpen::New {
+                    identity: None,
+                    next_trace_turn: None,
+                },
+            )
+            .await
+            .expect("persistence actor");
+            let (gateway_tx, _gateway_rx) = tokio::sync::mpsc::unbounded_channel();
+            let actor = create_test_actor_with_chat_persistence(
+                0,
+                200_000,
+                80,
+                gateway_tx,
+                persistence.tx.clone(),
+                Box::new(
+                    crate::session::chat_persistence::ChannelChatPersistence::new(
+                        persistence.tx.clone(),
+                    ),
+                ),
+            )
+            .await
+            .0;
+            // Prompts 0 and 1 are stored. An unmarked followup is not a turn.
+            // Prompt 2, the turn that rewinds, never stored its start.
+            seed_timeline(
+                &actor,
+                vec![
+                    ConversationItem::system("SYS"),
+                    ConversationItem::user("<user_info>OS: test</user_info>"),
+                    marked_prompt("P0", 0),
+                    ConversationItem::assistant("A0"),
+                    ConversationItem::user("mid-turn followup"),
+                    marked_prompt("P1", 1),
+                    ConversationItem::assistant("A1"),
+                    ConversationItem::assistant("A2"),
+                ],
+                vec!["P0".into(), "P1".into(), "unshown".into()],
+                3,
+            )
+            .await;
+
+            let mut stale = crate::session::signals::SessionSignals::default();
+            stale.turn_count = 7;
+            stale.tool_call_count = 0;
+            persistence
+                .tx
+                .send(crate::session::persistence::PersistenceMsg::Signals(stale))
+                .expect("stale signals");
+            flush_persistence(&persistence.tx).await;
+
+            let resp = actor
+                .handle_rewind(RewindRequest {
+                    target_prompt_index: 2,
+                    force: true,
+                    mode: RewindMode::ConversationOnly,
+                })
+                .await
+                .expect("handle_rewind ok");
+            assert!(resp.success, "{resp:?}");
+            assert_eq!(actor.build_session_info().await.context.turn_count, 2);
+            flush_persistence(&persistence.tx).await;
+
+            let storage = crate::session::storage::JsonlStorageAdapter::with_explicit_session_dir(
+                session_dir.path().to_path_buf(),
+            );
+            let loaded = storage
+                .load_session_without_updates(&session_info)
+                .await
+                .expect("reload");
+            let texts: Vec<String> = loaded
+                .chat_history
+                .iter()
+                .map(|item| item.text_content())
+                .collect();
+            assert!(texts.iter().any(|text| text == "A2"), "{texts:?}");
+            assert!(
+                texts.iter().any(|text| text == "mid-turn followup"),
+                "{texts:?}"
+            );
+            assert!(!texts.iter().any(|text| text == "unshown"), "{texts:?}");
+            let user_items = loaded
+                .chat_history
+                .iter()
+                .filter(|item| matches!(item, ConversationItem::User(_)))
+                .count();
+            let reseed_turns = user_items.saturating_sub(1);
+            let mut reseed_tools = 0u32;
+            for item in &loaded.chat_history {
+                if let ConversationItem::Assistant(assistant) = item {
+                    reseed_tools += u32::try_from(assistant.tool_calls.len()).unwrap_or(u32::MAX);
+                }
+            }
+            assert_eq!(
+                user_items, 4,
+                "user_info, P0, the unmarked followup, and P1"
+            );
+            assert_ne!(
+                reseed_turns, 2,
+                "a reseed of this transcript must not equal the rewind target"
+            );
+            assert_eq!(reseed_tools, 0);
+
+            let persisted = loaded
+                .signals
+                .expect("the rewind clip must leave signals.json");
+            assert_eq!(persisted.turn_count, 2);
+            assert_eq!(persisted.tool_call_count, 1);
+
+            let (gateway_tx, _gateway_rx) = tokio::sync::mpsc::unbounded_channel();
+            let (fresh_tx, _fresh_rx) = tokio::sync::mpsc::unbounded_channel();
+            let fresh = create_test_actor(0, 200_000, 80, gateway_tx, fresh_tx).await;
+            let mut snap = fresh
+                .chat_state_handle
+                .snapshot()
+                .await
+                .expect("fresh snapshot");
+            snap.conversation = loaded.chat_history;
+            fresh.chat_state_handle.restore_snapshot(snap);
+            fresh.signals_handle().restore_signals(persisted);
+            let info = fresh.build_session_info().await;
+            assert_eq!(info.context.turn_count, 2);
+            assert_eq!(info.context.tool_call_count, 1);
+        })
+        .await;
+}
+
+async fn flush_persistence(
+    tx: &tokio::sync::mpsc::UnboundedSender<crate::session::persistence::PersistenceMsg>,
+) {
+    let (ack_tx, ack_rx) = tokio::sync::oneshot::channel();
+    tx.send(crate::session::persistence::PersistenceMsg::FlushAndAck { respond_to: ack_tx })
+        .expect("flush send");
+    ack_rx.await.expect("flush ack").expect("flush ok");
 }
 
 /// The same counter drops when every turn start is present.
