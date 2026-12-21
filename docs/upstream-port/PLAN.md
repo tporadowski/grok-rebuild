@@ -56,6 +56,10 @@ Never decompile the official `grok` binary and never paste recovered pseudocode 
 
 Append new entries as `D-019`, `D-020`, and so on. Do not renumber.
 
+### D-433 — Cursor CLI chat lookup is absent
+
+`v102-x13`. The note says a Cursor CLI chat lookup treats a symlink under a chat id as no chat. `scan_foreign_sessions` in `crates/codegen/xai-grok-foreign-sessions/src/lib.rs` supplies a cursor scanner that returns no sessions. `ForeignSessionSource::CursorCli` is a label on summaries that scanner never produces. Opening a Cursor row formats `/resume-cursor {id}` in `crates/codegen/xai-grok-pager/src/app/foreign_sessions.rs` and does not read a chat directory. No path in this tree joins a Cursor chat id to a file. The chat-id directory layout is absent, so there is no symlink check to add. The compat `sessions` cell stays staged until a scanner exists.
+
 ### D-432 — Rewind moves past a steer under steers that vanished together
 
 `v102-x14`. `/rewind` opens the picker on the newest listed point. When that point's row is gone, the highlight moves to the nearest older point that still has a row. That older point can be a steer that is still on screen. When at least two newer listed points also have no row, those steers disappeared together, and the highlight moves past the steer under them to the next older point that still has a row. When that steer is the only row left, the highlight stays on the newest listed point. One vanished steer above a steer that is still there leaves the highlight on that steer. A newest steer that still has a row stays the highlight. The vanished points stay in the list.
@@ -1976,7 +1980,7 @@ Refresh these numbers at the end of a session.
 
 Catalog rows: 1287. Pending: 216. Skipped: 10. Done: 824. Already: 132. Deferred: 105.
 
-**Next:** `v102-x13`.
+**Next:** `v102-x15`.
 
 ## Waves
 
@@ -3157,7 +3161,7 @@ id | status | wave | kind | flag | covered | note
 - v101-x03 | done | W14 | Bug Fixes |  |  | **A failed start with exit status 127** explains that the shell could not find or start the command.
 - v101-x07 | done | W14 | Bug Fixes |  |  | **`/rewind`** no longer selects the wrong point when a steer row disappears during turn cancellation.
 - v102-f01 | done | W14 | Features |  |  | **Plugin install failures** explain when git is missing, and that you should install git and restart Grok.
-- v102-x13 | pending | W14 | Bug Fixes |  |  | **Cursor CLI chat lookup** treats a symlink under a chat id as no chat.
+- v102-x13 | deferred | W14 | Bug Fixes |  |  | **Cursor CLI chat lookup** treats a symlink under a chat id as no chat.
 - v102-x15 | pending | W14 | Bug Fixes |  |  | **The installer** prints one short line on success. Download progress, warnings, and errors still print.
 - v102-x17 | pending | W14 | Bug Fixes |  |  | **An Execute script whose runtime is killed** while it writes an answer stops that script and its running command. Queued calls still run, and the next Execute says that earlier bindings are gone.
 - v103-x01 | pending | W14 | Bug Fixes |  |  | **Right or `e`** on a folded `/btw` row after scrolling brings the answer into view.
