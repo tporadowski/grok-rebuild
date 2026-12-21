@@ -725,7 +725,7 @@ fn canceling_the_queued_upgrade_retry_drops_the_retrying_line() {
 }
 
 #[test]
-fn deleting_the_queued_upgrade_retry_with_x_keeps_the_retrying_line() {
+fn deleting_the_queued_upgrade_retry_with_x_drops_the_retrying_line() {
     let mut app = test_app_with_agent();
     hold_queued_upgrade_retry(&mut app);
     let agent = app.agents.get_mut(&AgentId(0)).unwrap();
@@ -735,8 +735,33 @@ fn deleting_the_queued_upgrade_retry_with_x_keeps_the_retrying_line() {
         matches!(outcome, crate::app::app_view::InputOutcome::Changed),
         "x removes the local row, got {outcome:?}"
     );
-    assert!(scrollback_has_upgrade_retry(agent));
+    assert!(!scrollback_has_upgrade_retry(agent));
     assert!(!queue_holds(agent, "retry me"));
+    assert!(scrollback_has_system(agent, "other notice"));
+}
+
+#[test]
+fn deleting_another_queued_row_with_x_keeps_the_upgrade_retry_line() {
+    let mut app = test_app_with_agent();
+    hold_queued_upgrade_retry(&mut app);
+    let agent = app.agents.get_mut(&AgentId(0)).unwrap();
+    agent.session.enqueue_prompt("other queued".into());
+    let other_id = pending_id(agent, "other queued");
+    let outcome = press_queue_delete_x(agent, other_id);
+    assert!(
+        matches!(outcome, crate::app::app_view::InputOutcome::Changed),
+        "x removes the other row, got {outcome:?}"
+    );
+    assert!(scrollback_has_upgrade_retry(agent));
+    assert!(queue_holds(agent, "retry me"));
+    assert!(!queue_holds(agent, "other queued"));
+    assert!(
+        agent
+            .session
+            .pending_prompts
+            .iter()
+            .any(|prompt| prompt.text == "retry me" && prompt.upgrade_retry)
+    );
     assert!(scrollback_has_system(agent, "other notice"));
 }
 

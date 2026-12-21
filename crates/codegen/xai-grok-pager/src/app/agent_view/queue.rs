@@ -707,7 +707,10 @@ impl AgentView {
                         return InputOutcome::Changed;
                     }
                     // No drain kick (unlike mouse [cancel]): queue focus is unreachable mid-edit
-                    self.remove_local_queue_row(id);
+                    let removed = self.remove_local_queue_row(id);
+                    if removed.is_some_and(|prompt| prompt.upgrade_retry) {
+                        self.drop_unsent_upgrade_retry_lines();
+                    }
                 }
                 QueueEvent::EditSelected { id } => {
                     if row.as_ref().is_some_and(|row| {

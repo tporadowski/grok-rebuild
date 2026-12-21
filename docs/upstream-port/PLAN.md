@@ -2015,7 +2015,7 @@ Refresh these numbers at the end of a session.
 | W7 | Worktrees | 4 | 0 | 39 | 4 | 0 |
 | W8 | Sessions, resume, and dashboard | 10 | 0 | 93 | 16 | 7 |
 | W9 | Prompt, mentions, and keyboard | 7 | 0 | 68 | 8 | 3 |
-| W10 | Transcript, density, and copy | 2 | 0 | 80 | 4 | 0 |
+| W10 | Transcript, density, and copy | 1 | 0 | 81 | 4 | 0 |
 | W11 | Headless mode and tools | 3 | 0 | 53 | 9 | 1 |
 | W12 | MCP, web, images, and browser | 9 | 0 | 67 | 13 | 12 |
 | W13 | Update, install, and sign-in | 23 | 0 | 49 | 12 | 11 |
@@ -2024,9 +2024,9 @@ Refresh these numbers at the end of a session.
 | W15 | Performance | 6 | 0 | 25 | 6 | 5 |
 | W16 | Fork regression | 0 | 0 | 9 | 0 | 0 |
 
-Catalog rows: 1287. Pending: 188. Skipped: 10. Done: 841. Already: 136. Deferred: 112.
+Catalog rows: 1287. Pending: 187. Skipped: 10. Done: 842. Already: 136. Deferred: 112.
 
-**Next:** `v103-x08`.
+**Next:** `v103-x01`.
 
 ## Waves
 
@@ -2068,7 +2068,7 @@ Pending: 7. Done: 68 (`v101-x09`; `v99-f02`, D-392; `v95-x08`; `v94-x03`; `v93-x
 
 ### W10 — Transcript, density, and copy
 
-Pending: 2. Done: 80 (`v103-x02`, D-441; `v102-x16`; `v102-x10`; `v101-x06`, D-419; `v99-x04`, D-393; `v94-x02`; `v93-x01`, D-352; `v92-f03`; `v90-x02`; `v90-f05`; `v89-x11`; `v89-x08`; `v89-x05`; `v89-f06`; `v88-x22`; `v88-x18`; `v88-x13`; `v88-x11`; `v88-x08`; `v88-f03`; `v87-x18`, D-315; `v87-x09`, D-314; `v87-x05`, D-313; `v86-x42`, D-282; `v86-x41`, D-281; `v86-x40`, D-280; `v86-x39`, D-279; `v86-x33`, D-278; `v86-f01`, D-277; `v50-f01`, D-158; `v50-f06`, D-159; `v50-f10`, D-160; `v50-x04`, D-161; `v50-x24`, D-162; `v51-f04`, D-163; `v51-f18`, D-164; `v51-x28`, D-166; `v51-x35`, D-167; `v51-x43`, D-168; `v51-x93`, D-170; `v51-x104`, D-171; `v52-x05`, D-172; `v52-x14`, D-173; `v53-f01`, D-174; `v59-f03`, D-175; `v59-x06`, D-176; `v60-f02`, D-177; `v67-x01`, D-178; `v67-x02`, D-179; `v68-f03`, D-180; `v70-f01`, D-181; `v72-f02`, D-182; `v72-f04`, D-183; `v73-f03`, D-184; `v73-f05`, D-185; `v73-x02`; `v73-x03`; `v73-x07`; `v73-x10`; `v73-x11`; `v74-f01`, D-186; `v74-f04`; `v74-f07`; `v74-f08`; `v74-x06`; `v74-x07`; `v75-f04`; `v75-f07`; `v75-x17`; `v75-x20`; `v77-x01`; `v78-f02`; `v79-x01`; `v82-f02`; `v82-x12`; `v85-x25`, D-247; `v85-x26`, D-248; `v85-x27`, D-249). Already: 4 (`v51-x03`, D-165; `v51-x81`, D-169). Subagent rows: a delivered message between subagents is a left-aligned bullet row naming both sides. Same-pair deliveries fold into that row; a different pair stays separate (D-186). Do not build the centered rows skipped under D-007. Compact mode collapses recaps and keeps user-prompt padding and the prompt gap on a tall terminal (`v50-f01`, D-158). Shift+drag beside the scrollbar copies the row text; the thumb is a space, so the selection does not keep a block glyph (`v80-x12`). Enter and Ctrl+F expand or collapse a long user message in the transcript (`v82-f02`). Copied text from a table, a question card, and the fullscreen viewer keeps backticks around inline code (`v82-x12`). A collapsed shell command paints the header only. Opening the command paints the output, and a link there is copied or opened from that text (`v103-x02`, D-441, `collapsed_row_hides_output_links_until_the_command_is_open`). `v93-x01` stays done (D-352).
+Pending: 1. Done: 81 (`v103-x08`; `v103-x02`, D-441; `v102-x16`; `v102-x10`; `v101-x06`, D-419; `v99-x04`, D-393; `v94-x02`; `v93-x01`, D-352; `v92-f03`; `v90-x02`; `v90-f05`; `v89-x11`; `v89-x08`; `v89-x05`; `v89-f06`; `v88-x22`; `v88-x18`; `v88-x13`; `v88-x11`; `v88-x08`; `v88-f03`; `v87-x18`, D-315; `v87-x09`, D-314; `v87-x05`, D-313; `v86-x42`, D-282; `v86-x41`, D-281; `v86-x40`, D-280; `v86-x39`, D-279; `v86-x33`, D-278; `v86-f01`, D-277; `v50-f01`, D-158; `v50-f06`, D-159; `v50-f10`, D-160; `v50-x04`, D-161; `v50-x24`, D-162; `v51-f04`, D-163; `v51-f18`, D-164; `v51-x28`, D-166; `v51-x35`, D-167; `v51-x43`, D-168; `v51-x93`, D-170; `v51-x104`, D-171; `v52-x05`, D-172; `v52-x14`, D-173; `v53-f01`, D-174; `v59-f03`, D-175; `v59-x06`, D-176; `v60-f02`, D-177; `v67-x01`, D-178; `v67-x02`, D-179; `v68-f03`, D-180; `v70-f01`, D-181; `v72-f02`, D-182; `v72-f04`, D-183; `v73-f03`, D-184; `v73-f05`, D-185; `v73-x02`; `v73-x03`; `v73-x07`; `v73-x10`; `v73-x11`; `v74-f01`, D-186; `v74-f04`; `v74-f07`; `v74-f08`; `v74-x06`; `v74-x07`; `v75-f04`; `v75-f07`; `v75-x17`; `v75-x20`; `v77-x01`; `v78-f02`; `v79-x01`; `v82-f02`; `v82-x12`; `v85-x25`, D-247; `v85-x26`, D-248; `v85-x27`, D-249). Already: 4 (`v51-x03`, D-165; `v51-x81`, D-169). Subagent rows: a delivered message between subagents is a left-aligned bullet row naming both sides. Same-pair deliveries fold into that row; a different pair stays separate (D-186). Do not build the centered rows skipped under D-007. Compact mode collapses recaps and keeps user-prompt padding and the prompt gap on a tall terminal (`v50-f01`, D-158). Shift+drag beside the scrollbar copies the row text; the thumb is a space, so the selection does not keep a block glyph (`v80-x12`). Enter and Ctrl+F expand or collapse a long user message in the transcript (`v82-f02`). Copied text from a table, a question card, and the fullscreen viewer keeps backticks around inline code (`v82-x12`). A collapsed shell command paints the header only. Opening the command paints the output, and a link there is copied or opened from that text (`v103-x02`, D-441, `collapsed_row_hides_output_links_until_the_command_is_open`). `v93-x01` stays done (D-352). `x` on a queued upgrade retry removes that row's Retrying line (`v103-x08`, `deleting_the_queued_upgrade_retry_with_x_drops_the_retrying_line`). Canceling the row stays `v102-x10`.
 
 ### W11 — Headless mode and tools
 
@@ -3157,7 +3157,7 @@ id | status | wave | kind | flag | covered | note
 - v102-x10 | done | W10 | Bug Fixes |  |  | **Canceling a queued retry** after a subscription upgrade also removes the Retrying line from the transcript.
 - v102-x16 | done | W10 | Bug Fixes |  |  | **A `/plugins` action that fails after its window closes** leaves a notice in the transcript. A failed plugin auto-update is reported as well.
 - v103-x02 | done | W10 | Bug Fixes |  |  | **A collapsed shell command** no longer shows a separate link row. Open the command to copy or open a link in its output.
-- v103-x08 | pending | W10 | Bug Fixes |  |  | **Deleting a queued upgrade retry with `x`** also removes the Retrying line from the transcript.
+- v103-x08 | done | W10 | Bug Fixes |  |  | **Deleting a queued upgrade retry with `x`** also removes the Retrying line from the transcript.
 - v113-x08 | pending | W10 | Bug Fixes |  |  | **Voice dictation** no longer drops the end of a recording from the transcript.
 - v86-x43 | done | W14 | Bug Fixes |  |  | Paths ending in one or more slashes shorten correctly and keep the final folder name readable.
 - v86-x44 | done | W14 | Bug Fixes |  |  | **Long setting descriptions** in /settings fit within the modal without being cut off.
