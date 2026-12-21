@@ -762,6 +762,25 @@ pub(crate) struct EffectMeta {
     pub auth_url_poll_handle: Option<(u64, tokio::task::AbortHandle)>,
     /// A corrupt active-sessions registry was backed up and registration continued.
     pub registry_warning: Option<String>,
+    /// In-flight picker search (debounce, deep search, or a queried session list).
+    /// The event loop installs this on the host's slot. Closing that picker aborts it.
+    pub picker_search_abort: Option<(
+        crate::views::session_picker_surface::SessionPickerHost,
+        u64,
+        tokio::task::AbortHandle,
+    )>,
+}
+
+impl EffectMeta {
+    /// Move a spawned picker-search handle onto the app, aborting that host's previous search.
+    pub(crate) fn install_picker_search_abort(
+        &mut self,
+        app: &mut crate::app::app_view::AppView,
+    ) {
+        if let Some((host, generation, handle)) = self.picker_search_abort.take() {
+            app.install_picker_search_abort(host, generation, handle);
+        }
+    }
 }
 /// Extract the first user prompt text from a session's `chat_history.jsonl`.
 ///

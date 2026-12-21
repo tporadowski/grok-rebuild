@@ -274,6 +274,7 @@ fn test_app() -> AppView {
         session_picker_content_results: None,
         session_picker_content_loading: false,
         session_picker_deep_search_seq: 0,
+        picker_search_aborts: crate::app::app_view::PickerSearchAborts::default(),
         session_picker_list_seq: 0,
         session_picker_next_cursor: None,
         session_picker_paging: false,

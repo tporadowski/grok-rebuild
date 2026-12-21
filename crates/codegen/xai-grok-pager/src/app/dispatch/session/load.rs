@@ -1713,10 +1713,25 @@ pub(in crate::app::dispatch) fn dispatch_session_picker_closed(app: &mut AppView
     invalidate_picker_fetch_on_dismiss(app);
     vec![]
 }
+/// Stop searches whose picker is gone.
+/// Welcome storage survives dismissal, so its search always stops here.
+/// A modal search stops only when no session picker still shows that incarnation.
+fn stop_searches_for_dismissed_pickers(app: &mut AppView) {
+    app.abort_picker_search(SessionPickerHost::Welcome);
+    if let Some(generation) = app.picker_search_generation(SessionPickerHost::AgentModal)
+        && !app
+            .agents
+            .values()
+            .any(|agent| agent.has_session_picker_generation(generation))
+    {
+        app.abort_picker_search(SessionPickerHost::AgentModal);
+    }
+}
 /// Fetch invalidation shared by every picker-dismissal path.
 /// The welcome generation and shared list seq jointly orphan requests from the old host, incarnation, or Headless policy.
 /// Welcome also drops the loading flag because the view survives dismissal.
 fn invalidate_picker_fetch_on_dismiss(app: &mut AppView) {
+    stop_searches_for_dismissed_pickers(app);
     invalidate_foreign_picker(app);
     app.session_picker_generation = app.alloc_picker_generation();
     next_picker_list_generation(app);

@@ -15,6 +15,21 @@ use xai_grok_telemetry::events::ExtensionsInputMethod;
 const MAX_CONCURRENT_FEEDBACK_TRACE_UPLOADS: usize = 8;
 
 impl AgentView {
+    /// True when this view, or one of its subagent views, still shows that picker incarnation.
+    pub(crate) fn has_session_picker_generation(&self, generation: u64) -> bool {
+        let own = matches!(
+            &self.active_modal,
+            Some(crate::views::modal::ActiveModal::SessionPicker {
+                generation: live,
+                ..
+            }) if *live == generation
+        );
+        own || self
+            .subagent_views
+            .values()
+            .any(|child| child.has_session_picker_generation(generation))
+    }
+
     /// The sole feedback-open guard for already-present blocking surfaces.
     /// `None` means nothing on this view owns input ahead of the modal; the dispatcher still checks session and screen mode.
     pub(crate) fn feedback_modal_open_blocker(&self) -> Option<&'static str> {

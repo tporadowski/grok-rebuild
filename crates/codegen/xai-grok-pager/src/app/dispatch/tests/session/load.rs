@@ -4419,3 +4419,288 @@ fn resume_older_sessions_load_at_the_last_row() {
     assert!(next_cursor.is_none());
     assert!(!*paging);
 }
+
+fn search_runtime() -> tokio::runtime::Runtime {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("search runtime")
+}
+
+fn hold_search_replies(
+    app: &mut AppView,
+) -> tokio::sync::mpsc::UnboundedReceiver<xai_acp_lib::AcpAgentMessage> {
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+    app.acp_tx = tx;
+    rx
+}
+
+async fn install_search_task(app: &mut AppView, effect: Effect) -> tokio::task::JoinSet<TaskResult> {
+    let mut tasks = tokio::task::JoinSet::new();
+    let (progress_tx, _progress_rx) = tokio::sync::mpsc::unbounded_channel();
+    let (_quit, mut meta) = crate::app::effects::execute(
+        effect,
+        &mut tasks,
+        &app.acp_tx,
+        app.cwd.as_path(),
+        &crate::app::effects::SessionFlags::default(),
+        &progress_tx,
+    );
+    assert!(
+        meta.picker_search_abort.is_some(),
+        "a picker search must carry an abort handle"
+    );
+    meta.install_picker_search_abort(app);
+    tokio::task::yield_now().await;
+    tasks
+}
+
+fn esc_key() -> crossterm::event::Event {
+    use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
+    Event::Key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE))
+}
+
+fn set_resume_picker_query(app: &mut AppView, query: &str) {
+    let Some(agent) = get_active_agent_mut(app) else {
+        panic!("expected the resume picker on the active agent");
+    };
+    let Some(ActiveModal::SessionPicker { state, .. }) = agent.active_modal.as_mut() else {
+        panic!("expected the resume picker");
+    };
+    state.set_query(query);
+}
+
+async fn assert_search_aborted(tasks: &mut tokio::task::JoinSet<TaskResult>, what: &str) {
+    let joined = tokio::time::timeout(std::time::Duration::from_secs(2), tasks.join_next())
+        .await
+        .unwrap_or_else(|_| panic!("{what} did not stop"));
+    let error = joined
+        .unwrap_or_else(|| panic!("{what} produced no task"))
+        .expect_err(what);
+    assert!(error.is_cancelled(), "{what} must abort the search task");
+}
+
+async fn assert_search_still_running(tasks: &mut tokio::task::JoinSet<TaskResult>, what: &str) {
+    let pending = tokio::time::timeout(std::time::Duration::from_millis(80), tasks.join_next()).await;
+    assert!(
+        pending.is_err(),
+        "{what} must leave the search running, got {pending:?}"
+    );
+}
+
+/// Esc on a picker with a query clears the query first. The next Esc closes it.
+fn esc_closes_picker(app: &mut AppView) -> Action {
+    let first = app.handle_input(&esc_key());
+    let crate::app::app_view::InputOutcome::Action(first_action) = first else {
+        panic!("Esc on a query must clear it through an action, got {first:?}");
+    };
+    let follow = dispatch(first_action, app);
+    assert!(
+        !follow.iter().any(|effect| {
+            matches!(
+                effect,
+                Effect::DeepSearchSessions { .. } | Effect::DebounceSessionSearch { .. }
+            )
+        }),
+        "clearing the query must not start another search, got {follow:?}"
+    );
+    let second = app.handle_input(&esc_key());
+    let crate::app::app_view::InputOutcome::Action(close) = second else {
+        panic!("the next Esc must close the picker, got {second:?}");
+    };
+    close
+}
+
+/// Closing the welcome picker aborts the content search that was still calling the shell.
+/// The next search is a new task and can finish.
+#[test]
+fn closing_the_welcome_picker_aborts_its_search_and_the_next_search_runs() {
+    let rt = search_runtime();
+    rt.block_on(async {
+        let mut app = test_app();
+        let mut replies = hold_search_replies(&mut app);
+        app.session_picker_entries = Some(vec![make_picker_entry("open", "/repo")]);
+        app.session_picker_state.set_query("needle");
+        let effects = dispatch(Action::ForceDeepSearch, &mut app);
+        let Some(effect) = effects.into_iter().next() else {
+            panic!("expected a deep search");
+        };
+        assert!(
+            matches!(effect, Effect::DeepSearchSessions { .. }),
+            "build-mode search must be a deep search, got {effect:?}"
+        );
+        let mut closed = install_search_task(&mut app, effect).await;
+        assert_search_still_running(&mut closed, "an open welcome picker").await;
+
+        let close = esc_closes_picker(&mut app);
+        assert!(
+            matches!(close, Action::SessionPickerClosed),
+            "welcome Esc must close the picker, got {close:?}"
+        );
+        let _ = dispatch(close, &mut app);
+        assert_search_aborted(&mut closed, "closing the welcome picker").await;
+        assert!(!app.session_picker_content_loading);
+
+        app.session_picker_entries = Some(vec![make_picker_entry("open", "/repo")]);
+        app.session_picker_state.set_query("needle");
+        let effects = dispatch(Action::ForceDeepSearch, &mut app);
+        let Some(effect) = effects.into_iter().next() else {
+            panic!("expected the next deep search");
+        };
+        let mut next = install_search_task(&mut app, effect).await;
+        let responder = tokio::spawn(async move {
+            while let Some(msg) = replies.recv().await {
+                let xai_acp_lib::AcpAgentMessage::ExtMethod(args) = msg else {
+                    continue;
+                };
+                let body = serde_json::json!({
+                    "result": { "results": [], "bootstrapping": false }
+                });
+                let raw = serde_json::value::RawValue::from_string(body.to_string())
+                    .expect("search response");
+                let _ = args.response_tx.send(Ok(agent_client_protocol::ExtResponse::new(
+                    std::sync::Arc::from(raw),
+                )));
+            }
+        });
+        let joined = tokio::time::timeout(std::time::Duration::from_secs(2), next.join_next())
+            .await
+            .expect("the next search should finish");
+        match joined.expect("task").expect("the next search must not be aborted") {
+            TaskResult::DeepSearchResults { .. } => {}
+            other => panic!("expected deep search results, got {other:?}"),
+        }
+        responder.abort();
+    });
+}
+
+/// Closing `/resume` aborts that picker's search. A welcome close does not.
+#[test]
+fn closing_the_resume_picker_aborts_its_search() {
+    let rt = search_runtime();
+    rt.block_on(async {
+        let mut app = test_app_with_agent();
+        let _replies = hold_search_replies(&mut app);
+        let _ = dispatch(Action::ShowSessionPicker(None), &mut app);
+        set_resume_picker_query(&mut app, "needle");
+        let effects = dispatch(Action::ForceDeepSearch, &mut app);
+        let Some(effect) = effects.into_iter().next() else {
+            panic!("expected a deep search");
+        };
+        assert!(
+            matches!(
+                effect,
+                Effect::DeepSearchSessions {
+                    host: SessionPickerHost::AgentModal,
+                    ..
+                }
+            ),
+            "resume search must belong to the modal, got {effect:?}"
+        );
+        let mut tasks = install_search_task(&mut app, effect).await;
+
+        let resume_view = app.active_view;
+        app.active_view = crate::app::app_view::ActiveView::Welcome;
+        app.session_picker_entries = Some(vec![make_picker_entry("home", "/repo")]);
+        let welcome_close = app.handle_input(&esc_key());
+        let crate::app::app_view::InputOutcome::Action(Action::SessionPickerClosed) = welcome_close
+        else {
+            panic!("welcome Esc must close the welcome picker, got {welcome_close:?}");
+        };
+        let _ = dispatch(Action::SessionPickerClosed, &mut app);
+        assert_search_still_running(&mut tasks, "closing welcome while resume stays open").await;
+
+        app.active_view = resume_view;
+        let close = esc_closes_picker(&mut app);
+        assert!(
+            matches!(close, Action::SessionPickerClosed),
+            "resume Esc must close the picker, got {close:?}"
+        );
+        let _ = dispatch(close, &mut app);
+        assert_search_aborted(&mut tasks, "closing the resume picker").await;
+    });
+}
+
+/// A chat-mode search waits on the debounce. Closing the picker aborts that wait.
+#[test]
+fn closing_the_welcome_picker_aborts_a_chat_search_debounce() {
+    let rt = search_runtime();
+    rt.block_on(async {
+        let mut app = test_app();
+        let _replies = hold_search_replies(&mut app);
+        app.chat_mode = true;
+        app.session_picker_entries = Some(vec![make_conversation_entry("conv-search")]);
+        app.session_picker_state.set_query("abc");
+        let effects = dispatch(Action::TriggerDeepSearch, &mut app);
+        let Some(effect) = effects.into_iter().next() else {
+            panic!("expected a debounced search");
+        };
+        assert!(
+            matches!(effect, Effect::DebounceSessionSearch { .. }),
+            "chat search must debounce, got {effect:?}"
+        );
+        let mut tasks = install_search_task(&mut app, effect).await;
+        let close = esc_closes_picker(&mut app);
+        assert!(matches!(close, Action::SessionPickerClosed));
+        let _ = dispatch(close, &mut app);
+        assert_search_aborted(&mut tasks, "closing during a chat search").await;
+    });
+}
+
+/// The dashboard picker's server query stops when that picker closes.
+#[test]
+fn closing_the_dashboard_picker_aborts_its_query_search() {
+    let rt = search_runtime();
+    rt.block_on(async {
+        let mut app = test_app();
+        app.workspace_dashboard_enabled = true;
+        app.active_view = crate::app::app_view::ActiveView::AgentDashboard;
+        ensure_dashboard_state(&mut app);
+        let mut _replies = hold_search_replies(&mut app);
+        let effects = dispatch(Action::ShowSessionPicker(Some("needle".into())), &mut app);
+        let Some(effect) = effects.into_iter().next() else {
+            panic!("expected a dashboard session fetch");
+        };
+        assert!(
+            matches!(
+                effect,
+                Effect::FetchSessionList {
+                    host: SessionPickerHost::Dashboard,
+                    query: Some(ref query),
+                    cursor: None,
+                    ..
+                } if query == "needle"
+            ),
+            "a dashboard query must be a searched list fetch, got {effect:?}"
+        );
+        let mut tasks = install_search_task(&mut app, effect).await;
+        // A query opens search mode. Esc leaves that mode, then clears the query, then closes.
+        // Only the close action stops the in-flight list query.
+        let mut close = None;
+        for step in 0..3 {
+            match app.handle_input(&esc_key()) {
+                crate::app::app_view::InputOutcome::Action(
+                    action @ Action::DashboardCloseSessionPicker,
+                ) => {
+                    close = Some(action);
+                    break;
+                }
+                crate::app::app_view::InputOutcome::Changed
+                | crate::app::app_view::InputOutcome::Unchanged => {
+                    assert!(
+                        app.dashboard_session_picker.is_some(),
+                        "Esc step {step} must leave the dashboard picker open"
+                    );
+                    assert_search_still_running(&mut tasks, "dashboard picker still open").await;
+                }
+                other => panic!("unexpected dashboard Esc outcome: {other:?}"),
+            }
+        }
+        let Some(close) = close else {
+            panic!("Esc never closed the dashboard picker");
+        };
+        let _ = dispatch(close, &mut app);
+        assert!(app.dashboard_session_picker.is_none());
+        assert_search_aborted(&mut tasks, "closing the dashboard picker").await;
+    });
+}

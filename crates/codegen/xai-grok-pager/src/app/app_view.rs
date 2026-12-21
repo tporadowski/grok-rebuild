@@ -598,6 +598,49 @@ pub(crate) enum ShellExitPhase {
     AwaitAck(u64),
 }
 
+/// One in-flight session-picker search.
+struct PickerSearchAbort {
+    generation: u64,
+    handle: tokio::task::AbortHandle,
+}
+
+/// Abort handles for picker searches, one slot per host.
+/// A new search for that host replaces the slot and aborts the previous task.
+/// Closing the host aborts whatever is still in the slot.
+#[derive(Default)]
+pub(crate) struct PickerSearchAborts {
+    welcome: Option<PickerSearchAbort>,
+    agent_modal: Option<PickerSearchAbort>,
+    dashboard: Option<PickerSearchAbort>,
+}
+
+impl PickerSearchAborts {
+    fn slot(
+        &mut self,
+        host: crate::views::session_picker_surface::SessionPickerHost,
+    ) -> &mut Option<PickerSearchAbort> {
+        use crate::views::session_picker_surface::SessionPickerHost;
+        match host {
+            SessionPickerHost::Welcome => &mut self.welcome,
+            SessionPickerHost::AgentModal => &mut self.agent_modal,
+            SessionPickerHost::Dashboard => &mut self.dashboard,
+        }
+    }
+
+    fn generation(
+        &self,
+        host: crate::views::session_picker_surface::SessionPickerHost,
+    ) -> Option<u64> {
+        use crate::views::session_picker_surface::SessionPickerHost;
+        let slot = match host {
+            SessionPickerHost::Welcome => &self.welcome,
+            SessionPickerHost::AgentModal => &self.agent_modal,
+            SessionPickerHost::Dashboard => &self.dashboard,
+        };
+        slot.as_ref().map(|search| search.generation)
+    }
+}
+
 pub struct AppView {
     /// Taken by whichever path reaches a usable session (or interactive idle) first.
     pub pending_startup: Option<xai_grok_telemetry::startup::PendingStartup>,
@@ -895,6 +938,8 @@ pub struct AppView {
     pub session_picker_content_loading: bool,
     /// Monotonically increasing sequence number for deep search requests.
     pub session_picker_deep_search_seq: u64,
+    /// In-flight picker searches. Closing that picker aborts its slot.
+    pub(crate) picker_search_aborts: PickerSearchAborts,
     /// Monotonically increasing sequence number for session list fetches (`Effect::FetchSessionList`).
     /// Only the seq-current response is applied.
     /// Stale completions and responses fetched under an obsolete Headless policy thus cannot clobber newer results.
@@ -1259,6 +1304,39 @@ impl AppView {
             pending.abandon();
         }
     }
+    /// Replace this host's in-flight search. The previous task is aborted.
+    pub(crate) fn install_picker_search_abort(
+        &mut self,
+        host: crate::views::session_picker_surface::SessionPickerHost,
+        generation: u64,
+        handle: tokio::task::AbortHandle,
+    ) {
+        if let Some(previous) = self.picker_search_aborts.slot(host).replace(PickerSearchAbort {
+            generation,
+            handle,
+        }) {
+            previous.handle.abort();
+        }
+    }
+
+    /// Stop this host's in-flight search, if one is still running.
+    pub(crate) fn abort_picker_search(
+        &mut self,
+        host: crate::views::session_picker_surface::SessionPickerHost,
+    ) {
+        if let Some(search) = self.picker_search_aborts.slot(host).take() {
+            search.handle.abort();
+        }
+    }
+
+    /// Generation of this host's in-flight search, when a task is still tracked.
+    pub(crate) fn picker_search_generation(
+        &self,
+        host: crate::views::session_picker_surface::SessionPickerHost,
+    ) -> Option<u64> {
+        self.picker_search_aborts.generation(host)
+    }
+
     /// Next picker incarnation generation.
     /// One app-wide monotone counter, so generations are unique across all picker hosts.
     /// A result can thus never match a different host's live incarnation.
@@ -1654,6 +1732,7 @@ impl AppView {
             session_picker_content_results: None,
             session_picker_content_loading: false,
             session_picker_deep_search_seq: 0,
+            picker_search_aborts: PickerSearchAborts::default(),
             session_picker_list_seq: 0,
             session_picker_next_cursor: None,
             session_picker_paging: false,

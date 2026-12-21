@@ -284,6 +284,7 @@ fn dashboard_alive_fn<'a>(
 }
 pub(super) fn dispatch_exit_dashboard(app: &mut AppView) -> Vec<Effect> {
     app.dashboard_session_picker = None;
+    app.abort_picker_search(crate::views::session_picker_surface::SessionPickerHost::Dashboard);
     if let Some(d) = app.dashboard.as_mut() {
         d.restore_peek_viewport(&mut app.agents);
         d.close_popup();
@@ -384,6 +385,7 @@ pub(super) fn dispatch_dashboard_close_session_picker(app: &mut AppView) -> Vec<
         surface.state.hit_areas = None;
     }
     app.dashboard_session_picker = None;
+    app.abort_picker_search(crate::views::session_picker_surface::SessionPickerHost::Dashboard);
     vec![]
 }
 fn dispatch_dashboard_load_local_build(
@@ -446,6 +448,7 @@ pub(super) fn dispatch_dashboard_pick_session(app: &mut AppView, index: usize) -
         .and_then(|entries| entries.get(index))
         .cloned();
     app.dashboard_session_picker = None;
+    app.abort_picker_search(crate::views::session_picker_surface::SessionPickerHost::Dashboard);
     let Some(entry) = entry else {
         return vec![];
     };

@@ -713,7 +713,8 @@ pub(crate) fn execute(
         } => {
             let tx = acp_tx.clone();
             let cwd = cwd_override.unwrap_or_else(|| cwd.to_path_buf());
-            tasks
+            let search = query.is_some() && cursor.is_none();
+            let abort_handle = tasks
                 .spawn(async move {
                     let limit = if host
                         == crate::views::session_picker_surface::SessionPickerHost::Dashboard
@@ -838,9 +839,12 @@ pub(crate) fn execute(
                         }
                     }
                 });
+            if search {
+                meta.picker_search_abort = Some((host, generation, abort_handle));
+            }
         }
         Effect::DebounceSessionSearch { host, generation, query, seq } => {
-            tasks
+            let abort_handle = tasks
                 .spawn(async move {
                     tokio::time::sleep(
                             std::time::Duration::from_millis(SESSION_SEARCH_DEBOUNCE_MS),
@@ -853,6 +857,7 @@ pub(crate) fn execute(
                         seq,
                     }
                 });
+            meta.picker_search_abort = Some((host, generation, abort_handle));
         }
         Effect::FetchRoster => {
             let tx = acp_tx.clone();
@@ -4798,7 +4803,7 @@ pub(crate) fn execute(
         }
         Effect::DeepSearchSessions { host, generation, query, seq, headless_policy } => {
             let tx = acp_tx.clone();
-            tasks
+            let abort_handle = tasks
                 .spawn(async move {
                     let deadline = tokio::time::Instant::now()
                         + std::time::Duration::from_secs(30);
@@ -4868,6 +4873,7 @@ pub(crate) fn execute(
                         seq,
                     }
                 });
+            meta.picker_search_abort = Some((host, generation, abort_handle));
         }
         Effect::ForkSession {
             agent_id,

@@ -1976,7 +1976,7 @@ Refresh these numbers at the end of a session.
 
 Catalog rows: 1287. Pending: 216. Skipped: 10. Done: 824. Already: 132. Deferred: 105.
 
-**Next:** `v102-x09`.
+**Next:** `v102-x10`.
 
 ## Waves
 
@@ -3272,7 +3272,7 @@ id | status | wave | kind | flag | covered | note
 - v97-x07 | already | W8 | Bug Fixes |  |  | **Session picker** open badges appear only when Enter switches to that session's tab.
 - v99-f06 | done | W8 | Features |  |  | **`--resume=-N`** now resumes the Nth most recent session in the current directory.
 - v101-x10 | done | W8 | Bug Fixes |  |  | **On the dashboard, `+ N more`** shows the next 8 rows. When every row is visible, the line reads `show fewer`.
-- v102-x09 | pending | W8 | Bug Fixes |  |  | **Closing the session picker in Grok Build 2.0** stops its search, so the next search is not held up by the closed one.
+- v102-x09 | done | W8 | Bug Fixes |  |  | **Closing the session picker in Grok Build 2.0** stops its search, so the next search is not held up by the closed one.
 - v104-x03 | pending | W8 | Bug Fixes |  |  | **Prompts queued behind a running turn in Grok Build 2.0** show again after the session list has stopped updating.
 - v104-x07 | pending | W8 | Bug Fixes |  |  | **Session list** in Grok Build 2.0 puts an unopened `--fork-session` copy after its source, and `--continue` opens the source.
 - v105-x01 | pending | W8 | Bug Fixes |  |  | **Clicking** beside text on the question card or dashboard peek no longer copies stray characters.

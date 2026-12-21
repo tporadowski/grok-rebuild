@@ -154,7 +154,7 @@ impl ClusterClient {
             ) else {
                 continue;
             };
-            let (_quit, meta) = effects::execute(
+            let (_quit, mut meta) = effects::execute(
                 eff,
                 &mut self.tasks,
                 &self.app.acp_tx,
@@ -162,6 +162,7 @@ impl ClusterClient {
                 &flags,
                 &self.progress_tx,
             );
+            meta.install_picker_search_abort(&mut self.app);
             if let Some(warning) = meta.registry_warning {
                 self.app.show_toast(&warning);
             }
