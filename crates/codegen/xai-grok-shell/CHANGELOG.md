@@ -1,5 +1,23 @@
 # Changelog
 
+# 1.0.103 — 2026-12-03
+
+## Bug Fixes
+
+- **Right or `e`** on a folded `/btw` row after scrolling brings the answer into view.
+- **A collapsed shell command** no longer shows a separate link row. Open the command to copy or open a link in its output.
+- **Reading saved session details in Grok Build 2.0** no longer stalls the session when that read is slow.
+- **Opening a `/btw` answer as its own session in Grok Build 2.0** keeps images, attached files, and code citations from the source prompts.
+- **A failed start in Grok Build 2.0** names the missing working folder when that is why it cannot find Node.
+- **A second `/compact` in Grok Build 2.0** is refused when the first is still waiting after its turn has ended, and the command returns to the composer.
+- **`/rewind` in Grok Build 2.0** does not open its list when the session is still busy as the turn settles.
+- **Deleting a queued upgrade retry with `x`** also removes the Retrying line from the transcript.
+- **`/context` in Grok Build 2.0** keeps its turn count after a reload when a reconnect missed the start of the turn that carried a `/rewind`.
+- **After a reconnect in Grok Build 2.0**, a row you selected stays selected when the reconnect finishes.
+- **A prompt given back unsent in Grok Build 2.0** because the send was refused, or after a model switch that does not fit, keeps its literal mark.
+- **`/compact` in Grok Build 2.0** keeps its start and result lines in place after a reload, including in minimal mode.
+
+
 # 1.0.102 — 2026-12-02
 
 ## Features
