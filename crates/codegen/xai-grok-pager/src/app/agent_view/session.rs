@@ -32,13 +32,13 @@ fn is_subscription_upgrade_retry_line(text: &str) -> bool {
     text.starts_with("Subscription upgraded to ") && text.ends_with(". Retrying\u{2026}")
 }
 
-/// A `/compact` paints `CompactStarted` and its outcome only in this client's scrollback.
-/// Those lines are not persisted. A reconnect that replays the session drops the stash
-/// that held them, so copy the lines back into the gap before the next user prompt.
-/// The shell also stores `AutoCompactCompleted` with no elapsed time for that same manual
-/// compact. Replay paints it, and this client hid it while the command was running.
-/// Drop one of those replayed lines for each restored completion.
-/// A reload from disk has no stash. Keeping the lines there stays `v103-x12`.
+/// A `/compact` paints `CompactStarted` and its outcome in this client's scrollback.
+/// A reconnect that replays the session drops the stash that held them, so copy the lines
+/// back into the gap before the next user prompt.
+/// Replay also paints that pair from the stored `AutoCompactCompleted` (`manual`, or no
+/// elapsed time on older sessions). Drop that pair, and the older token line with no
+/// elapsed time, for each restored completion.
+/// A disk reload has no stash. The replay paints the pair in update order instead.
 fn restore_manual_compact_rows_after_replay(live: &mut ScrollbackState, stash: &ScrollbackState) {
     let rows = manual_compact_rows(stash);
     if rows.is_empty() {
@@ -121,8 +121,9 @@ fn manual_compact_rows(
     rows
 }
 
-/// `run_compact` persists `AutoCompactCompleted` with `elapsed_ms: None`. Replay paints that
-/// as `CompactionCompleted`, which this client did not show for the manual command.
+/// A manual compact is stored as `AutoCompactCompleted`. Replay paints `CompactStarted`
+/// and `CompactCompleted` for it. Older replays painted `CompactionCompleted` with no
+/// elapsed time. Drop one of those results for each restored completion.
 fn drop_replayed_manual_compact_results(live: &mut ScrollbackState, completions: usize) {
     use crate::scrollback::block::RenderBlock;
     use crate::scrollback::blocks::SessionEvent;
@@ -130,24 +131,43 @@ fn drop_replayed_manual_compact_results(live: &mut ScrollbackState, completions:
         return;
     }
     let mut ids = Vec::new();
-    for index in 0..live.len() {
-        if ids.len() == completions {
-            break;
-        }
-        let Some(entry) = live.entry(index) else {
+    let mut removed = 0usize;
+    let mut index = 0usize;
+    while index < live.len() && removed < completions {
+        let kind = live.entry(index).and_then(|entry| match &entry.block {
+            RenderBlock::SessionEvent(block) => match &block.event {
+                SessionEvent::CompactionCompleted {
+                    elapsed_ms: None, ..
+                } => Some((entry.id, false)),
+                SessionEvent::CompactStarted => Some((entry.id, true)),
+                _ => None,
+            },
+            _ => None,
+        });
+        let Some((id, is_start)) = kind else {
+            index = index.saturating_add(1);
             continue;
         };
-        if let RenderBlock::SessionEvent(block) = &entry.block
-            && matches!(
-                block.event,
-                SessionEvent::CompactionCompleted {
-                    elapsed_ms: None,
-                    ..
-                }
-            )
-        {
-            ids.push(entry.id);
+        ids.push(id);
+        if is_start {
+            let next = index.saturating_add(1);
+            let completed_id = live.entry(next).and_then(|entry| {
+                let RenderBlock::SessionEvent(block) = &entry.block else {
+                    return None;
+                };
+                let completed = matches!(block.event, SessionEvent::CompactCompleted { .. });
+                completed.then_some(entry.id)
+            });
+            if let Some(completed_id) = completed_id {
+                ids.push(completed_id);
+                index = next.saturating_add(1);
+            } else {
+                index = index.saturating_add(1);
+            }
+        } else {
+            index = index.saturating_add(1);
         }
+        removed = removed.saturating_add(1);
     }
     for id in ids {
         live.remove_entry(id);
@@ -2778,6 +2798,7 @@ mod reconnect_compact_row_tests {
     use crate::scrollback::block::RenderBlock;
     use crate::scrollback::blocks::{SessionEvent, UserPromptBlock};
     use std::time::Duration;
+    use xai_grok_shell::extensions::notification::SessionUpdate;
 
     fn user_block(text: &str) -> RenderBlock {
         RenderBlock::UserPrompt(UserPromptBlock::new(text))
@@ -2952,6 +2973,137 @@ mod reconnect_compact_row_tests {
                 "user:turn".to_string(),
                 "Compacting conversation…".to_string(),
                 "Compaction completed in 0.5s".to_string(),
+            ]
+        );
+    }
+
+    fn apply_stored_compact(agent: &mut super::AgentView, elapsed_ms: Option<i64>, manual: bool) {
+        let update = SessionUpdate::AutoCompactCompleted {
+            tokens_before: Some(10_000),
+            tokens_after: 2_000,
+            elapsed_ms,
+            summary_preview: None,
+            manual,
+        };
+        assert!(crate::app::acp_handler::apply_session_event_for_test(
+            &update,
+            &mut agent.session,
+            &mut agent.scrollback,
+        ));
+    }
+
+    fn uncommitted_lines(agent: &super::AgentView) -> Vec<String> {
+        let mut lines = Vec::new();
+        for index in 0..agent.scrollback.len() {
+            let Some(entry) = agent.scrollback.entry(index) else {
+                continue;
+            };
+            if agent.scrollback.is_committed(entry.id) {
+                continue;
+            }
+            lines.push(match &entry.block {
+                RenderBlock::UserPrompt(block) => format!("user:{}", block.text),
+                RenderBlock::SessionEvent(block) => block.event.message(),
+                RenderBlock::System(block) => format!("system:{}", block.text),
+                _ => "other".to_string(),
+            });
+        }
+        lines
+    }
+
+    #[test]
+    fn reload_keeps_manual_compact_lines_where_the_update_sits() {
+        let mut agent = test_agent_view(Some("s1"), std::path::PathBuf::from("/tmp"));
+        agent.begin_replay_window();
+        agent.scrollback.push_block(user_block("before"));
+        // Minimal mode has already printed this row. Later rows print in index order.
+        agent.scrollback.mark_committed(0);
+        apply_stored_compact(&mut agent, None, false);
+        agent.scrollback.push_block(user_block("after"));
+        apply_stored_compact(&mut agent, Some(800), false);
+        assert_eq!(
+            transcript(&agent),
+            vec![
+                "user:before".to_string(),
+                "Compacting conversation…".to_string(),
+                "Compaction completed in 0.0s".to_string(),
+                "user:after".to_string(),
+                "Context compacted: 10.0k → 2.0k tokens (0.8s)".to_string(),
+            ]
+        );
+        assert_eq!(
+            uncommitted_lines(&agent),
+            vec![
+                "Compacting conversation…".to_string(),
+                "Compaction completed in 0.0s".to_string(),
+                "user:after".to_string(),
+                "Context compacted: 10.0k → 2.0k tokens (0.8s)".to_string(),
+            ]
+        );
+    }
+
+    #[test]
+    fn reload_keeps_the_stored_manual_elapsed() {
+        let mut agent = test_agent_view(Some("s1"), std::path::PathBuf::from("/tmp"));
+        agent.begin_replay_window();
+        agent.scrollback.push_block(user_block("before"));
+        agent.scrollback.mark_committed(0);
+        apply_stored_compact(&mut agent, Some(1_500), true);
+        agent.scrollback.push_block(user_block("after"));
+        assert_eq!(
+            transcript(&agent),
+            vec![
+                "user:before".to_string(),
+                "Compacting conversation…".to_string(),
+                "Compaction completed in 1.5s".to_string(),
+                "user:after".to_string(),
+            ]
+        );
+        assert_eq!(
+            uncommitted_lines(&agent),
+            vec![
+                "Compacting conversation…".to_string(),
+                "Compaction completed in 1.5s".to_string(),
+                "user:after".to_string(),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_live_completion_without_elapsed_stays_the_token_line() {
+        let mut agent = test_agent_view(Some("s1"), std::path::PathBuf::from("/tmp"));
+        apply_stored_compact(&mut agent, None, false);
+        assert_eq!(
+            transcript(&agent),
+            vec!["Context compacted: 10.0k → 2.0k tokens".to_string()]
+        );
+    }
+
+    #[test]
+    fn replay_reconnect_keeps_one_copy_of_the_reloaded_manual_pair() {
+        let mut agent = test_agent_view(Some("s1"), std::path::PathBuf::from("/tmp"));
+        agent.scrollback.push_block(user_block("turn"));
+        agent
+            .scrollback
+            .push_block(RenderBlock::session_event(SessionEvent::CompactStarted));
+        agent
+            .scrollback
+            .push_block(RenderBlock::session_event(SessionEvent::CompactCompleted {
+                elapsed: Duration::from_millis(1200),
+            }));
+        agent.scrollback.push_block(user_block("next"));
+        replay_reload(&mut agent);
+        agent.scrollback.push_block(user_block("turn"));
+        apply_stored_compact(&mut agent, None, false);
+        agent.scrollback.push_block(user_block("next"));
+        assert!(agent.finish_session_reload(1, true));
+        assert_eq!(
+            transcript(&agent),
+            vec![
+                "user:turn".to_string(),
+                "Compacting conversation…".to_string(),
+                "Compaction completed in 1.2s".to_string(),
+                "user:next".to_string(),
             ]
         );
     }

@@ -1006,6 +1006,7 @@ fn stream_replay_forwards_xai_updates_in_file_order() {
             tokens_after: 100,
             elapsed_ms: Some(5),
             summary_preview: None,
+            manual: false,
         },
     );
     let msg = acp_envelope(
@@ -1119,6 +1120,7 @@ fn replay_would_emit_requires_an_emitting_acp_line() {
             tokens_after: 100,
             elapsed_ms: Some(5),
             summary_preview: None,
+            manual: false,
         },
     );
     assert!(

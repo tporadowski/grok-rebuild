@@ -92,6 +92,7 @@
             tokens_after: 4_000,
             elapsed_ms: Some(1_500),
             summary_preview: None,
+            manual: false,
         };
         assert!(apply_child_view_session_event(&mut agent, &completed, false));
         assert!(
@@ -176,6 +177,7 @@
             tokens_after: 4_000,
             elapsed_ms: Some(1_500),
             summary_preview: None,
+            manual: false,
         };
         assert!(apply_child_view_session_event(&mut agent, &completed, false));
         assert!(
@@ -883,6 +885,7 @@
             tokens_after: 66_000,
             elapsed_ms: Some(500),
             summary_preview: None,
+            manual: false,
         };
         assert!(apply_session_event(&update, &mut session, &mut scrollback, false));
         match last_session_event(&scrollback) {
@@ -921,6 +924,7 @@
             tokens_after: 20_000,
             elapsed_ms: Some(500),
             summary_preview: None,
+            manual: false,
         };
         assert!(apply_session_event(&update, &mut session, &mut scrollback, false));
         match last_session_event(&scrollback) {
@@ -952,6 +956,7 @@
             tokens_after: 20_000,
             elapsed_ms: Some(500),
             summary_preview: None,
+            manual: false,
         };
         assert!(apply_session_event(&update, &mut session, &mut scrollback, false));
         match last_session_event(&scrollback) {
@@ -977,6 +982,7 @@
             tokens_after: 66_000,
             elapsed_ms: Some(500),
             summary_preview: None,
+            manual: false,
         };
         assert!(apply_session_event(
             &update,
@@ -1039,6 +1045,7 @@
             tokens_after: 21_502,
             elapsed_ms: Some(500),
             summary_preview: None,
+            manual: false,
         };
         assert_eq!(compaction_context_refresh(&completed), Some(21_502));
         let failed = XaiSessionUpdate::AutoCompactFailed { error: "e".into() };
@@ -1068,6 +1075,7 @@
             tokens_after: 0,
             elapsed_ms: None,
             summary_preview: None,
+            manual: false,
         };
         assert!(apply_compaction_or_retry_update(&mut agent, &update, false));
 
@@ -1180,6 +1188,7 @@
             tokens_after: 25000,
             elapsed_ms: Some(300),
             summary_preview: None,
+            manual: false,
         };
         let changed = handle_child_session_notification(update, child_sid, &mut agent, false, None);
         assert!(changed);
@@ -1255,6 +1264,7 @@
             tokens_after: 25000,
             elapsed_ms: Some(300),
             summary_preview: None,
+            manual: false,
         };
         let changed = handle_child_session_notification(update, child_sid, &mut agent, false, None);
         // No child_view means nothing visible changed, so it must not trigger a redraw

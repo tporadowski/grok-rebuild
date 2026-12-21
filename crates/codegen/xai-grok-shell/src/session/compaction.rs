@@ -597,6 +597,7 @@ impl SessionActor {
     )]
     pub(crate) async fn run_compact(self: &Arc<Self>) -> Result<(), acp::Error> {
         let (_cancel, _cancel_scope) = self.compaction.cancel.enter();
+        let compact_start = std::time::Instant::now();
         self.record_compaction_variant();
         let total_tokens = self.chat_state_handle.get_total_tokens().await;
         tracing::Span::current().record("pre_tokens", total_tokens as i64);
@@ -631,11 +632,13 @@ impl SessionActor {
         let span = tracing::Span::current();
         span.record("post_tokens", tokens_after as i64);
         span.record("success", true);
+        let elapsed_ms = compact_start.elapsed().as_millis() as i64;
         self.send_xai_notification(XaiSessionUpdate::AutoCompactCompleted {
             tokens_before: Some(total_tokens),
             tokens_after,
-            elapsed_ms: None,
+            elapsed_ms: Some(elapsed_ms),
             summary_preview: None,
+            manual: true,
         })
         .await;
         self.emit_status_snapshot_detached();
@@ -2420,6 +2423,7 @@ impl SessionActor {
                     tokens_after,
                     elapsed_ms: Some(elapsed_ms),
                     summary_preview: None,
+                    manual: false,
                 })
                 .await;
                 self.emit_status_snapshot_detached();

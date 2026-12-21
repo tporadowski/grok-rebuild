@@ -540,9 +540,13 @@ pub enum SessionUpdate {
         tokens_before: Option<u64>,
         /// Tokens used after compaction
         tokens_after: u64,
-        /// How long the compaction took (milliseconds)
+        /// How long the compaction took (milliseconds).
+        /// A manual `/compact` from an older shell omitted this. A reload still treats that as the manual command.
         #[serde(skip_serializing_if = "Option::is_none")]
         elapsed_ms: Option<i64>,
+        /// Manual `/compact`. Older sessions omit this and are recognized by a missing `elapsed_ms`.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        manual: bool,
         /// Summary preview (first ~100 chars of summary)
         summary_preview: Option<String>,
     },
@@ -2792,6 +2796,35 @@ mod tests {
         assert_eq!(json.get("elapsed_ms"), Some(&serde_json::json!(1234)));
         let parsed: SessionUpdate = serde_json::from_value(json).unwrap();
         assert_eq!(update, parsed);
+    }
+
+    #[test]
+    fn manual_compact_completion_roundtrips_and_old_json_stays_unmarked() {
+        let manual = SessionUpdate::AutoCompactCompleted {
+            tokens_before: Some(1_000),
+            tokens_after: 100,
+            elapsed_ms: Some(1_500),
+            manual: true,
+            summary_preview: None,
+        };
+        let json = serde_json::to_value(&manual).unwrap();
+        assert_eq!(json.get("manual"), Some(&serde_json::json!(true)));
+        assert_eq!(json.get("elapsed_ms"), Some(&serde_json::json!(1_500)));
+        let parsed: SessionUpdate = serde_json::from_value(json).unwrap();
+        assert_eq!(parsed, manual);
+
+        let legacy = SessionUpdate::AutoCompactCompleted {
+            tokens_before: Some(1_000),
+            tokens_after: 100,
+            elapsed_ms: None,
+            manual: false,
+            summary_preview: None,
+        };
+        let stored = serde_json::to_value(&legacy).unwrap();
+        assert!(stored.get("elapsed_ms").is_none());
+        assert!(stored.get("manual").is_none());
+        let parsed: SessionUpdate = serde_json::from_value(stored).unwrap();
+        assert_eq!(parsed, legacy);
     }
 
     #[test]

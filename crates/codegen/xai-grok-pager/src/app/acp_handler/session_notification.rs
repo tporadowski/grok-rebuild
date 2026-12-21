@@ -1765,6 +1765,12 @@ fn manual_compact_in_flight(session: &AgentSession) -> bool {
         .is_some_and(|command| command.is_compact())
         && !session.state.is_switch_model_compact()
 }
+fn manual_replay_elapsed(elapsed_ms: Option<i64>) -> std::time::Duration {
+    elapsed_ms
+        .and_then(|ms| u64::try_from(ms).ok())
+        .map(std::time::Duration::from_millis)
+        .unwrap_or_default()
+}
 /// Lets dispatch tests replay notification sequences (`RetryState::Retrying` then `Exhausted`) through `apply_session_event`.
 /// A fixture that sets fields directly would skip the Retrying arm's clearing of `in_flight_prompt`.
 #[cfg(test)]
@@ -1825,12 +1831,21 @@ pub(super) fn apply_session_event(
             tokens_before,
             tokens_after,
             elapsed_ms,
+            manual,
             ..
         } => {
             tracing::info!("Auto-compact completed: {tokens_after} tokens after");
             session.set_compaction_activity(None);
             session.compact_held_prompt = None;
-            if session.loading_replay || session.state.is_switch_model_compact() {
+            if session.loading_replay && (*manual || elapsed_ms.is_none()) {
+                // A disk reload has no pre-reconnect stash. Push the start and result in
+                // update order so minimal mode prints them before later rows. An already
+                // printed row cannot take an insert above it.
+                scrollback.push_block(RenderBlock::session_event(SessionEvent::CompactStarted));
+                scrollback.push_block(RenderBlock::session_event(SessionEvent::CompactCompleted {
+                    elapsed: manual_replay_elapsed(*elapsed_ms),
+                }));
+            } else if session.loading_replay || session.state.is_switch_model_compact() {
                 scrollback.push_block(RenderBlock::session_event(
                     SessionEvent::CompactionCompleted {
                         tokens_before: *tokens_before,

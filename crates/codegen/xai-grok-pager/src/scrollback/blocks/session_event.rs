@@ -132,7 +132,7 @@ pub enum SessionEvent {
     DiskFull,
     /// Manual `/compact` command started. The invocation marker that pairs each `/compact` with its own outcome line.
     /// Without it, back-to-back failures render as adjacent identical lines that read as one duplicated flow.
-    /// Local scrollback block only: like the manual outcome lines it is not persisted, so a resumed session replays neither.
+    /// A reload paints this from the stored manual completion, ahead of the result line.
     CompactStarted,
     /// Manual `/compact` command completed.
     CompactCompleted {
