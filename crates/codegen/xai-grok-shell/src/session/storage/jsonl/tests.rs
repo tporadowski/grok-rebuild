@@ -353,6 +353,111 @@ async fn workflow_restore_rejects_symlinks_and_caps_run_count() {
                 .all(|run| run.manifest.state.run_id != "wf_symlink")
         );
 }
+/// A slow read of a saved session's files has to leave the runtime free for the live session.
+async fn assert_slow_saved_detail_read_yields<T>(
+    gate: std::sync::Arc<super::saved_detail_load::Gate>,
+    read: impl std::future::Future<Output = std::io::Result<T>>,
+) -> std::io::Result<T> {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let progressed = std::sync::Arc::new(AtomicBool::new(false));
+    let gate_watch = std::sync::Arc::clone(&gate);
+    let progressed_watch = std::sync::Arc::clone(&progressed);
+    let watchdog = std::thread::spawn(move || {
+        struct OpenOnDrop(std::sync::Arc<super::saved_detail_load::Gate>);
+        impl Drop for OpenOnDrop {
+            fn drop(&mut self) {
+                self.0.open();
+            }
+        }
+        let _open = OpenOnDrop(std::sync::Arc::clone(&gate_watch));
+        let start = std::time::Instant::now();
+        while !gate_watch.entered() && start.elapsed() < std::time::Duration::from_secs(5) {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let entered = gate_watch.entered();
+        let mut saw_progress = false;
+        let wait_progress = std::time::Instant::now();
+        while wait_progress.elapsed() < std::time::Duration::from_secs(2) {
+            if progressed_watch.load(Ordering::SeqCst) {
+                saw_progress = true;
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        (entered, saw_progress)
+    });
+    let result = super::saved_detail_load::scope(std::sync::Arc::clone(&gate), async move {
+        tokio::pin!(read);
+        let gate_progress = std::sync::Arc::clone(&gate);
+        let progressed_task = std::sync::Arc::clone(&progressed);
+        let progress = tokio::spawn(async move {
+            loop {
+                if gate_progress.entered() || gate_progress.is_open() {
+                    if gate_progress.entered() && !gate_progress.is_open() {
+                        progressed_task.store(true, Ordering::SeqCst);
+                    }
+                    break;
+                }
+                tokio::task::yield_now().await;
+            }
+        });
+        let result = read.await;
+        progress.abort();
+        result
+    })
+    .await;
+    let (entered, saw_progress) = watchdog.join().expect("saved detail watchdog");
+    assert!(entered, "saved session detail read never started");
+    assert!(
+        saw_progress,
+        "the session stalled while saved details were still loading"
+    );
+    result
+}
+#[tokio::test(flavor = "current_thread")]
+async fn slow_saved_session_detail_read_does_not_stall_the_session() {
+    use xai_grok_workspace::session::file_state::RewindPoint;
+    let temp_dir = TempDir::new().unwrap();
+    let info = create_test_info();
+    let adapter = JsonlStorageAdapter::with_root(temp_dir.path().to_path_buf());
+    adapter.init_session(&info, default_model_id()).await.unwrap();
+    let marker = "saved-detail-marker";
+    adapter
+        .append_chat_message(&info, &ConversationItem::user(marker))
+        .await
+        .unwrap();
+    adapter
+        .append_rewind_point(&info, &RewindPoint::new(3))
+        .await
+        .unwrap();
+    let light = assert_slow_saved_detail_read_yields(
+        super::saved_detail_load::Gate::new(),
+        adapter.load_session_without_updates(&info),
+    )
+    .await
+    .unwrap();
+    assert!(
+        light
+            .chat_history
+            .iter()
+            .any(|item| item.text_content().contains(marker)),
+        "resume load returns the saved prompt"
+    );
+    let full = assert_slow_saved_detail_read_yields(
+        super::saved_detail_load::Gate::new(),
+        adapter.load_session(&info),
+    )
+    .await
+    .unwrap();
+    assert!(
+        full.chat_history
+            .iter()
+            .any(|item| item.text_content().contains(marker)),
+        "full load returns the saved prompt"
+    );
+    assert_eq!(full.rewind_points.len(), 1);
+    assert_eq!(full.rewind_points.first().map(|point| point.prompt_index), Some(3));
+}
 /// `load_session_without_updates` always defers rewind points while the full `load_session` / `load_rewind_points` still return them.
 #[tokio::test]
 async fn load_session_without_updates_defers_rewind_points() {

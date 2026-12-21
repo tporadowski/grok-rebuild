@@ -1250,6 +1250,139 @@ impl JsonlStorageAdapter {
         .await
         .map_err(io::Error::other)?
     }
+    /// Saved session files are read on the blocking pool so a slow disk leaves the session runtime free.
+    fn load_session_sync(&self, info: &Info) -> io::Result<PersistedData> {
+        #[cfg(test)]
+        saved_detail_load::wait_if_armed();
+        let stored = self.read_stored_summary(info)?;
+        let chat_file = self.chat_file(info);
+        self.ensure_chat_history(info, stored.summary.chat_format_version)?;
+        let (chat_history, history_notice) = self.read_chat_history_sync_bounded(
+            chat_file,
+            stored.summary.chat_format_version,
+            usize::MAX,
+            usize::MAX,
+        )?;
+        let unrecognized_effort_notice = session_effort_notice(&stored, history_notice);
+        let summary = stored.summary;
+        let updates = self.read_updates_jsonl(self.updates_file(info))?;
+        let plan_state = self.read_optional_json_sync::<TodoState>(&self.plan_file(info))?;
+        let plan_mode_state = self
+            .read_optional_json_sync::<crate::session::plan_mode::PlanModeSnapshot>(
+                &self.plan_mode_state_file(info),
+            )?;
+        let signals = self.read_optional_json_sync::<crate::session::signals::SessionSignals>(
+            &self.signals_file(info),
+        )?;
+        let announcement_state = self
+            .read_optional_json_sync::<crate::session::announcement_state::AnnouncementState>(
+                &self.announcement_state_file(info),
+            )?;
+        let goal_mode_state = self
+            .read_optional_json_sync::<crate::session::goal_tracker::GoalOrchestration>(
+                &self.goal_mode_state_file(info),
+            )?;
+        let workflow_runs = self.load_workflow_runs_sync(info)?;
+        let rewind_points = self.read_jsonl::<RewindPoint>(self.rewind_points_file(info))?;
+        let result = PersistedData {
+            summary,
+            chat_history,
+            updates,
+            plan_state,
+            plan_mode_state,
+            rewind_points,
+            signals,
+            announcement_state,
+            goal_mode_state,
+            workflow_runs,
+            unrecognized_effort_notice,
+        };
+        tracing::info!(
+            session_id = %info.id,
+            num_chat_messages = result.chat_history.len(),
+            num_updates = result.updates.len(),
+            has_plan = result.plan_state.is_some(),
+            has_signals = result.signals.is_some(),
+            num_rewind_points = result.rewind_points.len(),
+            chat_format_version = result.summary.chat_format_version,
+            "Session data loaded successfully from JSONL"
+        );
+        Ok(result)
+    }
+    /// Resume path. Same files as [`Self::load_session_sync`] except updates and rewind points.
+    fn load_session_without_updates_sync(
+        &self,
+        info: &Info,
+    ) -> io::Result<super::PersistedDataLight> {
+        #[cfg(test)]
+        saved_detail_load::wait_if_armed();
+        tracing::info!("Loading session data (without updates) from JSONL");
+        let stored = self.read_stored_summary(info)?;
+        let chat_file = self.chat_file(info);
+        self.ensure_chat_history(info, stored.summary.chat_format_version)?;
+        let (chat_history, history_notice) = self.read_chat_history_sync_bounded(
+            chat_file,
+            stored.summary.chat_format_version,
+            usize::MAX,
+            usize::MAX,
+        )?;
+        let unrecognized_effort_notice = session_effort_notice(&stored, history_notice);
+        let summary = stored.summary;
+        let plan_state = self.read_optional_json_sync::<TodoState>(&self.plan_file(info))?;
+        let plan_mode_state = self
+            .read_optional_json_sync::<crate::session::plan_mode::PlanModeSnapshot>(
+                &self.plan_mode_state_file(info),
+            )?;
+        let signals = self.read_optional_json_sync::<crate::session::signals::SessionSignals>(
+            &self.signals_file(info),
+        )?;
+        let announcement_state = self
+            .read_optional_json_sync::<crate::session::announcement_state::AnnouncementState>(
+                &self.announcement_state_file(info),
+            )?;
+        let goal_mode_state = self
+            .read_optional_json_sync::<crate::session::goal_tracker::GoalOrchestration>(
+                &self.goal_mode_state_file(info),
+            )?;
+        let workflow_runs = self.load_workflow_runs_sync(info)?;
+        let result = super::PersistedDataLight {
+            summary,
+            chat_history,
+            plan_state,
+            plan_mode_state,
+            signals,
+            announcement_state,
+            goal_mode_state,
+            workflow_runs,
+            unrecognized_effort_notice,
+        };
+        tracing::info!(
+            session_id = %info.id,
+            num_chat_messages = result.chat_history.len(),
+            has_plan = result.plan_state.is_some(),
+            has_signals = result.signals.is_some(),
+            chat_format_version = result.summary.chat_format_version,
+            "Session data loaded (without updates, rewind points deferred) from JSONL"
+        );
+        Ok(result)
+    }
+    async fn read_saved_detail<T, F>(&self, info: &Info, read: F) -> io::Result<T>
+    where
+        T: Send + 'static,
+        F: FnOnce(Self, Info) -> io::Result<T> + Send + 'static,
+    {
+        let info = info.clone();
+        let adapter = self.clone();
+        #[cfg(test)]
+        let probe = saved_detail_load::capture();
+        tokio::task::spawn_blocking(move || {
+            #[cfg(test)]
+            let _guard = probe.as_ref().map(saved_detail_load::Guard::install);
+            read(adapter, info)
+        })
+        .await
+        .map_err(io::Error::other)?
+    }
 }
 fn transform_session_id_in_update(
     update: super::SessionUpdate,
@@ -1746,60 +1879,8 @@ impl StorageAdapter for JsonlStorageAdapter {
         }
     }
     async fn load_session(&self, info: &Info) -> io::Result<PersistedData> {
-        let stored = self.read_stored_summary(info)?;
-        let chat_file = self.chat_file(info);
-        self.ensure_chat_history(info, stored.summary.chat_format_version)?;
-        let (chat_history, history_notice) = self.read_chat_history_sync_bounded(
-            chat_file,
-            stored.summary.chat_format_version,
-            usize::MAX,
-            usize::MAX,
-        )?;
-        let unrecognized_effort_notice = session_effort_notice(&stored, history_notice);
-        let summary = stored.summary;
-        let updates = self.read_updates_jsonl(self.updates_file(info))?;
-        let plan_state = self.read_optional_json_sync::<TodoState>(&self.plan_file(info))?;
-        let plan_mode_state = self
-            .read_optional_json_sync::<crate::session::plan_mode::PlanModeSnapshot>(
-                &self.plan_mode_state_file(info),
-            )?;
-        let signals = self.read_optional_json_sync::<crate::session::signals::SessionSignals>(
-            &self.signals_file(info),
-        )?;
-        let announcement_state = self
-            .read_optional_json_sync::<crate::session::announcement_state::AnnouncementState>(
-                &self.announcement_state_file(info),
-            )?;
-        let goal_mode_state = self
-            .read_optional_json_sync::<crate::session::goal_tracker::GoalOrchestration>(
-                &self.goal_mode_state_file(info),
-            )?;
-        let workflow_runs = self.load_workflow_runs_sync(info)?;
-        let rewind_points = self.read_jsonl::<RewindPoint>(self.rewind_points_file(info))?;
-        let result = PersistedData {
-            summary,
-            chat_history,
-            updates,
-            plan_state,
-            plan_mode_state,
-            rewind_points,
-            signals,
-            announcement_state,
-            goal_mode_state,
-            workflow_runs,
-            unrecognized_effort_notice,
-        };
-        tracing::info!(
-            session_id = %info.id,
-            num_chat_messages = result.chat_history.len(),
-            num_updates = result.updates.len(),
-            has_plan = result.plan_state.is_some(),
-            has_signals = result.signals.is_some(),
-            num_rewind_points = result.rewind_points.len(),
-            chat_format_version = result.summary.chat_format_version,
-            "Session data loaded successfully from JSONL"
-        );
-        Ok(result)
+        self.read_saved_detail(info, |adapter, info| adapter.load_session_sync(&info))
+            .await
     }
     /// Resume path: loads everything except updates and rewind points.
     /// Rewind points can be huge (full file-content snapshots) and are needed only on an actual rewind.
@@ -1808,55 +1889,10 @@ impl StorageAdapter for JsonlStorageAdapter {
         &self,
         info: &Info,
     ) -> io::Result<super::PersistedDataLight> {
-        tracing::info!("Loading session data (without updates) from JSONL");
-        let stored = self.read_stored_summary(info)?;
-        let chat_file = self.chat_file(info);
-        self.ensure_chat_history(info, stored.summary.chat_format_version)?;
-        let (chat_history, history_notice) = self.read_chat_history_sync_bounded(
-            chat_file,
-            stored.summary.chat_format_version,
-            usize::MAX,
-            usize::MAX,
-        )?;
-        let unrecognized_effort_notice = session_effort_notice(&stored, history_notice);
-        let summary = stored.summary;
-        let plan_state = self.read_optional_json_sync::<TodoState>(&self.plan_file(info))?;
-        let plan_mode_state = self
-            .read_optional_json_sync::<crate::session::plan_mode::PlanModeSnapshot>(
-                &self.plan_mode_state_file(info),
-            )?;
-        let signals = self.read_optional_json_sync::<crate::session::signals::SessionSignals>(
-            &self.signals_file(info),
-        )?;
-        let announcement_state = self
-            .read_optional_json_sync::<crate::session::announcement_state::AnnouncementState>(
-                &self.announcement_state_file(info),
-            )?;
-        let goal_mode_state = self
-            .read_optional_json_sync::<crate::session::goal_tracker::GoalOrchestration>(
-                &self.goal_mode_state_file(info),
-            )?;
-        let workflow_runs = self.load_workflow_runs_sync(info)?;
-        let result = super::PersistedDataLight {
-            summary,
-            chat_history,
-            plan_state,
-            plan_mode_state,
-            signals,
-            announcement_state,
-            goal_mode_state,
-            workflow_runs,
-            unrecognized_effort_notice,
-        };
-        tracing::info!(
-            session_id = %info.id,
-            num_chat_messages = result.chat_history.len(),
-            has_plan = result.plan_state.is_some(),
-            has_signals = result.signals.is_some(),
-            chat_format_version = result.summary.chat_format_version,
-            "Session data loaded (without updates, rewind points deferred) from JSONL"
-        );
-        Ok(result)
+        self.read_saved_detail(info, |adapter, info| {
+            adapter.load_session_without_updates_sync(&info)
+        })
+        .await
     }
     async fn load_summary(&self, info: &Info) -> io::Result<Summary> {
         let info_clone = info.clone();
@@ -2250,6 +2286,95 @@ async fn remove_session_dir(dir: &std::path::Path) -> io::Result<()> {
         }
     }
     Err(last_error.unwrap_or_else(|| io::Error::other("session directory delete failed")))
+}
+
+/// Test seam for a slow saved-detail read. The gate is armed on the calling task and waited on the blocking thread.
+#[cfg(test)]
+pub(super) mod saved_detail_load {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Condvar, Mutex};
+
+    tokio::task_local! {
+        static GATE: Arc<Gate>;
+    }
+
+    thread_local! {
+        static SLOT: std::cell::RefCell<Option<Arc<Gate>>> = const { std::cell::RefCell::new(None) };
+    }
+
+    pub(super) struct Gate {
+        entered: AtomicBool,
+        release: Mutex<bool>,
+        cv: Condvar,
+    }
+
+    impl Gate {
+        pub(super) fn new() -> Arc<Self> {
+            Arc::new(Self {
+                entered: AtomicBool::new(false),
+                release: Mutex::new(false),
+                cv: Condvar::new(),
+            })
+        }
+
+        pub(super) fn entered(&self) -> bool {
+            self.entered.load(Ordering::SeqCst)
+        }
+
+        pub(super) fn is_open(&self) -> bool {
+            *self.release.lock().expect("saved detail gate")
+        }
+
+        pub(super) fn open(&self) {
+            let mut released = self.release.lock().expect("saved detail gate");
+            *released = true;
+            self.cv.notify_all();
+        }
+
+        fn wait(&self) {
+            self.entered.store(true, Ordering::SeqCst);
+            let mut released = self.release.lock().expect("saved detail gate");
+            while !*released {
+                released = self.cv.wait(released).expect("saved detail gate");
+            }
+        }
+    }
+
+    pub(super) struct Guard {
+        previous: Option<Arc<Gate>>,
+    }
+
+    impl Guard {
+        pub(super) fn install(gate: &Arc<Gate>) -> Self {
+            let previous = SLOT.with(|slot| slot.replace(Some(Arc::clone(gate))));
+            Self { previous }
+        }
+    }
+
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            let previous = self.previous.take();
+            SLOT.with(|slot| *slot.borrow_mut() = previous);
+        }
+    }
+
+    pub(super) fn capture() -> Option<Arc<Gate>> {
+        GATE.try_with(Arc::clone).ok()
+    }
+
+    pub(super) fn scope<F>(gate: Arc<Gate>, future: F) -> impl std::future::Future<Output = F::Output>
+    where
+        F: std::future::Future,
+    {
+        GATE.scope(gate, future)
+    }
+
+    pub(super) fn wait_if_armed() {
+        let gate = SLOT.with(|slot| slot.borrow().clone());
+        if let Some(gate) = gate {
+            gate.wait();
+        }
+    }
 }
 
 #[cfg(test)]
