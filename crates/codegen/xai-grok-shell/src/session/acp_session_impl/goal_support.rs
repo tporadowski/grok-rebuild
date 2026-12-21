@@ -59,8 +59,11 @@ struct GoalPlannerStateGuard<'a> {
 
 impl Drop for GoalPlannerStateGuard<'_> {
     fn drop(&mut self) {
-        if let Some(state) = self.tracker.lock().take_planner_run() {
+        let mut tracker = self.tracker.lock();
+        if let Some(state) = tracker.take_planner_run() {
             state.cancel.cancel();
+            // The attempt ended before its steering was folded. Keep it for the next plan.
+            tracker.keep_steering(state.steering);
         }
     }
 }
@@ -1226,7 +1229,12 @@ impl SessionActor {
             attempt += 1;
 
             let (goal_id, plan_file, attempt_file, outcome) = match self
-                .run_goal_planner_attempt(&objective, &steering, run_goal_id.as_deref(), attempt)
+                .run_goal_planner_attempt(
+                    &objective,
+                    &mut steering,
+                    run_goal_id.as_deref(),
+                    attempt,
+                )
                 .await
             {
                 PlannerAttemptStep::Stop => break,
@@ -1259,10 +1267,24 @@ impl SessionActor {
                     if !can_publish {
                         break;
                     }
-                    // Now landing in the publish window is delivered only as an interjection.
-                    // Turn the "planning…" badge off NOW, before the plan/baseline I/O below, instead of only at the very end.
-                    // That way the UI never advertises "planning" while it can no longer replan.
-                    self.clear_goal_planning_latch(run_goal_id.as_deref()).await;
+                    // A Send Now kept after this round was taken still replans.
+                    // Once the latch clears, a later message is an interjection only.
+                    if self.fold_pending_planner_steering(&mut steering) {
+                        continue;
+                    }
+                    let (tokens_used, finished_marginal) =
+                        self.goal_planning_token_snapshot().await;
+                    // Steering that lands during the token read is still before the badge clears.
+                    if self.fold_pending_planner_steering(&mut steering) {
+                        continue;
+                    }
+                    // Turn the "planning…" badge off now, before the plan and baseline I/O.
+                    // The UI must not advertise planning once steering can no longer replan.
+                    self.clear_goal_planning_latch_with_tokens(
+                        run_goal_id.as_deref(),
+                        tokens_used,
+                        finished_marginal,
+                    );
                     if attempt_file.persist(&plan_file).is_err() {
                         let still_same_goal =
                             self.goal_tracker.lock().snapshot().is_some_and(|goal| {
@@ -1379,12 +1401,29 @@ impl SessionActor {
         Some(format!("{prefix} {message}"))
     }
 
+    /// Fold Send Now text that arrived after `take_planner_run` into this attempt.
+    /// Returns whether any text was waiting. Does not clear the planning latch.
+    fn fold_pending_planner_steering(&self, steering: &mut Vec<String>) -> bool {
+        let late = self.goal_tracker.lock().take_pending_steering();
+        let any = !late.is_empty();
+        steering.extend(late);
+        any
+    }
+
+    async fn goal_planning_token_snapshot(&self) -> (i64, i64) {
+        let current_tokens = self.chat_state_handle.get_total_tokens().await as i64;
+        self.goal_tokens(current_tokens)
+    }
+
     /// Only if the latch was actually set, emit a snapshot-derived `GoalUpdated` so the pager's planning badge turns off.
     /// At the commit-to-publish point steering can no longer replan, so the planning phase is over.
     /// Turn the badge off there BEFORE the publish/baseline I/O.
-    async fn clear_goal_planning_latch(&self, run_goal_id: Option<&str>) -> bool {
-        let current_tokens = self.chat_state_handle.get_total_tokens().await as i64;
-        let (tokens_used, finished_marginal) = self.goal_tokens(current_tokens);
+    fn clear_goal_planning_latch_with_tokens(
+        &self,
+        run_goal_id: Option<&str>,
+        tokens_used: i64,
+        finished_marginal: i64,
+    ) -> bool {
         let mut tracker = self.goal_tracker.lock();
         let cleared = tracker
             .snapshot_mut()
@@ -1400,13 +1439,18 @@ impl SessionActor {
         cleared
     }
 
+    async fn clear_goal_planning_latch(&self, run_goal_id: Option<&str>) -> bool {
+        let (tokens_used, finished_marginal) = self.goal_planning_token_snapshot().await;
+        self.clear_goal_planning_latch_with_tokens(run_goal_id, tokens_used, finished_marginal)
+    }
+
     /// Run one planner attempt: re-validate the goal, stage the attempt file, spawn the planner, and run it to an outcome.
     /// Returns a [`PlannerAttemptStep`] for the loop to act on.
     /// Holds no `goal_tracker` lock across the spawn `.await`.
     async fn run_goal_planner_attempt(
         &self,
         objective: &str,
-        steering: &[String],
+        steering: &mut Vec<String>,
         run_goal_id: Option<&str>,
         attempt: u32,
     ) -> PlannerAttemptStep {
@@ -1451,9 +1495,12 @@ impl SessionActor {
             }
         };
         let cancel_token = tokio_util::sync::CancellationToken::new();
+        // A replaced run's steering lands in `pending_steering` before this fold, so this
+        // attempt's objective includes it and the new run does not immediately look steered.
         self.goal_tracker
             .lock()
             .start_planner_run(cancel_token.clone());
+        self.fold_pending_planner_steering(steering);
 
         let attempt_objective = if steering.is_empty() {
             objective.to_owned()
@@ -1532,6 +1579,13 @@ impl SessionActor {
             && !state.steering.is_empty()
         {
             return PlannerAttemptStep::Steered(state.steering);
+        }
+        // The run is gone and the latch is still on. A Send Now can land on this await
+        // and must still replan before the publish decision.
+        tokio::task::yield_now().await;
+        let late = self.goal_tracker.lock().take_pending_steering();
+        if !late.is_empty() {
+            return PlannerAttemptStep::Steered(late);
         }
 
         PlannerAttemptStep::Ran {

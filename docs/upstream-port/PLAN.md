@@ -56,6 +56,10 @@ Never decompile the official `grok` binary and never paste recovered pseudocode 
 
 Append new entries as `D-019`, `D-020`, and so on. Do not renumber.
 
+### D-444 — Send Now after the planner round still steers the next plan
+
+`v104-x04`. Send Now into an active goal is planner steering plus a mid-turn interjection (D-424). Steering lived only on the planner run. When that run was already taken, the text was discarded. A message that arrives after the round is taken and before planning commits is kept and folded into the next plan. A message after the plan is committed stays an interjection. The in-run cancel and replan (`send_now_restarts_planner_with_all_steering`) is unchanged. The planning badge still clears before the plan file is published.
+
 ### D-443 — Copied tables also offer an HTML table
 
 `v104-f01`. The buttons under a finished table stay `[TSV]`, `[CSV]`, and `[Markdown]` (D-160). A click still writes that button's plain text. The same cells are also offered as `<table border="1">`, one `<td>` per cell. `&`, `<`, and `>` are escaped. A newline inside a cell is `<br>`. Drag-select of a table still copies TSV as the plain text, and that drag offers the HTML table for the cells it copied. One cell is a one-cell table. A drag that falls back to a linear sweep stays plain text, and so does a code-block copy. OSC 52 and the tmux buffer stay plain text. On macOS the HTML pasteboard is written by `osascript` so this process does not link AppKit. On Linux and Windows, arboard writes `text/html` after the plain copy, and that write does not follow with `wl-copy`. macOS and Windows pasteboards were not exercised.
@@ -2019,7 +2023,7 @@ Refresh these numbers at the end of a session.
 | Wave | Name | Pending | Skipped | Done | Already | Deferred |
 |---|---|---:|---:|---:|---:|---:|
 | W1 | Breaking changes | 0 | 0 | 6 | 0 | 2 |
-| W2 | CLI surface | 42 | 0 | 39 | 8 | 17 |
+| W2 | CLI surface | 41 | 0 | 40 | 8 | 17 |
 | W3 | Permissions, sandbox, and config | 31 | 0 | 34 | 14 | 13 |
 | W6 | Memory | 0 | 0 | 6 | 1 | 0 |
 | W4 | Hooks | 6 | 0 | 29 | 10 | 3 |
@@ -2036,9 +2040,9 @@ Refresh these numbers at the end of a session.
 | W15 | Performance | 6 | 0 | 25 | 6 | 5 |
 | W16 | Fork regression | 0 | 0 | 9 | 0 | 0 |
 
-Catalog rows: 1287. Pending: 185. Skipped: 10. Done: 844. Already: 136. Deferred: 112.
+Catalog rows: 1287. Pending: 184. Skipped: 10. Done: 845. Already: 136. Deferred: 112.
 
-**Next:** `v104-x04`.
+**Next:** `v104-x06`.
 
 ## Waves
 
@@ -2048,7 +2052,7 @@ Pending: 0. Done: 6. Deferred: 2 (`v108-b01`; `v51-b01`, D-020). Look first: Sha
 
 ### W2 — CLI surface
 
-Pending: 42. Done: 39 (`v104-f01`, D-443; `v103-x12`; `v103-x10`; `v103-x03`; `v102-x14`, D-432; `v102-x11`, D-430; `v102-x07`, D-428; `v102-x03`, D-425; `v102-x02`, D-424; `v101-x04`, D-416; `v101-x02`, D-415; `v101-x01`, D-414; `v100-x02`, D-403; `v99-f07`, D-387; `v99-f05`, D-386; `v99-f03`, D-384; `v92-f01`; `v91-f04`; `v91-f03`; `v89-f02`). Already: 8 (`v103-x09`, D-438; `v103-x07`, D-437; `v102-x08`, D-429; `v100-x06`, D-406; `v100-x05`, D-405; `v100-x03`, D-404; `v99-f08`, D-388; `v89-x07`, D-335). Deferred: 17 (`v103-x11`, D-439; `v103-x05`, D-436; `v103-x04`, D-435; `v102-x12`, D-431; `v102-x06`, D-427; `v102-x04`, D-426; `v101-x08`, D-417; `v99-f04`, D-385; `v99-x08`; `v99-x14`; `v109-f05`; `v110-f02`; `v111-f02`; `v111-x15`; `v112-x06`; `v112-x15`; `v86-x21`, D-265). Look first: Clap structs in `crates/codegen/xai-grok-pager-bin/src/main.rs`. `grok -p --resume` with another flag names that flag (`v86-x32`, D-266). Cursor worker already exists: `xai-grok-shell/src/agent/cursor_worker_config.rs` and the leader's `CursorWorkerStartArgs`. `grok usage` today prints session tokens. A plan-limit query that needs a background service not present in this tree is deferred, not invented. Bundled MinGit selects schannel in its system gitconfig when a child is given that git, and when the installer publishes the tree. A global or repo backend still wins. Windows was not run (`v83-x03`, D-239).
+Pending: 41. Done: 40 (`v104-x04`, D-444; `v104-f01`, D-443; `v103-x12`; `v103-x10`; `v103-x03`; `v102-x14`, D-432; `v102-x11`, D-430; `v102-x07`, D-428; `v102-x03`, D-425; `v102-x02`, D-424; `v101-x04`, D-416; `v101-x02`, D-415; `v101-x01`, D-414; `v100-x02`, D-403; `v99-f07`, D-387; `v99-f05`, D-386; `v99-f03`, D-384; `v92-f01`; `v91-f04`; `v91-f03`; `v89-f02`). Already: 8 (`v103-x09`, D-438; `v103-x07`, D-437; `v102-x08`, D-429; `v100-x06`, D-406; `v100-x05`, D-405; `v100-x03`, D-404; `v99-f08`, D-388; `v89-x07`, D-335). Deferred: 17 (`v103-x11`, D-439; `v103-x05`, D-436; `v103-x04`, D-435; `v102-x12`, D-431; `v102-x06`, D-427; `v102-x04`, D-426; `v101-x08`, D-417; `v99-f04`, D-385; `v99-x08`; `v99-x14`; `v109-f05`; `v110-f02`; `v111-f02`; `v111-x15`; `v112-x06`; `v112-x15`; `v86-x21`, D-265). Look first: Clap structs in `crates/codegen/xai-grok-pager-bin/src/main.rs`. `grok -p --resume` with another flag names that flag (`v86-x32`, D-266). Cursor worker already exists: `xai-grok-shell/src/agent/cursor_worker_config.rs` and the leader's `CursorWorkerStartArgs`. `grok usage` today prints session tokens. A plan-limit query that needs a background service not present in this tree is deferred, not invented. Bundled MinGit selects schannel in its system gitconfig when a child is given that git, and when the installer publishes the tree. A global or repo backend still wins. Windows was not run (`v83-x03`, D-239).
 
 ### W3 — Permissions, sandbox, and config
 
@@ -3005,7 +3009,7 @@ id | status | wave | kind | flag | covered | note
 - v103-x11 | deferred | W2 | Bug Fixes |  |  | **A prompt given back unsent in Grok Build 2.0** because the send was refused, or after a model switch that does not fit, keeps its literal mark.
 - v103-x12 | done | W2 | Bug Fixes |  |  | **`/compact` in Grok Build 2.0** keeps its start and result lines in place after a reload, including in minimal mode.
 - v104-f01 | done | W2 | Features |  |  | **Tables** copied from Grok now paste as formatted tables into Outlook, Teams, and other apps that accept HTML.
-- v104-x04 | pending | W2 | Bug Fixes |  |  | **Send Now** in Grok Build 2.0 no longer drops a message sent into a running goal when that round ends first.
+- v104-x04 | done | W2 | Bug Fixes |  |  | **Send Now** in Grok Build 2.0 no longer drops a message sent into a running goal when that round ends first.
 - v104-x06 | pending | W2 | Bug Fixes |  |  | **A failed start in Grok Build 2.0** names the Node binary it cannot run, instead of telling you to install Node.
 - v104-x08 | pending | W2 | Bug Fixes |  |  | **`grok usage`** in Grok Build 2.0, on a session opened from a `/btw` answer, includes the usage from the source session.
 - v104-x09 | pending | W2 | Bug Fixes |  |  | **A typed `/compact` in Grok Build 2.0** shows as a prompt row again when the session is reloaded.

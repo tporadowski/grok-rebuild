@@ -16,6 +16,26 @@ fn empty_steering_does_not_cancel_planner() {
     assert!(tracker.take_planner_run().unwrap().steering.is_empty());
 }
 
+#[test]
+fn steering_after_the_round_is_kept_until_planning_commits() {
+    let mut tracker = make_tracker();
+    activate_tracker(&mut tracker);
+    tracker.snapshot_mut().unwrap().planning_in_flight = true;
+    let cancel = tokio_util::sync::CancellationToken::new();
+    tracker.start_planner_run(cancel);
+    assert!(tracker.take_planner_run().is_some());
+
+    tracker.steer_planner("paint it red".into());
+    assert_eq!(
+        tracker.take_pending_steering(),
+        vec!["paint it red".to_string()]
+    );
+
+    tracker.snapshot_mut().unwrap().planning_in_flight = false;
+    tracker.steer_planner("too late".into());
+    assert!(tracker.take_pending_steering().is_empty());
+}
+
 fn activate_tracker(t: &mut GoalTracker) {
     t.create_goal(
         "goal-1".into(),

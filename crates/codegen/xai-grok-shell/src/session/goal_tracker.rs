@@ -575,6 +575,9 @@ pub struct GoalTracker {
     session_dir: PathBuf,
     active_since: Option<Instant>,
     planner_run: Option<GoalPlannerRunState>,
+    /// Send Now text that arrived after [`Self::take_planner_run`] and before planning commits.
+    /// The next attempt folds it into the objective. It is not planner steering once the latch clears.
+    pending_steering: Vec<String>,
 }
 
 #[derive(Debug)]
@@ -590,6 +593,7 @@ impl GoalTracker {
             session_dir,
             active_since: None,
             planner_run: None,
+            pending_steering: Vec::new(),
         }
     }
 
@@ -650,6 +654,7 @@ impl GoalTracker {
             session_dir,
             active_since,
             planner_run: None,
+            pending_steering: Vec::new(),
         }
     }
 
@@ -658,6 +663,10 @@ impl GoalTracker {
     }
 
     pub(crate) fn start_planner_run(&mut self, cancel: tokio_util::sync::CancellationToken) {
+        if let Some(prev) = self.planner_run.take() {
+            prev.cancel.cancel();
+            self.keep_steering(prev.steering);
+        }
         self.planner_run = Some(GoalPlannerRunState {
             cancel,
             steering: Vec::new(),
@@ -668,15 +677,34 @@ impl GoalTracker {
         self.planner_run.take()
     }
 
+    pub(crate) fn take_pending_steering(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.pending_steering)
+    }
+
+    /// Keep non-empty steering that already belonged to a planner round.
+    pub(crate) fn keep_steering(&mut self, steering: impl IntoIterator<Item = String>) {
+        self.pending_steering
+            .extend(steering.into_iter().filter(|text| !text.is_empty()));
+    }
+
     pub(crate) fn steer_planner(&mut self, steering: String) {
-        let Some(run) = self.planner_run.as_mut() else {
-            return;
-        };
         if steering.is_empty() {
             return;
         }
-        run.steering.push(steering);
-        run.cancel.cancel();
+        if let Some(run) = self.planner_run.as_mut() {
+            run.steering.push(steering);
+            run.cancel.cancel();
+            return;
+        }
+        // The round was already taken. While planning has not committed, the next attempt
+        // still includes this Send Now. After the latch clears it is an interjection only.
+        if self
+            .orchestration
+            .as_ref()
+            .is_some_and(|goal| goal.planning_in_flight)
+        {
+            self.pending_steering.push(steering);
+        }
     }
 
     pub(crate) fn snapshot_mut(&mut self) -> Option<&mut GoalOrchestration> {

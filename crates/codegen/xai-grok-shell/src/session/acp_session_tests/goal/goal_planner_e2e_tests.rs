@@ -354,6 +354,109 @@ async fn send_now_restarts_planner_with_all_steering() {
 }
 
 #[tokio::test(flavor = "current_thread")]
+async fn send_now_after_planner_round_ends_is_in_the_next_plan() {
+    // The planner round was already taken, and the planning latch is still on.
+    // Send Now must steer the next plan instead of being dropped.
+    let local = tokio::task::LocalSet::new();
+    local
+        .run_until(async {
+            let objectives = StdArc::new(std::sync::Mutex::new(Vec::new()));
+            let (started_tx, _started_rx) = tokio::sync::mpsc::unbounded_channel();
+            let (tx, spawn_count) =
+                spawn_planner_coordinator(SpawnBehaviour::WaitForCancelsThenWrite {
+                    cancels: 0,
+                    started: started_tx,
+                    objectives: StdArc::clone(&objectives),
+                    body: b"# Plan\n",
+                });
+            let (actor, _tmp) = make_planner_actor(Some(tx), true).await;
+            {
+                let mut state = actor.state.lock().await;
+                state
+                    .pending_inputs
+                    .push_back(user_item("goal-running", "A"));
+                state.running_task = Some(running_task_stub("goal-running"));
+            }
+            *actor
+                .current_prompt_id
+                .lock()
+                .expect("current_prompt_id mutex poisoned") = Some("goal-running".into());
+            create_test_goal(&actor);
+            actor.emit_goal_planning(0);
+            {
+                let mut tracker = actor.goal_tracker.lock();
+                let cancel = tokio_util::sync::CancellationToken::new();
+                tracker.start_planner_run(cancel);
+                assert!(tracker.take_planner_run().is_some());
+                assert!(tracker.snapshot().unwrap().planning_in_flight);
+            }
+
+            let (respond_to, response_rx) = tokio::sync::oneshot::channel();
+            assert!(
+                !actor
+                    .queue_input(QueueInputRequest {
+                        send_now: true,
+                        ..queue_input_request(
+                            vec![acp::ContentBlock::Text(acp::TextContent::new(
+                                "paint it red",
+                            ))],
+                            "user-steer-late",
+                            respond_to,
+                        )
+                    })
+                    .await
+            );
+            assert!(matches!(
+                response_rx.await.unwrap().unwrap().completion_kind,
+                PromptCompletionKind::RemovedFromQueue
+            ));
+
+            actor.maybe_run_goal_planner("do X").await;
+
+            assert_eq!(spawn_count.load(SeqOrd::SeqCst), 1);
+            let prompts = objectives.lock().unwrap();
+            let planned = prompts
+                .iter()
+                .map(|prompt| {
+                    prompt
+                        .split_once("\n\nOBJECTIVE:\n")
+                        .unwrap()
+                        .1
+                        .split_once("\n\nCONTEXT:\n")
+                        .unwrap()
+                        .0
+                        .to_string()
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(planned, ["do X\n\nUser steering:\npaint it red"]);
+            assert!(
+                actor
+                    .goal_tracker
+                    .lock()
+                    .snapshot()
+                    .unwrap()
+                    .plan_file
+                    .is_some(),
+                "the steered plan is published",
+            );
+            assert!(
+                !actor
+                    .goal_tracker
+                    .lock()
+                    .snapshot()
+                    .unwrap()
+                    .planning_in_flight,
+            );
+            let interjections = actor.pending_interjections.drain_all();
+            assert_eq!(
+                interjections.first().map(|inj| inj.text.as_str()),
+                Some("paint it red"),
+            );
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
 async fn planner_early_exit_clears_planning_latch() {
     let local = tokio::task::LocalSet::new();
     local
