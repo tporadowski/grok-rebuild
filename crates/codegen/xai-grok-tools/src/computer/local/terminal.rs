@@ -3213,7 +3213,13 @@ fn stop_signaled_runtime_command(process: &mut ProcessState) {
     send_sigkill_to_group(process);
 }
 
-#[cfg(unix)]
+/// nix 0.30 wraps `waitid` on Linux, Android, FreeBSD, and Haiku.
+#[cfg(any(
+    target_os = "android",
+    target_os = "freebsd",
+    target_os = "haiku",
+    all(target_os = "linux", not(target_env = "uclibc")),
+))]
 fn signaled_while_unreaped(pid: u32) -> bool {
     use nix::sys::wait::{Id, WaitPidFlag, WaitStatus, waitid};
     use nix::unistd::Pid;
@@ -3225,6 +3231,44 @@ fn signaled_while_unreaped(pid: u32) -> bool {
         waitid(Id::Pid(Pid::from_raw(raw)), flags),
         Ok(WaitStatus::Signaled(_, _, _))
     )
+}
+
+/// macOS has `waitid`, and that nix release leaves the wrapper out.
+#[cfg(target_os = "macos")]
+fn signaled_while_unreaped(pid: u32) -> bool {
+    let Ok(id) = libc::id_t::try_from(pid) else {
+        return false;
+    };
+    let mut info = std::mem::MaybeUninit::<libc::siginfo_t>::zeroed();
+    let options = libc::WEXITED | libc::WNOHANG | libc::WNOWAIT;
+    // SAFETY: `info` is a zeroed out-buffer. WNOWAIT leaves the child unreaped,
+    // so a later `try_wait` still observes the same exit.
+    let info = unsafe {
+        let rc = libc::waitid(libc::P_PID, id, info.as_mut_ptr(), options);
+        if rc != 0 {
+            return false;
+        }
+        info.assume_init()
+    };
+    if info.si_pid == 0 {
+        return false;
+    }
+    info.si_code == libc::CLD_KILLED || info.si_code == libc::CLD_DUMPED
+}
+
+/// No non-reaping wait on the remaining Unix targets.
+#[cfg(all(
+    unix,
+    not(target_os = "macos"),
+    not(any(
+        target_os = "android",
+        target_os = "freebsd",
+        target_os = "haiku",
+        all(target_os = "linux", not(target_env = "uclibc")),
+    )),
+))]
+fn signaled_while_unreaped(_pid: u32) -> bool {
+    false
 }
 
 /// Drains the taken pipes off the actor, then hands the output and the
