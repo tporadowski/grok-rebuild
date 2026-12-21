@@ -236,7 +236,9 @@ impl AgentView {
     /// Pane-specific (prompt widget or scrollback navigation)
     /// Agent-level (cancel, yolo; checked if the pane didn't consume)
     pub fn handle_input(&mut self, ev: &Event, registry: &ActionRegistry) -> InputOutcome {
-        self.handle_input_inner(ev, registry, false)
+        let outcome = self.handle_input_inner(ev, registry, false);
+        self.note_opened_model_list();
+        outcome
     }
     /// Enable prompt-focused conversation paging on a normal full-TUI agent view.
     pub(in crate::app) fn handle_input_with_prompt_paging(
@@ -244,7 +246,16 @@ impl AgentView {
         ev: &Event,
         registry: &ActionRegistry,
     ) -> InputOutcome {
-        self.handle_input_inner(ev, registry, true)
+        let outcome = self.handle_input_inner(ev, registry, true);
+        self.note_opened_model_list();
+        outcome
+    }
+
+    pub(super) fn note_opened_model_list(&mut self) {
+        if self.prompt.take_model_list_just_opened() {
+            self.pending_effects
+                .push(crate::app::actions::Effect::RefreshModels { quiet: true });
+        }
     }
     /// Route minimal-only `/btw` ownership before the unchanged shared router.
     pub(in crate::app) fn handle_minimal_input(
@@ -1413,6 +1424,7 @@ impl AgentView {
                             previous_palette: None,
                             window: crate::views::modal_window::ModalWindowState::new(),
                         });
+                        self.prompt.mark_model_list_opened();
                         return InputOutcome::Changed;
                     }
                 }
@@ -2735,6 +2747,83 @@ mod plan_approval_model_handoff_tests {
         agent.handle_input(&Event::Key(key!(Esc).to_key_event()), &reg);
         assert!(agent.active_modal.is_none());
         assert!(agent.plan_approval_view.is_some());
+    }
+}
+#[cfg(test)]
+mod model_list_refresh_tests {
+    use super::test_fixtures::make_agent;
+    use crate::actions::ActionRegistry;
+    use crate::app::actions::Effect;
+    use crate::key;
+    use crate::views::modal::ActiveModal;
+    use agent_client_protocol as acp;
+    use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
+    use std::sync::Arc;
+
+    fn seed(agent: &mut crate::app::agent_view::AgentView, names: &[&str]) {
+        for name in names {
+            let id = acp::ModelId::new(Arc::from(*name));
+            agent.session.models.available.insert(
+                id.clone(),
+                acp::ModelInfo::new(id, (*name).to_string()),
+            );
+        }
+    }
+
+    fn quiet_refreshes(agent: &crate::app::agent_view::AgentView) -> usize {
+        agent
+            .pending_effects
+            .iter()
+            .filter(|effect| matches!(effect, Effect::RefreshModels { quiet: true }))
+            .count()
+    }
+
+    fn type_chars(agent: &mut crate::app::agent_view::AgentView, text: &str, reg: &ActionRegistry) {
+        for ch in text.chars() {
+            agent.handle_input(
+                &Event::Key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE)),
+                reg,
+            );
+        }
+    }
+
+    #[test]
+    fn opening_model_args_queues_one_quiet_refresh() {
+        let mut agent = make_agent();
+        agent.vim_mode = false;
+        seed(&mut agent, &["alpha", "alpine"]);
+        let reg = ActionRegistry::defaults();
+        type_chars(&mut agent, "/model", &reg);
+        assert_eq!(
+            quiet_refreshes(&agent),
+            0,
+            "the command menu is not the model list"
+        );
+        type_chars(&mut agent, " ", &reg);
+        assert_eq!(quiet_refreshes(&agent), 1);
+        agent.pending_effects.clear();
+        type_chars(&mut agent, "a", &reg);
+        assert_eq!(
+            quiet_refreshes(&agent),
+            0,
+            "a filter keystroke that still matches must not fetch again"
+        );
+    }
+
+    #[test]
+    fn ctrl_m_queues_one_quiet_model_refresh() {
+        let mut agent = make_agent();
+        seed(&mut agent, &["alpha"]);
+        agent.vim_mode = false;
+        // Prompt-focused Ctrl+M toggles multiline. The picker binding is the agent screen, reached from scrollback.
+        agent.set_active_pane(super::AgentPane::Scrollback, true);
+        let reg = ActionRegistry::defaults();
+        agent.handle_input(&Event::Key(key!('m', CONTROL).to_key_event()), &reg);
+        assert!(matches!(
+            agent.active_modal,
+            Some(ActiveModal::ArgPicker { ref command, .. }) if command == "model"
+        ));
+        assert_eq!(quiet_refreshes(&agent), 1);
     }
 }
 #[cfg(test)]

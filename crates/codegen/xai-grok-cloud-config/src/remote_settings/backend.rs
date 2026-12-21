@@ -67,7 +67,32 @@ where
     if let Some(cached) = cache.load_fresh(scope) {
         return ModelsPrefetch::Cached(cached.models);
     }
+    fetch_catalog_after_cache(cache, scope, remote_fetch_enabled, fetch)
+}
 
+/// Same fetch as [`fetch_catalog`], without the fresh-cache return.
+/// Opening `/model` uses this so a catalog a few minutes old still updates.
+pub fn fetch_catalog_ignoring_fresh<E>(
+    cache: &ModelsCacheManager<E>,
+    scope: &ModelsCacheScope,
+    remote_fetch_enabled: bool,
+    fetch: impl FnOnce() -> Option<(IndexMap<String, E>, Option<String>)>,
+) -> ModelsPrefetch<E>
+where
+    E: Serialize + DeserializeOwned + Clone,
+{
+    fetch_catalog_after_cache(cache, scope, remote_fetch_enabled, fetch)
+}
+
+fn fetch_catalog_after_cache<E>(
+    cache: &ModelsCacheManager<E>,
+    scope: &ModelsCacheScope,
+    remote_fetch_enabled: bool,
+    fetch: impl FnOnce() -> Option<(IndexMap<String, E>, Option<String>)>,
+) -> ModelsPrefetch<E>
+where
+    E: Serialize + DeserializeOwned + Clone,
+{
     if !remote_fetch_enabled {
         tracing::info!("models fetch skipped: remote_fetch disabled");
         return ModelsPrefetch::Unavailable;
@@ -98,6 +123,19 @@ where
     E: Serialize + DeserializeOwned + Clone,
 {
     fetch_catalog(manager, scope, remote_fetch_enabled, fetch).commit()
+}
+
+/// Persist a catalog fetch that skipped a still-fresh `models_cache.json`.
+pub fn prefetch_catalog_ignoring_fresh<E>(
+    manager: &ModelsCacheManager<E>,
+    scope: &ModelsCacheScope,
+    remote_fetch_enabled: bool,
+    fetch: impl FnOnce() -> Option<(IndexMap<String, E>, Option<String>)>,
+) -> Option<IndexMap<String, E>>
+where
+    E: Serialize + DeserializeOwned + Clone,
+{
+    fetch_catalog_ignoring_fresh(manager, scope, remote_fetch_enabled, fetch).commit()
 }
 
 /// Apply the commit gate. `live` runs only after a real fetch, so a cache hit does not re-read disk auth.
@@ -190,6 +228,59 @@ mod tests {
             let served = apply_models_commit(decision, write);
             assert_eq!(served.is_some(), serves);
             assert_eq!(cache.path.exists(), writes);
+        }
+    }
+
+    #[test]
+    fn fetch_catalog_ignoring_fresh_skips_a_fresh_cache() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = ModelsCacheManager::at(
+            dir.path().join("models_cache.json"),
+            std::time::Duration::from_secs(300),
+        );
+        let scope = scope("https://origin.example/v1/models", "account-a");
+        let mut old = IndexMap::new();
+        old.insert("old-model".to_string(), "old".to_string());
+        cache.persist(
+            &old,
+            None,
+            &scope,
+            chrono::Utc::now() - chrono::Duration::minutes(3),
+        );
+
+        let mut cached_calls = 0;
+        let cached = fetch_catalog(&cache, &scope, true, || {
+            cached_calls += 1;
+            None
+        });
+        assert_eq!(cached_calls, 0, "a fresh cache must not call the network");
+        match cached {
+            ModelsPrefetch::Cached(models) => {
+                assert!(models.contains_key("old-model"));
+                assert!(!models.contains_key("new-model"));
+            }
+            ModelsPrefetch::Fetched(_) | ModelsPrefetch::Unavailable => {
+                panic!("a three-minute cache is still inside the 300s ttl")
+            }
+        }
+
+        let mut fresh_calls = 0;
+        let fetched = fetch_catalog_ignoring_fresh(&cache, &scope, true, || {
+            fresh_calls += 1;
+            let mut models = IndexMap::new();
+            models.insert("new-model".to_string(), "new".to_string());
+            Some((models, None))
+        });
+        assert_eq!(fresh_calls, 1);
+        match fetched {
+            ModelsPrefetch::Fetched(write) => {
+                let models = write.into_models();
+                assert!(models.contains_key("new-model"));
+                assert!(!models.contains_key("old-model"));
+            }
+            ModelsPrefetch::Cached(_) | ModelsPrefetch::Unavailable => {
+                panic!("opening the model list must fetch past a fresh cache")
+            }
         }
     }
 }

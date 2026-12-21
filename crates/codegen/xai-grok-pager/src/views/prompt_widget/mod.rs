@@ -831,12 +831,22 @@ pub struct PromptWidget {
     /// One-shot: the last `handle_key` accepted an @-file completion, which can shrink a long `@query` into a short ref/chip.
     /// That big shrink is NOT a user wipe, so the clear detector must skip observing it (it resyncs on the next genuine edit).
     completion_accepted: bool,
+    /// One-shot: the `/model` argument list just became visible. The input wrapper drains it into one quiet refresh.
+    model_list_just_opened: bool,
     /// Insert/Normal state for `[keys] vim = "all"`. Idle in Insert when that setting is off.
     vim_prompt: vim::VimPrompt,
 }
 
 /// Prefix display width (`"❯ "` or `"> "`, both 2 columns).
 const PREFIX_WIDTH: u16 = crate::glyphs::PROMPT_ARROW_WIDTH;
+
+fn model_arg_list_visible(snap: &crate::slash::SlashSnapshot) -> bool {
+    snap.open
+        && snap.command_recognized
+        && !snap.cursor_in_command
+        && !snap.matches.is_empty()
+        && (snap.query.eq_ignore_ascii_case("model") || snap.query.eq_ignore_ascii_case("m"))
+}
 
 impl PromptWidget {
     /// Create a new empty prompt widget with system clipboard support.
@@ -885,6 +895,7 @@ impl PromptWidget {
             plan_nudge_fire: false,
             planning_mention: crate::tips::plan_nudge::PlanningMentionCache::default(),
             completion_accepted: false,
+            model_list_just_opened: false,
             vim_prompt: vim::VimPrompt::default(),
         };
         // Same fail-closed gate as AgentView: /dashboard is hidden in
@@ -1351,10 +1362,9 @@ impl PromptWidget {
     /// Refresh the slash snapshot from the current text and cursor. This is the only way to update the
     /// slash snapshot: `AgentView` never touches `slash_controller` or `slash_state` directly.
     pub fn refresh_slash(&mut self, models: &crate::acp::model_state::ModelState) {
-        let was_in_args = {
-            let snap = self.slash_state.snapshot();
-            snap.open && !snap.cursor_in_command && !snap.matches.is_empty()
-        };
+        let previous = self.slash_state.snapshot();
+        let was_in_args = previous.open && !previous.cursor_in_command && !previous.matches.is_empty();
+        let was_model_list = model_arg_list_visible(&previous);
 
         // Element placeholder text (e.g. `[Image #1]`) in the buffer confuses the slash system: spaces inside placeholders break command parsing.
         // Build a clean text with all element content removed so the slash system only sees user-typed text
@@ -1370,6 +1380,9 @@ impl PromptWidget {
 
         let snap = self.slash_state.snapshot();
         let now_in_args = snap.open && !snap.cursor_in_command && !snap.matches.is_empty();
+        if model_arg_list_visible(&snap) && !was_model_list {
+            self.model_list_just_opened = true;
+        }
 
         if now_in_args {
             // Trigger preview for the auto-selected first suggestion when transitioning into args mode, or when the suggestion list changes
@@ -1465,6 +1478,15 @@ impl PromptWidget {
     /// Whether the slash dropdown is currently open.
     pub fn slash_open(&self) -> bool {
         self.slash_state.snapshot().open
+    }
+
+    /// The model picker opened without a slash transition (Ctrl+M or the command palette).
+    pub(crate) fn mark_model_list_opened(&mut self) {
+        self.model_list_just_opened = true;
+    }
+
+    pub(crate) fn take_model_list_just_opened(&mut self) -> bool {
+        std::mem::take(&mut self.model_list_just_opened)
     }
 
     /// Close the slash dropdown.

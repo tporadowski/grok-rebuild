@@ -1163,7 +1163,7 @@ impl ModelsManager {
         if !remote_fetch_enabled {
             return Err("model list refresh is off");
         }
-        if !self.fetch_and_apply_inner(true).await {
+        if !self.fetch_and_apply_kind(true, true).await {
             return Err("could not refresh the model list");
         }
         self.notify_models_updated();
@@ -1171,6 +1171,14 @@ impl ModelsManager {
     }
 
     async fn fetch_and_apply_inner(&self, remote_fetch_enabled: bool) -> bool {
+        self.fetch_and_apply_kind(remote_fetch_enabled, false).await
+    }
+
+    async fn fetch_and_apply_kind(
+        &self,
+        remote_fetch_enabled: bool,
+        ignore_fresh_cache: bool,
+    ) -> bool {
         if !remote_fetch_enabled {
             tracing::info!("model catalog refresh skipped: remote_fetch disabled");
             return false;
@@ -1190,9 +1198,15 @@ impl ModelsManager {
             })),
         );
         let endpoint = self.inner.endpoint.clone();
+        let endpoints = cfg.endpoints.clone();
+        let fetch = if ignore_fresh_cache {
+            endpoint.fetch_models_now(endpoints, auth, fetch_auth)
+        } else {
+            endpoint.fetch_models(endpoints, auth, fetch_auth)
+        };
         let new_prefetched = match tokio::time::timeout(
             crate::http::STARTUP_FETCH_TIMEOUT,
-            endpoint.fetch_models(cfg.endpoints.clone(), auth, fetch_auth),
+            fetch,
         )
         .await
         {

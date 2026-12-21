@@ -6,7 +6,7 @@ use super::{ModelFetchAuth, ModelsCacheManager, resolve_models_cache_scope};
 use crate::agent::config::{self, ModelEntry};
 use crate::remote::{FetchModelsResult, ModelSource, active_model_source};
 use xai_grok_cloud_config::remote_settings::{
-    ModelsPrefetch, fetch_catalog, prefetch_catalog_blocking,
+    ModelsPrefetch, fetch_catalog, prefetch_catalog_blocking, prefetch_catalog_ignoring_fresh,
 };
 use xai_grok_login::GrokAuth;
 
@@ -39,6 +39,21 @@ pub(crate) fn prefetch_models_blocking(
     let source = active_model_source(endpoints, fetch_auth);
     let scope = resolve_models_cache_scope(endpoints, fetch_auth, auth);
     prefetch_catalog_blocking(
+        &ModelsCacheManager::new(),
+        &scope,
+        crate::agent::remote_config::models_fetch_enabled(endpoints, auth),
+        || fetched_model_map(&source, auth, endpoints, fetch_auth),
+    )
+}
+
+pub(crate) fn prefetch_models_ignoring_fresh_cache(
+    endpoints: &config::EndpointsConfig,
+    auth: Option<&GrokAuth>,
+    fetch_auth: ModelFetchAuth,
+) -> Option<IndexMap<String, ModelEntry>> {
+    let source = active_model_source(endpoints, fetch_auth);
+    let scope = resolve_models_cache_scope(endpoints, fetch_auth, auth);
+    prefetch_catalog_ignoring_fresh(
         &ModelsCacheManager::new(),
         &scope,
         crate::agent::remote_config::models_fetch_enabled(endpoints, auth),

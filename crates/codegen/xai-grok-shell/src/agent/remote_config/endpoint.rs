@@ -21,6 +21,16 @@ pub(crate) trait ModelsEndpoint: Send + Sync {
         auth: Option<GrokAuth>,
         fetch_auth: ModelFetchAuth,
     ) -> ModelsFetchFuture;
+
+    /// Fetch past a still-fresh disk cache. The default keeps startup and etag refreshes on [`Self::fetch_models`].
+    fn fetch_models_now(
+        &self,
+        endpoints: config::EndpointsConfig,
+        auth: Option<GrokAuth>,
+        fetch_auth: ModelFetchAuth,
+    ) -> ModelsFetchFuture {
+        self.fetch_models(endpoints, auth, fetch_auth)
+    }
 }
 
 /// The default implementation: the real `/v1/models` fetch.
@@ -34,6 +44,25 @@ impl ModelsEndpoint for HttpModelsEndpoint {
         fetch_auth: ModelFetchAuth,
     ) -> ModelsFetchFuture {
         Box::pin(fetch_models_async(endpoints, auth, fetch_auth))
+    }
+
+    fn fetch_models_now(
+        &self,
+        endpoints: config::EndpointsConfig,
+        auth: Option<GrokAuth>,
+        fetch_auth: ModelFetchAuth,
+    ) -> ModelsFetchFuture {
+        Box::pin(async move {
+            tokio::task::spawn_blocking(move || {
+                super::fetch::prefetch_models_ignoring_fresh_cache(
+                    &endpoints,
+                    auth.as_ref(),
+                    fetch_auth,
+                )
+            })
+            .await
+            .unwrap_or(None)
+        })
     }
 }
 

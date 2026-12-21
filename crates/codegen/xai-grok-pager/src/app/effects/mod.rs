@@ -1798,7 +1798,7 @@ pub(crate) fn execute(
                     }
                 });
         }
-        Effect::RefreshModels => {
+        Effect::RefreshModels { quiet } => {
             let tx = acp_tx.clone();
             tasks.spawn(async move {
                 let params = serde_json::json!({});
@@ -1814,7 +1814,7 @@ pub(crate) fn execute(
                     }
                     Err(error) => Err(error.to_string()),
                 };
-                TaskResult::ModelsRefreshed { result }
+                TaskResult::ModelsRefreshed { quiet, result }
             });
         }
         Effect::SendSubagentMessage {

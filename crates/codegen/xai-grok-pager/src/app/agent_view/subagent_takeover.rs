@@ -460,6 +460,7 @@ impl AgentView {
             return Some(InputOutcome::Unchanged);
         };
         let outcome = child_view.handle_input_inner(ev, registry, prompt_paging);
+        child_view.note_opened_model_list();
         let mut child_effects = std::mem::take(&mut child_view.pending_effects);
         self.pending_effects.append(&mut child_effects);
         Some(filter_child_outcome(outcome))

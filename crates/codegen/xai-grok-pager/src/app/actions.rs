@@ -1633,8 +1633,11 @@ pub enum Effect {
         /// Set only when the pager restored the prompt into the composer.
         rewind_prompt_id: Option<String>,
     },
-    /// Fetch `/v1/models` and publish the catalog (`/models`).
-    RefreshModels,
+    /// Fetch `/v1/models` and publish the catalog.
+    /// `quiet` skips the "Refreshed N models." toast when the model list just opened.
+    RefreshModels {
+        quiet: bool,
+    },
     /// Run a manual `/compact` command.
     Compact {
         agent_id: AgentId,
@@ -2709,7 +2712,9 @@ pub enum TaskResult {
         result: Result<(), String>,
     },
     /// `/models` finished. The catalog itself arrives on `x.ai/models/update`.
+    /// `quiet` is an open model list: the rows update without the refresh toast.
     ModelsRefreshed {
+        quiet: bool,
         result: Result<usize, String>,
     },
     /// `x.ai/subagent/message` finished. `detail` is set when the note was not accepted.

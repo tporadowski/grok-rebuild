@@ -1,5 +1,63 @@
 use super::*;
 
+fn quiet_model_refreshes(state: &DashboardState) -> usize {
+    state
+        .pending_effects
+        .iter()
+        .filter(|effect| {
+            matches!(
+                effect,
+                crate::app::actions::Effect::RefreshModels { quiet: true }
+            )
+        })
+        .count()
+}
+
+fn seed_dashboard_model(state: &mut DashboardState, name: &str) {
+    let id = agent_client_protocol::ModelId::new(std::sync::Arc::from(name));
+    state.models.available.insert(
+        id.clone(),
+        agent_client_protocol::ModelInfo::new(id, name.to_string()),
+    );
+}
+
+fn type_dashboard(state: &mut DashboardState, text: &str) {
+    let registry = ActionRegistry::defaults();
+    for ch in text.chars() {
+        state.handle_input(
+            &Event::Key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE)),
+            &registry,
+        );
+    }
+}
+
+#[test]
+fn opening_model_args_on_the_dashboard_queues_one_quiet_refresh() {
+    let mut state = DashboardState::new();
+    seed_dashboard_model(&mut state, "alpha");
+    seed_dashboard_model(&mut state, "alpine");
+    type_dashboard(&mut state, "/model");
+    assert_eq!(quiet_model_refreshes(&state), 0);
+    type_dashboard(&mut state, " ");
+    assert_eq!(quiet_model_refreshes(&state), 1);
+    state.pending_effects.clear();
+    type_dashboard(&mut state, "a");
+    assert_eq!(quiet_model_refreshes(&state), 0);
+}
+
+#[test]
+fn pasting_model_args_on_the_dashboard_queues_one_quiet_refresh() {
+    let mut state = DashboardState::new();
+    seed_dashboard_model(&mut state, "alpha");
+    state.handle_input_with_paste_provenance(
+        &Event::Paste("/model ".to_string()),
+        &ActionRegistry::defaults(),
+        crate::app::app_view::PasteProvenance::X11Primary,
+    );
+    assert_eq!(quiet_model_refreshes(&state), 1);
+    assert_eq!(state.dispatch.text(), "/model ");
+}
+
 /// `set_error_toast` prefixes the message with the error glyph
 /// (`✗`/`x`) so the verbatim-rendering badge marks it as an error.
 #[test]

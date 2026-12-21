@@ -884,6 +884,7 @@ impl AgentView {
 
                                 let is_picker =
                                     matches!(trimmed.as_str(), "model" | "m" | "theme" | "t");
+                                let opens_model_list = matches!(trimmed.as_str(), "model" | "m");
                                 if is_picker
                                     && let Some(command) =
                                         self.prompt.slash_controller.registry().get(&trimmed)
@@ -918,6 +919,9 @@ impl AgentView {
                                             window:
                                                 crate::views::modal_window::ModalWindowState::new(),
                                         });
+                                        if opens_model_list {
+                                            self.prompt.mark_model_list_opened();
+                                        }
                                         return InputOutcome::Changed;
                                     }
                                 }

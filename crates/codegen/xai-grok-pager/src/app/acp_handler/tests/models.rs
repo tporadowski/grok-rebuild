@@ -644,6 +644,97 @@
         );
     }
 
+    #[test]
+    fn models_update_rebuilds_an_open_model_picker() {
+        use crate::actions::ActionRegistry;
+        use crate::app::actions::Effect;
+        use crate::key;
+        use crate::views::modal::ActiveModal;
+        use crossterm::event::Event;
+
+        let mut app = make_app_with_agent("sess-1");
+        {
+            let agent = app.agents.get_mut(&AgentId(0)).unwrap();
+            seed_models(agent, "alpha", &["alpha"]);
+            agent.vim_mode = false;
+            // Prompt-focused Ctrl+M toggles multiline. The picker binding is the agent screen, reached from scrollback.
+            agent.set_active_pane(crate::app::agent_view::AgentPane::Scrollback, true);
+            agent.handle_input(
+                &Event::Key(key!('m', CONTROL).to_key_event()),
+                &ActionRegistry::defaults(),
+            );
+            agent.pending_effects.clear();
+            match agent.active_modal.as_ref() {
+                Some(ActiveModal::ArgPicker { items, .. }) => {
+                    assert!(items.iter().any(|item| item.match_text == "alpha"));
+                    assert!(items.iter().all(|item| item.match_text != "alpine"));
+                }
+                _ => panic!("ctrl+m opens the model picker"),
+            }
+        }
+
+        let notif = make_models_update_notif("alpha", &["alpha", "alpine"]);
+        assert!(handle_models_update(&notif, &mut app));
+
+        let agent = app.agents.get(&AgentId(0)).unwrap();
+        match agent.active_modal.as_ref() {
+            Some(ActiveModal::ArgPicker { command, items, .. }) => {
+                assert_eq!(command, "model");
+                assert!(
+                    items.iter().any(|item| item.match_text == "alpine"),
+                    "the open picker must list the model the update added"
+                );
+            }
+            _ => panic!("the model picker stays open"),
+        }
+        assert!(
+            agent
+                .pending_effects
+                .iter()
+                .all(|effect| !matches!(effect, Effect::RefreshModels { .. })),
+            "rebuilding the open picker must not fetch again"
+        );
+    }
+
+    #[test]
+    fn models_update_on_an_open_model_menu_does_not_fetch_again() {
+        use crate::actions::ActionRegistry;
+        use crate::app::actions::Effect;
+        use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
+
+        let mut app = make_app_with_agent("sess-1");
+        {
+            let agent = app.agents.get_mut(&AgentId(0)).unwrap();
+            seed_models(agent, "alpha", &["alpha", "alpine"]);
+            agent.vim_mode = false;
+            let reg = ActionRegistry::defaults();
+            for ch in "/model ".chars() {
+                agent.handle_input(
+                    &Event::Key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE)),
+                    &reg,
+                );
+            }
+            assert!(agent.prompt.slash_open(), "typing /model opens the list");
+            agent.pending_effects.clear();
+        }
+
+        let notif = make_models_update_notif("alpha", &["alpha", "alpine", "opened-model"]);
+        assert!(handle_models_update(&notif, &mut app));
+
+        let agent = app.agents.get(&AgentId(0)).unwrap();
+        assert!(
+            slash_displays(agent).iter().any(|row| row == "opened-model"),
+            "the open /model menu must show the new model"
+        );
+        assert!(
+            agent
+                .pending_effects
+                .iter()
+                .all(|effect| !matches!(effect, Effect::RefreshModels { .. })),
+            "a catalog update must not start another fetch"
+        );
+    }
+
     fn open_slash(agent: &mut AgentView, text: &str) {
         agent.prompt.set_text(text);
         let end = agent.prompt.text().len();

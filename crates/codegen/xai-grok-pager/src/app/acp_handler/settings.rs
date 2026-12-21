@@ -1,4 +1,5 @@
 use super::*;
+use crate::slash::command::SlashCommand;
 use serde::Deserialize;
 
 /// Handle `x.ai/models/update`: the model list changed (etag-triggered refresh).
@@ -41,12 +42,62 @@ pub(super) fn handle_models_update(notif: &acp::ExtNotification, app: &mut AppVi
             if agent.prompt.slash_open() {
                 agent.prompt.refresh_slash(&agent.session.models);
             }
+            rebuild_open_model_arg_picker(agent);
+        }
+        if let Some(dashboard) = app.dashboard.as_mut() {
+            dashboard
+                .models
+                .update_catalog(new_models.available.clone());
+            if dashboard.dispatch.slash_open() {
+                dashboard.dispatch.refresh_slash(&dashboard.models);
+            }
         }
         true
     } else {
         tracing::warn!("Failed to parse x.ai/models/update");
         false
     }
+}
+
+fn rebuild_open_model_arg_picker(agent: &mut AgentView) {
+    let (command, args_query) = match agent.active_modal.as_ref() {
+        Some(crate::views::modal::ActiveModal::ArgPicker {
+            command,
+            args_query,
+            ..
+        }) if matches!(command.as_str(), "model" | "m") => (command.clone(), args_query.clone()),
+        _ => return,
+    };
+    let Some(cmd) = agent
+        .prompt
+        .slash_controller
+        .registry()
+        .get(&command)
+        .cloned()
+    else {
+        return;
+    };
+    let items = {
+        let ctx = agent
+            .prompt
+            .slash_controller
+            .app_ctx(&agent.session.models);
+        cmd.suggest_args(&ctx, &args_query)
+    };
+    let Some(crate::views::modal::ActiveModal::ArgPicker {
+        items: shown,
+        original_items,
+        state,
+        ..
+    }) = agent.active_modal.as_mut()
+    else {
+        return;
+    };
+    let items = items.unwrap_or_default();
+    let len = items.len();
+    *original_items = items.clone();
+    *shown = items;
+    state.selected = if len == 0 { 0 } else { state.selected.min(len - 1) };
 }
 
 /// Handle `x.ai/settings/update`: remote settings refreshed on `/new`.

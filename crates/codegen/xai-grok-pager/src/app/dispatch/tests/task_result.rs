@@ -6,6 +6,36 @@ use super::super::task_result::{
 };
 use super::*;
 
+#[test]
+fn quiet_model_refresh_does_not_toast() {
+    let mut app = test_app_with_agent();
+    let quiet = dispatch_task_result(
+        TaskResult::ModelsRefreshed {
+            quiet: true,
+            result: Ok(2),
+        },
+        &mut app,
+    );
+    assert!(quiet.is_empty());
+    assert!(test_agent(&app, AgentId(0)).toast.is_none());
+
+    let announced = dispatch_task_result(
+        TaskResult::ModelsRefreshed {
+            quiet: false,
+            result: Ok(2),
+        },
+        &mut app,
+    );
+    assert!(announced.is_empty());
+    assert_eq!(
+        test_agent(&app, AgentId(0))
+            .toast
+            .as_ref()
+            .map(|(message, _)| message.as_str()),
+        Some("Refreshed 2 models.")
+    );
+}
+
 fn expect_agent(app: &AppView, id: AgentId) -> &AgentView {
     let Some(agent) = app.agents.get(&id) else {
         panic!("expected agent {id:?}");

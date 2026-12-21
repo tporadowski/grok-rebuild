@@ -8,7 +8,10 @@ mod validation;
 #[path = "validation_tests.rs"]
 mod validation_tests;
 
-pub use backend::{ModelsPrefetch, commit_catalog_fetch, fetch_catalog, prefetch_catalog_blocking};
+pub use backend::{
+    ModelsPrefetch, commit_catalog_fetch, fetch_catalog, fetch_catalog_ignoring_fresh,
+    prefetch_catalog_blocking, prefetch_catalog_ignoring_fresh,
+};
 pub use cache::{CACHE_TTL, CacheResult, MODELS_CACHE_FILE, ModelsCache, ModelsCacheManager};
 pub use metrics::{DegradedStartCause, degraded_log_level, record_degraded_start};
 pub use prefetch::{

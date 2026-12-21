@@ -55,6 +55,7 @@ impl AgentView {
         match self.prompt.handle_paste(paste_text) {
             PromptEvent::Edited => {
                 self.prompt.refresh_slash(&self.session.models);
+                self.note_opened_model_list();
                 if let Some(eff) = self.notify_suggestion_text_changed() {
                     self.pending_effects.push(eff);
                 }

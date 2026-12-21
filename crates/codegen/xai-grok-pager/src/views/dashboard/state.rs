@@ -2366,6 +2366,24 @@ impl DashboardState {
         registry: &ActionRegistry,
         paste_provenance: crate::app::app_view::PasteProvenance,
     ) -> InputOutcome {
+        let outcome = self.handle_dashboard_input(ev, registry, paste_provenance);
+        self.note_opened_model_list();
+        outcome
+    }
+
+    fn note_opened_model_list(&mut self) {
+        if self.dispatch.take_model_list_just_opened() {
+            self.pending_effects
+                .push(crate::app::actions::Effect::RefreshModels { quiet: true });
+        }
+    }
+
+    fn handle_dashboard_input(
+        &mut self,
+        ev: &Event,
+        registry: &ActionRegistry,
+        paste_provenance: crate::app::app_view::PasteProvenance,
+    ) -> InputOutcome {
         debug_assert!(
             matches!(ev, Event::Paste(_))
                 || paste_provenance == crate::app::app_view::PasteProvenance::Terminal,
@@ -2595,6 +2613,7 @@ impl DashboardState {
                 self.dispatch.refresh_slash(&self.models);
             }
         }
+        self.note_opened_model_list();
         let completion = match event {
             PromptEvent::Edited => ClipboardTextInsertion::Inserted,
             PromptEvent::Ignored => ClipboardTextInsertion::Failed,

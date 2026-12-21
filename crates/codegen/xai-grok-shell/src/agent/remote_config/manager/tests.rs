@@ -1951,6 +1951,34 @@ async fn refresh_from_server_publishes_the_fetched_catalog() {
     );
 }
 #[tokio::test]
+async fn refresh_from_server_uses_the_uncached_fetch() {
+    struct NowOnly;
+    impl ModelsEndpoint for NowOnly {
+        fn fetch_models(
+            &self,
+            _endpoints: config::EndpointsConfig,
+            _auth: Option<GrokAuth>,
+            _fetch_auth: ModelFetchAuth,
+        ) -> ModelsFetchFuture {
+            panic!("refresh_from_server must not use the cached catalog fetch");
+        }
+        fn fetch_models_now(
+            &self,
+            _endpoints: config::EndpointsConfig,
+            _auth: Option<GrokAuth>,
+            _fetch_auth: ModelFetchAuth,
+        ) -> ModelsFetchFuture {
+            Box::pin(async { Some(make_prefetched(&["opened-model"])) })
+        }
+    }
+    let mgr = cold_manager(config::Config::default(), Arc::new(NowOnly));
+    mgr.refresh_from_server_inner(true).await.expect("refresh");
+    assert!(
+        mgr.models().contains_key("opened-model"),
+        "opening the model list must publish the uncached catalog"
+    );
+}
+#[tokio::test]
 async fn refresh_from_server_reports_a_failed_fetch() {
     let mgr = cold_manager(config::Config::default(), Arc::new(FailingEndpoint));
     let err = mgr
