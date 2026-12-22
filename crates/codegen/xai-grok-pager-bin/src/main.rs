@@ -610,8 +610,7 @@ async fn run_worker(args: xai_grok_pager::app::cli::WorkerArgs) -> Result<()> {
             leader,
             no_leader,
         } => {
-            let client =
-                spawn_and_connect_leader(leader, no_leader, None, &WORKER_DOOR).await?;
+            let client = spawn_and_connect_leader(leader, no_leader, None, &WORKER_DOOR).await?;
             ensure_worker_caps(client.registration())?;
             let start = xai_grok_pager::app::cli::worker_start_payload(name, &dirs, max_agents);
             let payload = client
@@ -635,8 +634,8 @@ async fn run_worker(args: xai_grok_pager::app::cli::WorkerArgs) -> Result<()> {
 async fn worker_control(json: bool, controllers_only: bool, command: ControlCommand) -> Result<()> {
     let agent_config = xai_grok_shell::config::load_agent_config_disk_only()
         .map_err(|e| anyhow::anyhow!("Failed to create agent config: {e}"))?;
-    let client = connect_leader_control(&agent_config, &LeaderTargetArgs::default(), &WORKER_DOOR)
-        .await?;
+    let client =
+        connect_leader_control(&agent_config, &LeaderTargetArgs::default(), &WORKER_DOOR).await?;
     ensure_worker_caps(client.registration())?;
     let payload = client.send_control(command).await??;
     render_worker_payload(&payload, json, controllers_only);
@@ -667,7 +666,10 @@ fn render_worker_payload(payload: &ControlPayload, json: bool, controllers_only:
     };
     if controllers_only {
         let mut any = false;
-        for claim in claims.iter().chain(doors.iter().flat_map(|door| door.claims.iter())) {
+        for claim in claims
+            .iter()
+            .chain(doors.iter().flat_map(|door| door.claims.iter()))
+        {
             if let Some(id) = &claim.controller_id {
                 println!("{id}");
                 any = true;
@@ -2397,6 +2399,7 @@ async fn async_main(mut args: PagerArgs) -> Result<()> {
             }
         }
     }
+    xai_grok_pager::apply_queued_ui_settings().await;
     match startup_sandbox_gate(args.command.as_ref(), xai_grok_sandbox::is_inside_bwrap()) {
         UpdateUnderSandbox::Apply => {
             xai_grok_shell::config::apply_sandbox(
@@ -2673,10 +2676,8 @@ async fn async_main(mut args: PagerArgs) -> Result<()> {
             args.prompt_file.as_deref(),
         )?
     };
-    let headless_prompt = xai_grok_pager::headless::headless_prompt_with_images(
-        headless_prompt,
-        &args.images,
-    )?;
+    let headless_prompt =
+        xai_grok_pager::headless::headless_prompt_with_images(headless_prompt, &args.images)?;
     if headless_prompt.is_some() || args.memory_flush {
         if args.memory_flush
             && headless_prompt.is_none()

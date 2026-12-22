@@ -1053,6 +1053,40 @@ pub(super) async fn send_authenticate(
         }
     }
 }
+/// Write appearance and mouse values queued while a sandbox blocked `config.toml`.
+/// Called before the sandbox is applied, so this process can still write the file.
+pub async fn apply_queued_ui_settings() {
+    let path = crate::settings::deferred::queue_path();
+    let queued = match crate::settings::deferred::take(&path) {
+        Ok(queued) => queued,
+        Err(error) => {
+            tracing::warn!(%error, "pending appearance settings were not read");
+            return;
+        }
+    };
+    let registry = crate::settings::SettingsRegistry::defaults();
+    let mut failed = Vec::new();
+    for (key, value) in queued {
+        let Some(key_static) = registry.static_key(&key) else {
+            continue;
+        };
+        let setting = value.clone().into_setting();
+        if let Err(error) = persist_setting(key_static, setting).await {
+            tracing::warn!(key, %error, "pending appearance setting was not saved");
+            failed.push((key, value));
+        }
+    }
+    for (key, value) in failed {
+        if let Err(error) = crate::settings::deferred::remember(
+            &path,
+            &key,
+            &value.clone().into_setting(),
+        ) {
+            tracing::warn!(key, %error, "pending appearance setting was not requeued");
+        }
+    }
+}
+
 /// Translate a settings-registry key and value into the matching shell helper call.
 /// Type mismatches return an error (not panic) so a spawned task doesn't crash the pager.
 /// Unknown keys also return a descriptive error.

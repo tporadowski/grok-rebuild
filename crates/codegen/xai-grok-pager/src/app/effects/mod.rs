@@ -13,6 +13,7 @@ pub use session_list::ConversationsPartial;
 pub(super) use helpers::{
     parse_session_load_running_prompt_id, parse_session_memory_mode,
 };
+pub use helpers::apply_queued_ui_settings;
 pub(crate) use helpers::{
     EffectMeta, RestoreProgressMsg, SessionFlags, acp_send_bounded, compact_error,
     is_disk_full_error, parse_worktree_restore_payload, parse_worktree_strategy_summary,
@@ -2377,6 +2378,20 @@ pub(crate) fn execute(
                                 key,
                                 value,
                             }
+                        }
+                        Err(error)
+                            if crate::settings::SettingsRegistry::defaults()
+                                .stays_when_config_write_is_blocked(key)
+                                && xai_grok_sandbox::requested_profile_blocks_user_config_write()
+                                && !error.starts_with("persist_setting(")
+                                && crate::settings::deferred::remember(
+                                    &crate::settings::deferred::queue_path(),
+                                    key,
+                                    &value,
+                                )
+                                .is_ok() =>
+                        {
+                            TaskResult::SettingKeptForSession { key }
                         }
                         Err(error) => {
                             TaskResult::SettingPersistFailed {

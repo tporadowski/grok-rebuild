@@ -1,8 +1,7 @@
 //! Async task-result application: routes task results into state.
 use super::auth::{
     ensure_login_method, handle_auth_complete, handle_auth_url_ready, handle_late_sign_in_meta,
-    handle_mcp_auth_trigger_done,
-    handle_mcp_setup_submit_done,
+    handle_mcp_auth_trigger_done, handle_mcp_setup_submit_done,
 };
 use super::billing::{
     PAYWALL_AUTO_CHECK_TIMEOUT, apply_auto_topup, handle_billing_fetched,
@@ -45,8 +44,8 @@ use super::session::picker_routing::PickerRequest;
 use super::settings::ui::{apply_setting_rollback, refresh_open_settings_modals};
 use super::status::{
     handle_coding_data_sharing_failed, handle_coding_data_sharing_updated,
-    handle_context_info_complete, handle_session_usage_result, toast_persist_failure,
-    usage_modal_state_mut,
+    handle_context_info_complete, handle_session_usage_result, setting_kept_for_session_toast,
+    toast_persist_failure, usage_modal_state_mut,
 };
 use super::transcript::{
     handle_hooks_list_loaded, handle_marketplace_list_loaded, handle_marketplace_updates_available,
@@ -998,9 +997,7 @@ pub(super) fn dispatch_task_result(result: TaskResult, app: &mut AppView) -> Vec
                 // The cycle already painted "Switched to mode: …". That claim is stale once the switch fails.
                 agent.mode_switch_banner = None;
                 agent.show_toast(&notice);
-                agent
-                    .scrollback
-                    .push_block(RenderBlock::system(notice));
+                agent.scrollback.push_block(RenderBlock::system(notice));
             }
             vec![]
         }
@@ -1548,9 +1545,10 @@ pub(super) fn dispatch_task_result(result: TaskResult, app: &mut AppView) -> Vec
             seq,
         } => handle_coding_data_sharing_failed(app, agent_id, error, seq),
         TaskResult::RenameSessionComplete { agent_id, title } => {
-            let session_id = app.agents.get(&agent_id).and_then(|agent| {
-                agent.session.session_id.as_ref().map(|id| id.0.clone())
-            });
+            let session_id = app
+                .agents
+                .get(&agent_id)
+                .and_then(|agent| agent.session.session_id.as_ref().map(|id| id.0.clone()));
             let safe = crate::views::session_title::sanitize_display_text(&title);
             if let Some(agent) = app.agents.get_mut(&agent_id) {
                 agent
@@ -1575,9 +1573,10 @@ pub(super) fn dispatch_task_result(result: TaskResult, app: &mut AppView) -> Vec
             vec![]
         }
         TaskResult::ResetSessionTitleComplete { agent_id } => {
-            let session_id = app.agents.get(&agent_id).and_then(|agent| {
-                agent.session.session_id.as_ref().map(|id| id.0.clone())
-            });
+            let session_id = app
+                .agents
+                .get(&agent_id)
+                .and_then(|agent| agent.session.session_id.as_ref().map(|id| id.0.clone()));
             if let Some(agent) = app.agents.get_mut(&agent_id) {
                 agent.title_unpin_committed = false;
                 agent
@@ -1888,9 +1887,11 @@ pub(super) fn dispatch_task_result(result: TaskResult, app: &mut AppView) -> Vec
                             ),
                         );
                 } else if let Some(notice) = super::notes::non_draft_feedback_notice(outcome) {
-                    agent.scrollback.push_block(
-                        crate::scrollback::block::RenderBlock::system(notice.to_owned()),
-                    );
+                    agent
+                        .scrollback
+                        .push_block(crate::scrollback::block::RenderBlock::system(
+                            notice.to_owned(),
+                        ));
                 }
                 if let Some(text) = unknown_copy.as_deref() {
                     agent.copy_to_clipboard(text);
@@ -1935,9 +1936,11 @@ pub(super) fn dispatch_task_result(result: TaskResult, app: &mut AppView) -> Vec
             ) && let Some(notice) = super::notes::non_draft_feedback_notice(outcome)
                 && let Some(agent) = app.agents.get_mut(&agent_id)
             {
-                agent.scrollback.push_block(
-                    crate::scrollback::block::RenderBlock::system(notice.to_owned()),
-                );
+                agent
+                    .scrollback
+                    .push_block(crate::scrollback::block::RenderBlock::system(
+                        notice.to_owned(),
+                    ));
             }
             vec![]
         }
@@ -2391,6 +2394,15 @@ pub(super) fn dispatch_task_result(result: TaskResult, app: &mut AppView) -> Vec
                 "setting persist failed (best-effort); in-memory state stays at optimistic value",
             );
             toast_persist_failure(app, key, &error);
+            vec![]
+        }
+        TaskResult::SettingKeptForSession { key } => {
+            tracing::info!(
+                target: "settings",
+                ?key,
+                "setting kept for this session; queued for the next start",
+            );
+            app.show_toast(&setting_kept_for_session_toast(key));
             vec![]
         }
         TaskResult::FeatureOverridePersisted { feature, result } => {

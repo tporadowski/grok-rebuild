@@ -78,9 +78,7 @@ fn typed_command_named(taken: &Option<String>, name: &str) -> Option<String> {
     taken.as_ref().and_then(|text| {
         let token = text.split_whitespace().next()?;
         let command = token.strip_prefix('/')?;
-        command
-            .eq_ignore_ascii_case(name)
-            .then(|| text.clone())
+        command.eq_ignore_ascii_case(name).then(|| text.clone())
     })
 }
 
@@ -388,6 +386,15 @@ pub(super) fn toast_persist_failure(app: &mut AppView, key: &str, error: &str) {
         xai_grok_sandbox::requested_profile_blocks_user_config_write(),
         xai_grok_sandbox::requested_confinement_profile(),
     ));
+}
+
+/// Appearance and mouse settings stay up and are written before the next sandbox.
+pub(super) fn setting_kept_for_session_toast(key: crate::settings::SettingKey) -> String {
+    let label = crate::settings::SettingsRegistry::defaults()
+        .find(key)
+        .map(|meta| meta.label)
+        .unwrap_or(key);
+    format!("{label} stays for this session and will be saved at the next start.")
 }
 
 /// A sandbox that cannot write `config.toml` names that profile. Other failures keep the write error.

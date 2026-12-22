@@ -4476,6 +4476,33 @@ fn set_auto_light_theme_toast_format_uses_display_name() {
         assert!(toast.contains("Grok Night"));
     });
 }
+#[test]
+fn a_blocked_theme_change_stays_for_the_session() {
+    with_theme_test_env(|| {
+        let mut app = test_app_with_agent();
+        let _ = dispatch(Action::SetTheme("grokday".into()), &mut app);
+        assert_eq!(app.current_ui.theme.as_deref(), Some("grokday"));
+        let _ = dispatch(
+            Action::TaskComplete(TaskResult::SettingKeptForSession { key: "theme" }),
+            &mut app,
+        );
+        assert_eq!(app.current_ui.theme.as_deref(), Some("grokday"));
+        assert_eq!(
+            crate::theme::cache::current_kind(),
+            crate::theme::ThemeKind::GrokDay,
+        );
+        let agent = app.agents.get(&AgentId(0)).expect("agent");
+        let toast = agent
+            .toast
+            .as_ref()
+            .map(|(text, _)| text.clone())
+            .unwrap_or_default();
+        assert!(
+            toast.contains("next start"),
+            "the toast should say the value is saved later, got {toast}"
+        );
+    });
+}
 /// `apply_setting_rollback` for theme keys: a failed persist reverts `app.current_ui.theme` AND the live cache.
 /// Mirror of `rollback_known_key_reverts_cache_and_no_effect`.
 /// Uses the non-truecolor themes `grokday` and `groknight` to avoid the `clamp_to_terminal` interaction in test envs without truecolor support.

@@ -1635,9 +1635,7 @@ pub enum Effect {
     },
     /// Fetch `/v1/models` and publish the catalog.
     /// `quiet` skips the "Refreshed N models." toast when the model list just opened.
-    RefreshModels {
-        quiet: bool,
-    },
+    RefreshModels { quiet: bool },
     /// Run a manual `/compact` command.
     Compact {
         agent_id: AgentId,
@@ -2729,7 +2727,9 @@ pub enum TaskResult {
         result: Result<usize, String>,
     },
     /// `x.ai/subagent/message` finished. `detail` is set when the note was not accepted.
-    SubagentNoteSent { detail: Option<String> },
+    SubagentNoteSent {
+        detail: Option<String>,
+    },
     /// Manual `/compact` command completed.
     CompactComplete {
         agent_id: AgentId,
@@ -3314,6 +3314,11 @@ pub enum TaskResult {
     SettingPersistFailedBestEffort {
         key: crate::settings::SettingKey,
         error: String,
+    },
+    /// Appearance or mouse change the sandbox could not write. Memory keeps the
+    /// new value. The queue is applied at the next start.
+    SettingKeptForSession {
+        key: crate::settings::SettingKey,
     },
     /// One [`Effect::PersistFeatureOverride`] write finished; `Ok` carries what it left on disk.
     FeatureOverridePersisted {

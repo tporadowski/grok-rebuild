@@ -9,6 +9,12 @@
 //!
 //! A clean-room implementation built on the v3 pager rendering engine.
 #![deny(clippy::indexing_slicing)]
+/// Write appearance and mouse settings queued by a sandboxed session.
+/// Run this before the sandbox is applied.
+pub async fn apply_queued_ui_settings() {
+    app::effects::apply_queued_ui_settings().await;
+}
+
 pub mod acp;
 pub mod actions;
 pub mod agent_runtime;

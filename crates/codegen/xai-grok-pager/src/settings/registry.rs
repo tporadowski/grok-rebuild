@@ -498,6 +498,26 @@ impl SettingsRegistry {
         self.entries.iter().find(|m| m.key == key)
     }
 
+    /// Appearance and mouse changes stay in memory when the sandbox cannot write
+    /// `config.toml`. The queued value is written at the next start.
+    pub fn stays_when_config_write_is_blocked(&self, key: &str) -> bool {
+        matches!(
+            self.entries
+                .iter()
+                .find(|meta| meta.key == key)
+                .map(|meta| meta.category),
+            Some(SettingCategory::Appearance | SettingCategory::Mouse)
+        )
+    }
+
+    /// The registry's `'static` key for `key`, when one is registered.
+    pub fn static_key(&self, key: &str) -> Option<SettingKey> {
+        self.entries
+            .iter()
+            .find(|meta| meta.key == key)
+            .map(|meta| meta.key)
+    }
+
     /// Iterate the settings in a given category, preserving declaration order.
     pub fn by_category(&self, cat: SettingCategory) -> impl Iterator<Item = &SettingMeta> {
         self.entries.iter().filter(move |m| m.category == cat)
