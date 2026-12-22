@@ -8,14 +8,29 @@
 //! Set `GROK_SHELL` to override auto-detection: `pwsh`, `powershell`, `bash`, or `cmd`.
 //! The result is cached for the process lifetime.
 
-/// Detected Windows shell and how to invoke it.
-#[cfg(not(unix))]
+/// `powershell.exe` shipped with Windows.
+pub const WINDOWS_POWERSHELL_EXE: &str =
+    r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe";
+/// `cmd.exe` shipped with Windows.
+pub const WINDOWS_CMD_EXE: &str = r"C:\Windows\System32\cmd.exe";
+
+/// First non-empty line from `where.exe`. That line is the executable to spawn.
+pub fn first_where_path(stdout: &str) -> Option<String> {
+    stdout
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .map(str::to_string)
+}
+
+/// Detected Windows shell and the executable to spawn.
+/// `pwsh`, PowerShell, and `cmd` keep the full path. A bare name is not used.
 #[derive(Clone, Debug)]
 pub enum WindowsShell {
     GitBash(String),
-    Pwsh,
-    PowerShell,
-    Cmd,
+    Pwsh(String),
+    PowerShell(String),
+    Cmd(String),
 }
 
 /// Detect the best available shell on Windows.
@@ -31,12 +46,25 @@ pub fn detect_windows_shell() -> &'static WindowsShell {
         if let Ok(val) = std::env::var("GROK_SHELL") {
             match val.trim().to_ascii_lowercase().as_str() {
                 "pwsh" => {
-                    tracing::info!("Windows shell (GROK_SHELL override): pwsh");
-                    return WindowsShell::Pwsh;
+                    if let Some(path) = where_executable("pwsh.exe") {
+                        tracing::info!(shell = path, "Windows shell (GROK_SHELL override): pwsh");
+                        return WindowsShell::Pwsh(path);
+                    }
+                    tracing::warn!(
+                        "GROK_SHELL=pwsh but pwsh.exe was not found; falling through to auto-detect"
+                    );
                 }
                 "powershell" => {
-                    tracing::info!("Windows shell (GROK_SHELL override): powershell.exe");
-                    return WindowsShell::PowerShell;
+                    if let Some(path) = powershell_executable() {
+                        tracing::info!(
+                            shell = path,
+                            "Windows shell (GROK_SHELL override): powershell.exe"
+                        );
+                        return WindowsShell::PowerShell(path);
+                    }
+                    tracing::warn!(
+                        "GROK_SHELL=powershell but powershell.exe was not found; falling through to auto-detect"
+                    );
                 }
                 "bash" | "gitbash" | "git-bash" => {
                     if let Some(path) = find_git_bash() {
@@ -51,8 +79,10 @@ pub fn detect_windows_shell() -> &'static WindowsShell {
                     );
                 }
                 "cmd" | "cmd.exe" => {
-                    tracing::info!("Windows shell (GROK_SHELL override): cmd.exe");
-                    return WindowsShell::Cmd;
+                    let path = where_executable("cmd.exe")
+                        .unwrap_or_else(|| WINDOWS_CMD_EXE.to_string());
+                    tracing::info!(shell = path, "Windows shell (GROK_SHELL override): cmd.exe");
+                    return WindowsShell::Cmd(path);
                 }
                 other => {
                     tracing::warn!(
@@ -67,24 +97,15 @@ pub fn detect_windows_shell() -> &'static WindowsShell {
         // PowerShell passes `/flag` arguments through unchanged, which is required for native Windows toolchains (MSBuild, cl.exe, dotnet)
 
         // pwsh (PowerShell 7+).
-        if let Ok(output) = {
-            let mut cmd = std::process::Command::new("where");
-            xai_tty_utils::detach_std_command(&mut cmd);
-            cmd.arg("pwsh.exe").stdin(std::process::Stdio::null());
-            cmd.output()
-        } {
-            if output.status.success() {
-                tracing::info!("Windows shell: pwsh");
-                return WindowsShell::Pwsh;
-            }
+        if let Some(path) = where_executable("pwsh.exe") {
+            tracing::info!(shell = path, "Windows shell: pwsh");
+            return WindowsShell::Pwsh(path);
         }
 
         // powershell.exe (Windows PowerShell 5.1).
-        if std::path::Path::new("C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe")
-            .exists()
-        {
-            tracing::info!("Windows shell: powershell.exe");
-            return WindowsShell::PowerShell;
+        if let Some(path) = powershell_executable() {
+            tracing::info!(shell = path, "Windows shell: powershell.exe");
+            return WindowsShell::PowerShell(path);
         }
 
         // Git Bash: available but not preferred (MSYS2 path translation breaks `/flag` arguments for native toolchains)
@@ -93,9 +114,31 @@ pub fn detect_windows_shell() -> &'static WindowsShell {
             return WindowsShell::GitBash(path);
         }
 
-        tracing::info!("Windows shell: powershell.exe (fallback)");
-        WindowsShell::PowerShell
+        let path = WINDOWS_POWERSHELL_EXE.to_string();
+        tracing::info!(shell = path, "Windows shell: powershell.exe (fallback)");
+        WindowsShell::PowerShell(path)
     })
+}
+
+#[cfg(not(unix))]
+fn where_executable(name: &str) -> Option<String> {
+    let mut cmd = std::process::Command::new("where");
+    xai_tty_utils::detach_std_command(&mut cmd);
+    cmd.arg(name).stdin(std::process::Stdio::null());
+    let output = cmd.output().ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    first_where_path(&String::from_utf8_lossy(&output.stdout))
+}
+
+#[cfg(not(unix))]
+fn powershell_executable() -> Option<String> {
+    let shipped = std::path::Path::new(WINDOWS_POWERSHELL_EXE);
+    if shipped.is_file() {
+        return Some(WINDOWS_POWERSHELL_EXE.to_string());
+    }
+    where_executable("powershell.exe")
 }
 
 /// Checks common install paths, then falls back to `where bash.exe` (filtering for Git paths to avoid WSL bash).
@@ -137,15 +180,23 @@ fn find_git_bash() -> Option<String> {
     None
 }
 
-#[cfg(not(unix))]
 impl WindowsShell {
     /// Short display name for user-facing contexts (e.g. "bash", "pwsh").
     pub fn name(&self) -> &'static str {
         match self {
             Self::GitBash(_) => "bash",
-            Self::Pwsh => "pwsh",
-            Self::PowerShell => "powershell",
-            Self::Cmd => "cmd.exe",
+            Self::Pwsh(_) => "pwsh",
+            Self::PowerShell(_) => "powershell",
+            Self::Cmd(_) => "cmd.exe",
+        }
+    }
+
+    /// Full path of the executable this shell starts.
+    pub fn program(&self) -> &str {
+        match self {
+            Self::GitBash(path) | Self::Pwsh(path) | Self::PowerShell(path) | Self::Cmd(path) => {
+                path
+            }
         }
     }
 
@@ -153,7 +204,7 @@ impl WindowsShell {
     /// True for pwsh (`&&` arrived in PS 7.0) and Git Bash; powershell.exe 5.1 has no `&&`.
     /// `cmd.exe` has `&&` but we use `;` there for uniformity with the `-Command` invocation style used elsewhere.
     pub fn supports_chain_operator(&self) -> bool {
-        matches!(self, Self::Pwsh | Self::GitBash(_))
+        matches!(self, Self::Pwsh(_) | Self::GitBash(_))
     }
 
     /// Whether `grep`, `head`, `tail`, `sed`, `awk`, `find` are usable from this shell.
@@ -167,9 +218,9 @@ impl WindowsShell {
     pub fn ampersand_semantics(&self) -> AmpersandSemantics {
         match self {
             Self::GitBash(_) => AmpersandSemantics::PosixBackground,
-            Self::Pwsh => AmpersandSemantics::PowerShellCore,
-            Self::PowerShell => AmpersandSemantics::WindowsPowerShell,
-            Self::Cmd => AmpersandSemantics::CmdSeparator,
+            Self::Pwsh(_) => AmpersandSemantics::PowerShellCore,
+            Self::PowerShell(_) => AmpersandSemantics::WindowsPowerShell,
+            Self::Cmd(_) => AmpersandSemantics::CmdSeparator,
         }
     }
 }
@@ -285,7 +336,6 @@ pub fn ampersand_semantics() -> AmpersandSemantics {
 }
 
 /// How to invoke a command in the detected Windows shell.
-#[cfg(not(unix))]
 pub struct ShellInvocation {
     pub program: String,
     pub args: Vec<String>,
@@ -300,7 +350,6 @@ pub fn shell_command_argv(command: &str) -> ShellInvocation {
 }
 
 /// Pure builder split out of `shell_command_argv` so tests can exercise every `WindowsShell` variant, not just the one installed on the test host.
-#[cfg(not(unix))]
 fn invocation_for(shell: &WindowsShell, command: &str) -> ShellInvocation {
     // Windows' legacy ANSI codepage (cp1252) makes locale-sensitive children mis-decode UTF-8 subprocess output
     // Applied before the per-request env, so an explicit caller value still overrides these defaults
@@ -320,8 +369,8 @@ fn invocation_for(shell: &WindowsShell, command: &str) -> ShellInvocation {
                 utf8_env[1],
             ],
         },
-        WindowsShell::Pwsh => ShellInvocation {
-            program: "pwsh".to_string(),
+        WindowsShell::Pwsh(path) => ShellInvocation {
+            program: path.clone(),
             args: vec![
                 "-NoProfile".to_string(),
                 "-NonInteractive".to_string(),
@@ -330,8 +379,8 @@ fn invocation_for(shell: &WindowsShell, command: &str) -> ShellInvocation {
             ],
             env: utf8_env.to_vec(),
         },
-        WindowsShell::PowerShell => ShellInvocation {
-            program: "powershell.exe".to_string(),
+        WindowsShell::PowerShell(path) => ShellInvocation {
+            program: path.clone(),
             args: vec![
                 "-NoProfile".to_string(),
                 "-NonInteractive".to_string(),
@@ -340,8 +389,8 @@ fn invocation_for(shell: &WindowsShell, command: &str) -> ShellInvocation {
             ],
             env: utf8_env.to_vec(),
         },
-        WindowsShell::Cmd => ShellInvocation {
-            program: "cmd".to_string(),
+        WindowsShell::Cmd(path) => ShellInvocation {
+            program: path.clone(),
             args: vec!["/C".to_string(), command.to_string()],
             env: utf8_env.to_vec(),
         },
@@ -520,6 +569,23 @@ mod tests {
         assert!(!is_executable(tmp.path()));
     }
 
+    #[test]
+    fn detected_windows_shells_start_from_their_full_path() {
+        let pwsh = r"C:\Program Files\PowerShell\7\pwsh.exe";
+        let powershell = WINDOWS_POWERSHELL_EXE;
+        let cmd = WINDOWS_CMD_EXE;
+        assert_eq!(
+            first_where_path("C:\\Tools\\pwsh.exe\r\nC:\\Other\\pwsh.exe\r\n"),
+            Some(r"C:\Tools\pwsh.exe".to_string())
+        );
+        assert_eq!(invocation_for(&WindowsShell::Pwsh(pwsh.into()), "echo hi").program, pwsh);
+        assert_eq!(
+            invocation_for(&WindowsShell::PowerShell(powershell.into()), "Get-Location").program,
+            powershell
+        );
+        assert_eq!(invocation_for(&WindowsShell::Cmd(cmd.into()), "dir").program, cmd);
+    }
+
     /// Only Git Bash bundles the Unix utilities; the PowerShell and cmd variants do not.
     #[cfg(not(unix))]
     #[test]
@@ -528,9 +594,9 @@ mod tests {
             WindowsShell::GitBash("C:\\Program Files\\Git\\bin\\bash.exe".into())
                 .has_unix_utilities()
         );
-        assert!(!WindowsShell::Pwsh.has_unix_utilities());
-        assert!(!WindowsShell::PowerShell.has_unix_utilities());
-        assert!(!WindowsShell::Cmd.has_unix_utilities());
+        assert!(!WindowsShell::Pwsh(r"C:\Program Files\PowerShell\7\pwsh.exe".into()).has_unix_utilities());
+        assert!(!WindowsShell::PowerShell(WINDOWS_POWERSHELL_EXE.into()).has_unix_utilities());
+        assert!(!WindowsShell::Cmd(WINDOWS_CMD_EXE.into()).has_unix_utilities());
     }
 
     /// Git Bash backgrounds with a bare `&`; PowerShell uses `&` as the call operator; `cmd.exe` uses it as a sequential separator.
@@ -543,15 +609,15 @@ mod tests {
             AmpersandSemantics::PosixBackground
         );
         assert_eq!(
-            WindowsShell::Pwsh.ampersand_semantics(),
+            WindowsShell::Pwsh(r"C:\Program Files\PowerShell\7\pwsh.exe".into()).ampersand_semantics(),
             AmpersandSemantics::PowerShellCore
         );
         assert_eq!(
-            WindowsShell::PowerShell.ampersand_semantics(),
+            WindowsShell::PowerShell(WINDOWS_POWERSHELL_EXE.into()).ampersand_semantics(),
             AmpersandSemantics::WindowsPowerShell
         );
         assert_eq!(
-            WindowsShell::Cmd.ampersand_semantics(),
+            WindowsShell::Cmd(WINDOWS_CMD_EXE.into()).ampersand_semantics(),
             AmpersandSemantics::CmdSeparator
         );
     }
@@ -563,9 +629,9 @@ mod tests {
     fn invocation_for_sets_utf8_env_on_every_variant() {
         let variants = [
             WindowsShell::GitBash("C:\\Program Files\\Git\\bin\\bash.exe".into()),
-            WindowsShell::Pwsh,
-            WindowsShell::PowerShell,
-            WindowsShell::Cmd,
+            WindowsShell::Pwsh(r"C:\Program Files\PowerShell\7\pwsh.exe".into()),
+            WindowsShell::PowerShell(WINDOWS_POWERSHELL_EXE.into()),
+            WindowsShell::Cmd(WINDOWS_CMD_EXE.into()),
         ];
         for shell in &variants {
             let inv = invocation_for(shell, "echo hi");

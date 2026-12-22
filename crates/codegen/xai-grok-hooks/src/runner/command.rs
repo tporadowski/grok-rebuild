@@ -586,11 +586,11 @@ fn rewrite_hook_command_for_windows_shell<'a>(
 ) -> Cow<'a, str> {
     use xai_grok_config::shell::{WindowsShell, detect_windows_shell};
     match detect_windows_shell() {
-        WindowsShell::Pwsh | WindowsShell::PowerShell => {
+        WindowsShell::Pwsh(_) | WindowsShell::PowerShell(_) => {
             rewrite_posix_env_refs_for_powershell(command, extra_env)
         }
         WindowsShell::GitBash(_) => Cow::Borrowed(command),
-        WindowsShell::Cmd => {
+        WindowsShell::Cmd(_) => {
             if command.contains('$') {
                 tracing::warn!(
                     "hook command uses $VAR but the Windows shell is cmd, which expands %VAR%"
