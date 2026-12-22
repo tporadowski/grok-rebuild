@@ -1858,6 +1858,19 @@ fn permission_mode_toast_returns_brand_consistent_strings() {
         permission_mode_toast(PermissionModeKind::AlwaysApprove),
         "\u{26A0} Always-approve ON: all tool actions auto-run",
     );
+    for kind in [
+        PermissionModeKind::Default,
+        PermissionModeKind::Ask,
+        PermissionModeKind::Auto,
+        PermissionModeKind::AlwaysApprove,
+    ] {
+        let durable = permission_mode_toast(kind);
+        let session = session_only_permission_mode_toast(kind);
+        assert!(
+            session.chars().count() < durable.chars().count(),
+            "a mode kept for this session uses the shorter toast: {session:?} vs {durable:?}"
+        );
+    }
 }
 
 /// Normal to Plan: cycle_mode requests plan_mode_pending but does NOT touch YOLO state.

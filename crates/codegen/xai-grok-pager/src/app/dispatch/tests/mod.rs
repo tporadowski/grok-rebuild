@@ -46,7 +46,7 @@ use super::dashboard::{
 };
 use super::modes::{
     YOLO_ON_UNDER_PLAN_TOAST, active_agent_plan_nudge_state, dispatch_cycle_mode_and_sync,
-    downgrade_displayed_auto_if_gated, permission_mode_toast,
+    downgrade_displayed_auto_if_gated, permission_mode_toast, session_only_permission_mode_toast,
 };
 use super::permissions::drain_permission_queue;
 use super::turn::finish_turn_view;

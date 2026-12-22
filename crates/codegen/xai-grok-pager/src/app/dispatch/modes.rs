@@ -406,6 +406,12 @@ pub(super) fn set_yolo_mode(app: &mut AppView, new: bool) -> Vec<Effect> {
     // "All tool actions auto-run" would overpromise while the shell rejects non-plan-file edits
     if new && effective_plan {
         app.show_toast(YOLO_ON_UNDER_PLAN_TOAST);
+    } else if permission_mode_is_session_only() {
+        app.show_toast(session_only_permission_mode_toast(if new {
+            crate::app::actions::PermissionModeKind::AlwaysApprove
+        } else {
+            crate::app::actions::PermissionModeKind::Ask
+        }));
     } else {
         app.show_toast(&yolo_toast(new));
     }
@@ -490,6 +496,8 @@ pub(super) fn set_permission_mode(
     // Toast on every save (plan-aware for AlwaysApprove, mirroring `set_yolo_mode`; the plan edit gate stays binding under yolo)
     if kind.is_always_approve() && effective_plan {
         app.show_toast(YOLO_ON_UNDER_PLAN_TOAST);
+    } else if permission_mode_is_session_only() {
+        app.show_toast(session_only_permission_mode_toast(kind));
     } else {
         app.show_toast(&permission_mode_toast(kind));
     }
@@ -562,6 +570,24 @@ pub(super) fn permission_mode_toast(kind: crate::app::actions::PermissionModeKin
         PermissionModeKind::Auto => "\u{2713} Permission mode: Auto-review".to_string(),
         PermissionModeKind::Ask => "\u{2713} Permission mode: Ask".to_string(),
         PermissionModeKind::Default => "\u{2713} Permission mode: Default".to_string(),
+    }
+}
+
+/// The sandbox cannot write the user config, so the mode stays on this session.
+fn permission_mode_is_session_only() -> bool {
+    xai_grok_sandbox::requested_profile_blocks_user_config_write()
+}
+
+/// Shorter than [`permission_mode_toast`]: the mode name, without the saved-setting sentence.
+pub(super) fn session_only_permission_mode_toast(
+    kind: crate::app::actions::PermissionModeKind,
+) -> &'static str {
+    use crate::app::actions::PermissionModeKind;
+    match kind {
+        PermissionModeKind::AlwaysApprove => "\u{26A0} Always-approve ON",
+        PermissionModeKind::Auto => "\u{2713} Auto-review",
+        PermissionModeKind::Ask => "\u{2713} Ask",
+        PermissionModeKind::Default => "\u{2713} Default",
     }
 }
 
