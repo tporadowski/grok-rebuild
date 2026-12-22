@@ -84,6 +84,9 @@ pub fn scan_marketplace(root: &Path) -> MarketplaceScan {
                     continue;
                 }
                 let mut discovered = scan_single_plugin(&plugin_dir, rel_path.as_str());
+                if rel_path.as_str() == "." && !plugin_manifest_present(&plugin_dir) {
+                    discovered.name = entry.name.clone();
+                }
                 // Enrich from index metadata.
                 if discovered.description.is_none() {
                     discovered.description = entry.description.clone();
@@ -150,6 +153,13 @@ fn scan_filesystem(root: &Path) -> Vec<MarketplaceEntry> {
         plugins.push(scan_single_plugin(&path, &rel_path));
     }
     plugins
+}
+
+fn plugin_manifest_present(plugin_dir: &Path) -> bool {
+    matches!(
+        xai_grok_agent::plugins::manifest::load_manifest(plugin_dir),
+        Ok(xai_grok_agent::plugins::manifest::ManifestLoadResult::Found(_))
+    )
 }
 
 fn scan_single_plugin(plugin_dir: &Path, relative_path: &str) -> MarketplaceEntry {
@@ -491,6 +501,28 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let plugins = scan_marketplace(dir.path()).entries;
         assert!(plugins.is_empty());
+    }
+
+    #[test]
+    fn a_root_entry_without_a_manifest_uses_the_marketplace_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let skills = dir.path().join("skills").join("ship");
+        std::fs::create_dir_all(&skills).unwrap();
+        std::fs::write(skills.join("SKILL.md"), "# ship\n").unwrap();
+        write_grok_file(
+            dir.path(),
+            "marketplace.json",
+            r#"{
+                "name": "acme-market",
+                "plugins": [
+                    { "name": "acme-market", "source": "." }
+                ]
+            }"#,
+        );
+        let plugins = scan_marketplace(dir.path()).entries;
+        assert_eq!(plugins.len(), 1);
+        assert_eq!(nth(&plugins, 0).name, "acme-market");
+        assert_eq!(nth(&plugins, 0).relative_path, ".");
     }
 
     #[test]

@@ -287,7 +287,14 @@ pub fn update_from_marketplace_entry_transactional(
         return Err(e);
     }
 
-    let plugins = match discover_plugins_in_dir(&staging_path, remote_subdir.as_deref()) {
+    let root_name = (entry.relative_path == "."
+        || (entry.remote_url.is_some() && remote_subdir.is_none()))
+    .then_some(entry.name.as_str());
+    let plugins = match discover_plugins_in_dir(
+        &staging_path,
+        remote_subdir.as_deref(),
+        root_name,
+    ) {
         Ok(plugins) if !plugins.is_empty() => plugins,
         Ok(_) => {
             let _ = remove_path_if_exists(&staging_path);
@@ -584,6 +591,7 @@ struct StagedPlugin {
 fn discover_plugins_in_dir(
     root: &Path,
     subdir: Option<&str>,
+    root_name: Option<&str>,
 ) -> Result<Vec<StagedPlugin>, InstallError> {
     let scan_root = match subdir {
         Some(s) => {
@@ -613,7 +621,8 @@ fn discover_plugins_in_dir(
         None => root.to_path_buf(),
     };
 
-    if let Some(plugin) = try_load_plugin(&scan_root, subdir) {
+    let root_name = root_name.filter(|_| subdir.is_none());
+    if let Some(plugin) = try_load_plugin(&scan_root, subdir, root_name) {
         return Ok(vec![plugin]);
     }
 
@@ -627,7 +636,7 @@ fn discover_plugins_in_dir(
                     Some(s) => Some(format!("{s}/{entry_name}")),
                     None => Some(entry_name),
                 };
-                if let Some(plugin) = try_load_plugin(&entry_path, sub.as_deref()) {
+                if let Some(plugin) = try_load_plugin(&entry_path, sub.as_deref(), None) {
                     plugins.push(plugin);
                 }
             }
@@ -637,7 +646,11 @@ fn discover_plugins_in_dir(
     Ok(plugins)
 }
 
-fn try_load_plugin(dir: &Path, subdir: Option<&str>) -> Option<StagedPlugin> {
+fn try_load_plugin(
+    dir: &Path,
+    subdir: Option<&str>,
+    fallback_name: Option<&str>,
+) -> Option<StagedPlugin> {
     match load_manifest(dir) {
         Ok(ManifestLoadResult::Found(manifest)) => {
             return Some(StagedPlugin {
@@ -656,7 +669,11 @@ fn try_load_plugin(dir: &Path, subdir: Option<&str>) -> Option<StagedPlugin> {
     let has_hooks = dir.join("hooks").join("hooks.json").is_file();
 
     if has_skills || has_agents || has_mcp || has_hooks {
-        let name = name_from_dirname(dir)?;
+        let name = fallback_name
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .map(str::to_string)
+            .or_else(|| name_from_dirname(dir))?;
         Some(StagedPlugin {
             name,
             subdir: subdir.map(|s| s.to_string()),
@@ -1531,7 +1548,7 @@ mod tests {
     fn discover_plugins_in_dir_rejects_escaping_subdir() {
         let dir = tempfile::tempdir().unwrap();
         for bad in ["../escape", "/etc"] {
-            match discover_plugins_in_dir(dir.path(), Some(bad)) {
+            match discover_plugins_in_dir(dir.path(), Some(bad), None) {
                 Err(InstallError::InstallFailed { detail }) => {
                     assert!(detail.contains("escapes"), "got detail: {detail}");
                 }
@@ -1539,6 +1556,22 @@ mod tests {
                 Ok(_) => panic!("expected escapes error for subdir {bad:?}, got Ok"),
             }
         }
+    }
+
+    #[test]
+    fn a_root_plugin_without_a_manifest_installs_under_the_marketplace_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let skills = dir.path().join("skills").join("ship");
+        std::fs::create_dir_all(&skills).unwrap();
+        std::fs::write(skills.join("SKILL.md"), "# ship\n").unwrap();
+        let found = discover_plugins_in_dir(dir.path(), None, Some("acme-market")).unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found.first().map(|plugin| plugin.name.as_str()), Some("acme-market"));
+        let named_from_dir = discover_plugins_in_dir(dir.path(), None, None).unwrap();
+        assert_eq!(
+            named_from_dir.first().map(|plugin| plugin.name.as_str()),
+            name_from_dirname(dir.path()).as_deref()
+        );
     }
 
     #[test]
