@@ -18,7 +18,7 @@ use common::{FakeBinGuard, reset_home, set_test_version, test_home};
 use xai_grok_update::UpdateConfig;
 use xai_grok_update::auto_update::{
     CliUpdateTrigger, check_update_status, install_npm_for_test, print_update_status,
-    run_install_script,
+    run_install_script, run_update,
 };
 use xai_grok_update::version::{
     fetch_gh_release_version, fetch_npm_tag_for_test, fetch_npm_version_for_test,
@@ -26,6 +26,19 @@ use xai_grok_update::version::{
 
 /// Official 1.0.97 text when `npm` is not on `PATH`.
 const NPM_MISSING: &str = "npm was not found on your PATH. Grok CLI was installed with npm, so npm is needed to update it. Install Node.js, or open a shell where npm works, then run `grok update` again.";
+
+/// Next step `grok update` prints when the registry rejects npm credentials.
+const NPM_CREDENTIALS_NEXT: &str = "The npm registry rejected these credentials. Run `npm login`, or set `NPM_TOKEN` to a token that registry accepts, then run `grok update` again.";
+
+fn assert_credential_next_step(msg: &str) {
+    assert!(
+        msg.contains(NPM_CREDENTIALS_NEXT),
+        "missing next step: {msg}"
+    );
+    assert!(msg.contains("npm login"), "msg: {msg}");
+    assert!(msg.contains("NPM_TOKEN"), "msg: {msg}");
+    assert!(msg.contains("`grok update`"), "msg: {msg}");
+}
 
 /// `PATH` with no `npm`. Restores the previous value on drop.
 struct EmptyPath {
@@ -303,6 +316,157 @@ async fn install_npm_returns_err_on_npm_failure() {
     let err = install_npm_for_test(Some("0.1.181"), "stable", None).unwrap_err();
     let msg = format!("{err:#}");
     assert!(msg.contains("npm install failed"), "msg: {msg}");
+}
+
+fn npm_update_config() -> UpdateConfig {
+    UpdateConfig {
+        proxy_base_url: "http://test.invalid/v1".to_string(),
+        auth_scope: "test".to_string(),
+        deployment_key: None,
+        alpha_test_key: None,
+        channel: "stable".to_string(),
+        npm_registry: None,
+    }
+}
+
+/// `grok update` and `grok update --check` name `npm login` and `NPM_TOKEN` when the
+/// registry rejects the login. `grok update --version` hits that rejection on
+/// `npm install` instead of `npm view`.
+#[tokio::test]
+#[serial]
+async fn grok_update_names_the_next_step_when_npm_rejects_credentials() {
+    let _ = test_home();
+    reset_home();
+    set_test_version("1.0.106");
+    // SAFETY: this file is #[serial], and reset_home clears GROK_INSTALLER.
+    unsafe { std::env::set_var("GROK_INSTALLER", "npm") };
+    let g = FakeBinGuard::install_npm();
+    g.set_exit_code(1);
+    g.set_stderr(
+        "npm error code E401\n\
+         npm error 401 Unauthorized - GET https://registry.npmjs.org/@xai-official%2fgrok\n\
+         npm error 401 Incorrect or missing password.",
+    );
+
+    let view_err = fetch_npm_tag_for_test("latest", None).await.unwrap_err();
+    let view_msg = format!("{view_err:#}");
+    assert!(
+        view_msg.contains("npm view @latest failed"),
+        "msg: {view_msg}"
+    );
+    assert!(view_msg.contains("E401"), "msg: {view_msg}");
+    assert!(view_msg.contains("401 Unauthorized"), "msg: {view_msg}");
+    assert_credential_next_step(&view_msg);
+
+    let mut cfg = npm_update_config();
+    let status = check_update_status(&cfg).await;
+    let check_err = status
+        .error
+        .as_deref()
+        .expect("check stores the npm view failure");
+    assert!(check_err.contains("E401"), "{check_err}");
+    assert_credential_next_step(check_err);
+    let json = serde_json::to_value(&status).unwrap();
+    let json_err = json["error"]
+        .as_str()
+        .expect("json error is the same sentence");
+    assert_credential_next_step(json_err);
+    print_update_status(&status, false).unwrap();
+
+    let update_err = run_update(
+        false,
+        None,
+        None,
+        &mut cfg,
+        CliUpdateTrigger::UserCommand,
+    )
+    .await
+    .unwrap_err();
+    let update_msg = format!("{update_err:#}");
+    assert!(update_msg.contains("E401"), "{update_msg}");
+    assert!(
+        update_msg.contains("npm view @latest failed"),
+        "{update_msg}"
+    );
+    assert_credential_next_step(&update_msg);
+
+    // The phrase alone, with no E401 code, is still a rejected login.
+    g.set_stderr(
+        "npm ERR! 401 Unauthorized - GET https://registry.npmjs.org/@xai-official%2fgrok\n",
+    );
+    let phrase_err = fetch_npm_tag_for_test("latest", None).await.unwrap_err();
+    let phrase_msg = format!("{phrase_err:#}");
+    assert!(phrase_msg.contains("401 Unauthorized"), "{phrase_msg}");
+    assert!(!phrase_msg.contains("E401"), "{phrase_msg}");
+    assert_credential_next_step(&phrase_msg);
+
+    // `grok update --version` skips the view and installs. A rejected install names the same step.
+    g.set_stderr(
+        "npm error code ENEEDAUTH\n\
+         npm error need auth This command requires you to be logged in.\n\
+         npm error need auth You can use `npm login` to log in",
+    );
+    let install_err = run_install_script(
+        "npm",
+        Some("1.0.107"),
+        &cfg,
+        CliUpdateTrigger::UserCommand,
+    )
+    .await
+    .unwrap_err();
+    let install_msg = format!("{install_err:#}");
+    assert!(
+        install_msg.contains("Auto-update failed"),
+        "{install_msg}"
+    );
+    assert!(
+        install_msg.contains("npm install failed"),
+        "{install_msg}"
+    );
+    assert!(install_msg.contains("ENEEDAUTH"), "{install_msg}");
+    assert!(install_msg.contains("need auth"), "{install_msg}");
+    assert_credential_next_step(&install_msg);
+    assert!(
+        install_msg.contains("Please reinstall via npm"),
+        "{install_msg}"
+    );
+}
+
+/// A corporate mirror's E403 is not a rejected login. The raw npm text stays, with no login step.
+#[tokio::test]
+#[serial]
+async fn npm_security_policy_403_is_not_a_rejected_login() {
+    let g = FakeBinGuard::install_npm();
+    g.set_exit_code(1);
+    g.set_stderr(
+        "npm error code E403\n\
+         npm error 403 403 Forbidden - GET https://registry-mirror.example.invalid/@xai-official%2fgrok\n\
+         npm error 403 a package version that is forbidden by your security policy",
+    );
+
+    let view_err = fetch_npm_tag_for_test("latest", None).await.unwrap_err();
+    let view_msg = format!("{view_err:#}");
+    assert!(view_msg.contains("npm view"), "{view_msg}");
+    assert!(view_msg.contains("E403"), "{view_msg}");
+    assert!(view_msg.contains("security policy"), "{view_msg}");
+    assert!(
+        !view_msg.contains("npm login"),
+        "a 403 must not become a login step: {view_msg}"
+    );
+    assert!(!view_msg.contains("NPM_TOKEN"), "{view_msg}");
+
+    let install_err = install_npm_for_test(Some("1.0.107"), "stable", None).unwrap_err();
+    let install_msg = format!("{install_err:#}");
+    assert!(
+        install_msg.contains("npm install failed"),
+        "{install_msg}"
+    );
+    assert!(
+        install_msg.contains("Please try again"),
+        "{install_msg}"
+    );
+    assert!(!install_msg.contains("npm login"), "{install_msg}");
+    assert!(!install_msg.contains("NPM_TOKEN"), "{install_msg}");
 }
 
 #[tokio::test]

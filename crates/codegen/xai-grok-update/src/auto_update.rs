@@ -2828,10 +2828,10 @@ fn install_npm(target: Option<&str>, channel: &str, npm_registry: Option<&str>) 
 
     cmd.stdin(Stdio::null())
         .stdout(Stdio::null())
-        // inherit, not piped; same rationale as run_update_subcommand
-        .stderr(Stdio::inherit());
+        // Piped and read by `output()`. `status()` would deadlock once stderr fills the pipe.
+        .stderr(Stdio::piped());
     xai_grok_tools::util::detach_std_command(&mut cmd);
-    let status = cmd.status();
+    let output = cmd.output();
 
     if let Some(path) = temp_npmrc
         && let Err(e) = std::fs::remove_file(&path)
@@ -2840,10 +2840,24 @@ fn install_npm(target: Option<&str>, channel: &str, npm_registry: Option<&str>) 
     }
 
     pb.finish_and_clear();
-    let status = status.map_err(crate::version::explain_npm_spawn)?;
+    let output = output.map_err(crate::version::explain_npm_spawn)?;
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let detail = stderr.trim();
 
-    if !status.success() {
+    if !output.status.success() {
+        if crate::version::npm_credentials_rejected(detail) {
+            return Err(crate::version::explain_npm_failure(
+                "npm install failed",
+                detail,
+            ));
+        }
+        if !detail.is_empty() {
+            eprintln!("{detail}");
+        }
         anyhow::bail!("npm install failed. Please try again.");
+    }
+    if !detail.is_empty() {
+        eprintln!("{detail}");
     }
     eprintln!();
     Ok(())

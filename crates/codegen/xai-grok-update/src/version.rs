@@ -15,12 +15,36 @@ const NPM_PACKAGE: &str = "@xai-official/grok";
 /// What `grok update` says when an npm install cannot find `npm` on `PATH`.
 pub(crate) const NPM_NOT_ON_PATH: &str = "npm was not found on your PATH. Grok CLI was installed with npm, so npm is needed to update it. Install Node.js, or open a shell where npm works, then run `grok update` again.";
 
+/// What `grok update` says when the npm registry rejects the credentials it was given.
+pub(crate) const NPM_CREDENTIALS_REJECTED: &str = "The npm registry rejected these credentials. Run `npm login`, or set `NPM_TOKEN` to a token that registry accepts, then run `grok update` again.";
+
 /// A missing `npm` binary is NotFound. Other spawn errors stay unchanged.
 pub(crate) fn explain_npm_spawn(err: std::io::Error) -> anyhow::Error {
     if err.kind() == std::io::ErrorKind::NotFound {
         anyhow::anyhow!(NPM_NOT_ON_PATH)
     } else {
         anyhow::Error::from(err)
+    }
+}
+
+/// True when npm's own text says the registry refused the login.
+/// A corporate mirror's E403 security-policy block is not a rejected login.
+pub(crate) fn npm_credentials_rejected(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    lower.contains("e401")
+        || lower.contains("eneedauth")
+        || lower.contains("401 unauthorized")
+        || lower.contains("need auth")
+}
+
+/// `prefix` is `npm view @latest failed` or `npm install failed`. The npm text stays in front.
+/// A rejected login adds the next step. Every other failure stays the npm text alone.
+pub(crate) fn explain_npm_failure(prefix: &str, stderr: &str) -> anyhow::Error {
+    let detail = stderr.trim();
+    if npm_credentials_rejected(detail) {
+        anyhow::anyhow!("{prefix}: {detail}\n{NPM_CREDENTIALS_REJECTED}")
+    } else {
+        anyhow::anyhow!("{prefix}: {detail}")
     }
 }
 
@@ -209,7 +233,10 @@ async fn fetch_npm_tag(tag: &str, npm_registry: Option<&str>) -> Result<String> 
 
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
-        anyhow::bail!("npm view @{} failed: {}", tag, stderr.trim());
+        return Err(explain_npm_failure(
+            &format!("npm view @{tag} failed"),
+            &stderr,
+        ));
     }
 
     let stdout = String::from_utf8(output.stdout)?;
