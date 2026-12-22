@@ -145,8 +145,8 @@ impl ConfigReloader {
                 match result {
                     Ok(Err(e)) => {
                         error!(error = %e, "auth hot-reload failed, keeping previous credentials");
-                        // Whole-file deletion (NotFound) and corrupt JSON land here
-                        // The resulting memory/disk divergence must be visible in unified.jsonl
+                        // Corrupt JSON, and a missing file that was never a held login, land here.
+                        // Logout deletes the file; that case sends AuthCleared from `reload_auth`.
                         let path = self.grok_home.join("auth.json");
                         xai_grok_telemetry::unified_log::error(
                             "auth reload: auth.json unreadable, keeping previous credentials",
@@ -226,7 +226,26 @@ impl ConfigReloader {
 
     pub(crate) fn reload_auth(&mut self) -> anyhow::Result<()> {
         let auth_path = self.grok_home.join("auth.json");
-        let store = read_auth_json(&auth_path)?;
+        let store = match read_auth_json(&auth_path) {
+            Ok(store) => store,
+            // `grok logout` in another terminal deletes the file once the last scope is gone.
+            // A process that already held that login must drop it. A missing file with no
+            // prior key stays an error, and corrupt JSON still keeps the in-memory login.
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound && self.last_auth_key_hash != 0 => {
+                self.last_auth_key_hash = 0;
+                let _ = self.config_update_tx.send(ConfigUpdate::AuthCleared);
+                info!("auth.json removed after a held login, sent clear to agent");
+                xai_grok_telemetry::unified_log::warn(
+                    "auth reload: auth.json removed, sending AuthCleared",
+                    None,
+                    Some(serde_json::json!({
+                        "scope": &self.auth_scope,
+                    })),
+                );
+                return Ok(());
+            }
+            Err(e) => return Err(e.into()),
+        };
 
         match xai_grok_login::lookup_auth(&store, &self.auth_scope) {
             Some(auth) => {
@@ -248,8 +267,8 @@ impl ConfigReloader {
                     self.last_auth_key_hash = 0;
                     let _ = self.config_update_tx.send(ConfigUpdate::AuthCleared);
                     info!("auth scope removed from auth.json, sent clear to agent");
-                    // AuthCleared makes the agent drop in-memory credentials
-                    // Record what the reloader saw so "entry removed" is distinguishable from "file deleted" (the Err path)
+                    // AuthCleared makes the agent drop in-memory credentials.
+                    // A readable file that no longer has this scope left other logins in place.
                     xai_grok_telemetry::unified_log::warn(
                         "auth reload: scope entry gone, sending AuthCleared",
                         None,
@@ -631,6 +650,35 @@ mod tests {
             rx.try_recv().is_err(),
             "should not send update on missing file"
         );
+    }
+
+    /// Logout in another terminal deletes `auth.json`. A process that already held the login
+    /// drops it. A second read of the still-missing file does not clear again.
+    #[tokio::test]
+    async fn reloader_clears_held_login_when_auth_file_is_removed() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let empty_config = toml::Value::Table(toml::map::Map::new());
+        let mut reloader = ConfigReloader::new(
+            tmp.path().to_path_buf(),
+            hash_auth_key("had-a-key"),
+            empty_config,
+            "https://test.example.com".to_string(),
+            None,
+            tx,
+            None,
+        );
+
+        reloader.reload_auth().unwrap();
+        let update = rx.try_recv().expect("should send AuthCleared");
+        assert!(matches!(update, ConfigUpdate::AuthCleared));
+
+        let result = reloader.reload_auth();
+        assert!(
+            result.is_err(),
+            "still-missing file is an error once cleared"
+        );
+        assert!(rx.try_recv().is_err(), "a second miss must not clear again");
     }
 
     /// `ModelsCacheChanged` is a pure pass-through: the reloader has no toml diff for it.

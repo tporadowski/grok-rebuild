@@ -108,6 +108,11 @@ const RELOAD_RETRY_TRIES: usize = 3;
 /// Short enough to keep the (sync) caller responsive, long enough to outlast a wake-time FS settle.
 /// Only paid on the disk-anomaly branch, never on a healthy read.
 const RELOAD_RETRY_BACKOFF: StdDuration = StdDuration::from_millis(50);
+/// A backward wall step larger than this, measured since the mint observation, means the
+/// clock was corrected after `expires_at` and `create_time` were stamped. The held login
+/// is then treated as expired so it is not served. A smaller step stays inside the
+/// fresh-mint window. A step forward is not a correction here.
+const CLOCK_CORRECTION_BACK: StdDuration = StdDuration::from_secs(120);
 /// First time this process installed an issuance (`key` + `create_time`), on both clocks.
 /// A later write of that same issuance does not move it. Clearing `inner` clears it.
 struct MintObservation {
@@ -823,6 +828,25 @@ impl AuthManager {
         );
         Some(auth)
     }
+    /// `true` when the wall clock stepped backward by more than [`CLOCK_CORRECTION_BACK`]
+    /// since this process first observed `auth`. Suspend and a jump ahead both make wall
+    /// elapsed longer than monotonic elapsed, so they do not match.
+    fn clock_stepped_back_since_mint(&self, auth: &GrokAuth) -> bool {
+        let slot = self.mint_observation.lock();
+        let Some(obs) = slot.as_ref() else {
+            return false;
+        };
+        if obs.key != auth.key || obs.create_time != auth.create_time {
+            return false;
+        }
+        let now = DualClock::now();
+        let awake = now.mono.saturating_duration_since(obs.clock.mono);
+        let backward = match now.wall.duration_since(obs.clock.wall) {
+            Ok(wall_elapsed) => awake.saturating_sub(wall_elapsed),
+            Err(err) => err.duration().saturating_add(awake),
+        };
+        backward > CLOCK_CORRECTION_BACK
+    }
     /// Closure-scoped read counterpart to [`Self::with_inner_write`].
     #[inline]
     pub(crate) fn with_inner_read<R>(&self, f: impl FnOnce(Option<&GrokAuth>) -> R) -> R {
@@ -962,6 +986,11 @@ impl AuthManager {
         expires_at.signed_duration_since(Utc::now()).to_std().ok()
     }
     fn token_expired_with_buffer(&self, auth: &GrokAuth, buffer: Duration) -> bool {
+        // A corrected clock leaves `expires_at` in the future of the new time. Serving that
+        // stamp would keep the login that was minted under the old clock.
+        if self.clock_stepped_back_since_mint(auth) {
+            return true;
+        }
         if auth.expires_at.is_some() {
             return is_expired_with_buffer(auth, buffer);
         }
@@ -1810,6 +1839,25 @@ impl AuthManager {
             };
         }
     }
+    /// Test-only: move this issuance's mint observation so the wall clock reads `wall_behind` earlier than the stamp.
+    /// `mono_age` is how long ago the stamp reads on the monotonic clock.
+    #[cfg(test)]
+    pub(crate) fn rewind_mint_observation_clock_back_for_test(
+        &self,
+        mono_age: StdDuration,
+        wall_behind: StdDuration,
+    ) {
+        let mut slot = self.mint_observation.lock();
+        let Some(obs) = slot.as_mut() else {
+            return;
+        };
+        let now_mono = std::time::Instant::now();
+        let now_wall = std::time::SystemTime::now();
+        obs.clock = DualClock {
+            mono: now_mono.checked_sub(mono_age).unwrap_or(now_mono),
+            wall: now_wall.checked_add(wall_behind).unwrap_or(now_wall),
+        };
+    }
     /// Test-only: move this issuance's mint observation so wall time is `wall_ahead` past monotonic time.
     /// `mono_age` is how long ago the stamp reads on the monotonic clock. Production measurement is unchanged.
     #[cfg(test)]
@@ -2079,6 +2127,14 @@ pub const PROACTIVE_MIN_SLEEP: StdDuration = StdDuration::from_secs(1);
 /// Compute the sleep duration for the next iteration of the proactive refresh loop.
 /// Pulled out of `start_proactive_refresh` so the gate chain is testable in isolation and the spawned async block stays small.
 pub fn compute_proactive_sleep(this: &AuthManager) -> StdDuration {
+    if this
+        .inner
+        .read()
+        .as_ref()
+        .is_some_and(|auth| this.clock_stepped_back_since_mint(auth))
+    {
+        return PROACTIVE_MIN_SLEEP;
+    }
     if this.permanent_failure().is_some() {
         return BACKOFF_INTERVAL
             + StdDuration::from_secs(rand::random_range(0..JITTER_RANGE_SECS) as u64);

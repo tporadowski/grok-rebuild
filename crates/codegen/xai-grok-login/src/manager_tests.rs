@@ -3794,6 +3794,72 @@ fn force_reload_drops_creds_on_entry_missing() {
         "scope absent on a readable auth.json is a real logout -> drop",
     );
 }
+fn held_login() -> GrokAuth {
+    GrokAuth {
+        key: "held-login".into(),
+        auth_mode: AuthMode::Oidc,
+        refresh_token: Some("rt".into()),
+        expires_at: Some(Utc::now() + Duration::hours(1)),
+        create_time: Utc::now(),
+        ..GrokAuth::test_default()
+    }
+}
+/// The access token's expiry was stamped before the clock stepped back, so it still reads as
+/// an hour from that old clock. The held login is not served, and the next `auth()` mints a new one.
+#[tokio::test]
+async fn held_login_is_not_served_after_the_clock_steps_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let mgr = Arc::new(AuthManager::new(dir.path(), GrokComConfig::default()));
+    let held = held_login();
+    let mut store = AuthStore::new();
+    store.insert(mgr.grok_com_config().auth_scope(), held.clone());
+    write_auth_json(&dir.path().join("auth.json"), &store).unwrap();
+    mgr.hot_swap(held);
+    assert_eq!(mgr.current().unwrap().key, "held-login");
+    mgr.rewind_mint_observation_clock_back_for_test(
+        StdDuration::from_secs(10),
+        StdDuration::from_secs(3600),
+    );
+    assert!(
+        mgr.current().is_none(),
+        "a corrected clock must not keep serving the login stamped under the old clock"
+    );
+    assert_eq!(
+        compute_proactive_sleep(&mgr),
+        PROACTIVE_MIN_SLEEP,
+        "proactive refresh must not wait out the pre-correction expiry"
+    );
+    let calls = Arc::new(AtomicU32::new(0));
+    mgr.set_refresher(Arc::new(CountingRefresher {
+        call_count: calls.clone(),
+        delay: StdDuration::ZERO,
+    }));
+    let auth = mgr.auth().await.expect("refresh replaces the held login");
+    assert_eq!(auth.key, "fresh-token");
+    assert_ne!(auth.key, "held-login");
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+}
+/// A jump ahead is the fresh-mint case: the same stamp stays servable.
+#[test]
+fn held_login_stays_when_the_clock_jumped_ahead() {
+    let dir = tempfile::tempdir().unwrap();
+    let mgr = Arc::new(AuthManager::new(dir.path(), GrokComConfig::default()));
+    mgr.hot_swap(held_login());
+    mgr.rewind_mint_observation_for_test(StdDuration::from_secs(10), StdDuration::from_secs(3600));
+    assert_eq!(mgr.current().unwrap().key, "held-login");
+}
+/// A backward step inside the fresh-mint window is skew, not a clock correction.
+#[test]
+fn small_clock_step_back_keeps_the_held_login() {
+    let dir = tempfile::tempdir().unwrap();
+    let mgr = Arc::new(AuthManager::new(dir.path(), GrokComConfig::default()));
+    mgr.hot_swap(held_login());
+    mgr.rewind_mint_observation_clock_back_for_test(
+        StdDuration::from_secs(1),
+        StdDuration::from_secs(30),
+    );
+    assert_eq!(mgr.current().unwrap().key, "held-login");
+}
 /// When disk holds a fresh token for our scope, the reload adopts it on the first read (no retry); the healthy path is unchanged.
 #[test]
 fn force_reload_adopts_fresh_disk_token() {
