@@ -175,6 +175,55 @@ pub fn unwritable_session_folder_warning(
     ))
 }
 
+/// `strict` and `minimal` do not grant a default read of the filesystem.
+/// A custom CA file named by the environment has to be listed or the process cannot open it.
+fn profile_reads_custom_ca_files(profile_name: &str) -> bool {
+    profile_name == "strict" || profile_name == "minimal"
+}
+
+const CUSTOM_CA_ENV_VARS: &[&str] = &[
+    "GROK_EXTRA_CA_BUNDLE",
+    "SSL_CERT_FILE",
+    "NODE_EXTRA_CA_CERTS",
+];
+
+/// Non-empty paths named by the custom CA environment variables, in that order.
+/// A repeated path is kept once.
+pub(crate) fn custom_ca_certificate_paths() -> Vec<PathBuf> {
+    custom_ca_certificate_paths_from(
+        CUSTOM_CA_ENV_VARS
+            .iter()
+            .filter_map(|name| std::env::var(name).ok()),
+    )
+}
+
+fn custom_ca_certificate_paths_from(vars: impl IntoIterator<Item = String>) -> Vec<PathBuf> {
+    let mut paths = Vec::new();
+    for value in vars {
+        let value = value.trim();
+        if value.is_empty() {
+            continue;
+        }
+        let path = PathBuf::from(value);
+        if paths.iter().any(|existing| existing == &path) {
+            continue;
+        }
+        paths.push(path);
+    }
+    paths
+}
+
+fn include_custom_ca_reads(profile: &mut SandboxProfile, paths: &[PathBuf]) {
+    for path in paths {
+        if profile.read_only.iter().any(|existing| existing == path)
+            || profile.read_write.iter().any(|existing| existing == path)
+        {
+            continue;
+        }
+        profile.read_only.push(path.clone());
+    }
+}
+
 /// Whether resolving `profile_name` for `workspace` leaves `path` outside the profile's write roots.
 /// `off`, an unknown resolve failure, and a profile that grants `path` all return false.
 pub fn profile_blocks_write(profile_name: &str, workspace: &Path, path: &Path) -> bool {
@@ -452,7 +501,8 @@ impl ProfileName {
             caps = caps.allow_path("/", AccessMode::Read)?;
         }
 
-        // Explicit read-only paths; skip non-existent (nothing to read)
+        // Explicit read-only paths; skip non-existent (nothing to read).
+        // A file is its own grant. `allow_path` refuses anything that is not a directory.
         for path in &profile.read_only {
             if !path.exists() {
                 continue;
@@ -461,7 +511,11 @@ impl ProfileName {
                 tracing::warn!(path = ?path, "Skipping non-UTF8 read_only path");
                 continue;
             };
-            caps = caps.allow_path(path_str, AccessMode::Read)?;
+            caps = if path.is_file() {
+                caps.allow_file(path_str, AccessMode::Read)?
+            } else {
+                caps.allow_path(path_str, AccessMode::Read)?
+            };
         }
 
         // Read-write paths. nono/Landlock need the path to exist at apply time (it opens an O_PATH fd), but new files within a
@@ -611,6 +665,9 @@ impl ProfileName {
         let mut profile = self.resolve_unextended(workspace, config)?;
         if !matches!(self, Self::Custom(_)) {
             Self::include_extra_workspace_dirs(&mut profile, crate::extra_write_roots());
+        }
+        if profile_reads_custom_ca_files(&profile.name) {
+            include_custom_ca_reads(&mut profile, &custom_ca_certificate_paths());
         }
         Ok(profile)
     }
@@ -788,7 +845,34 @@ impl ProfileName {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Mutex;
+
     use crate::test_util::{network_inheritance_config, skip_if_host_hook_write_deny_unresolvable};
+
+    static CA_ENV: Mutex<()> = Mutex::new(());
+
+    struct CaEnv {
+        key: &'static str,
+        prev: Option<String>,
+    }
+
+    impl CaEnv {
+        fn set(key: &'static str, value: &str) -> Self {
+            let prev = std::env::var(key).ok();
+            // The test holds `CA_ENV` and restores the previous value on drop.
+            unsafe { std::env::set_var(key, value) };
+            Self { key, prev }
+        }
+    }
+
+    impl Drop for CaEnv {
+        fn drop(&mut self) {
+            match &self.prev {
+                Some(value) => unsafe { std::env::set_var(self.key, value) },
+                None => unsafe { std::env::remove_var(self.key) },
+            }
+        }
+    }
 
     #[test]
     fn disabled_without_a_custom_profile_starts_unconfined() {
@@ -1219,6 +1303,112 @@ mod tests {
             config.display()
         );
         assert!(!profile_blocks_write("off", &workspace, &config));
+    }
+
+    #[test]
+    fn custom_ca_paths_skip_empty_values_and_repeat_a_path_once() {
+        let paths = custom_ca_certificate_paths_from([
+            String::new(),
+            "  ".to_string(),
+            "/opt/ws-fixture/corp.pem".to_string(),
+            "/opt/ws-fixture/corp.pem".to_string(),
+            " /opt/ws-fixture/node.pem ".to_string(),
+        ]);
+        assert_eq!(
+            paths,
+            vec![
+                PathBuf::from("/opt/ws-fixture/corp.pem"),
+                PathBuf::from("/opt/ws-fixture/node.pem"),
+            ]
+        );
+    }
+
+    #[test]
+    fn strict_and_minimal_list_a_custom_ca_file_and_workspace_does_not() {
+        assert!(profile_reads_custom_ca_files("strict"));
+        assert!(profile_reads_custom_ca_files("minimal"));
+        assert!(!profile_reads_custom_ca_files("workspace"));
+        assert!(!profile_reads_custom_ca_files("read-only"));
+
+        let ca = PathBuf::from("/opt/ws-fixture/corp.pem");
+        let mut strict = SandboxProfile {
+            name: "strict".to_string(),
+            read_only: vec![PathBuf::from("/usr")],
+            read_write: vec![],
+            deny: vec![],
+            write_deny: vec![],
+            default_read: false,
+            restrict_network: true,
+        };
+        include_custom_ca_reads(&mut strict, &[ca.clone()]);
+        include_custom_ca_reads(&mut strict, &[ca.clone()]);
+        assert_eq!(
+            strict
+                .read_only
+                .iter()
+                .filter(|path| *path == &ca)
+                .count(),
+            1
+        );
+
+        let mut workspace = SandboxProfile {
+            name: "workspace".to_string(),
+            read_only: vec![],
+            read_write: vec![PathBuf::from("/opt/ws-fixture/proj")],
+            deny: vec![],
+            write_deny: vec![],
+            default_read: true,
+            restrict_network: false,
+        };
+        if profile_reads_custom_ca_files(&workspace.name) {
+            include_custom_ca_reads(&mut workspace, &[ca.clone()]);
+        }
+        assert!(workspace.read_only.iter().all(|path| path != &ca));
+    }
+
+    #[test]
+    fn resolving_strict_or_minimal_lists_ssl_cert_file() {
+        if skip_if_host_hook_write_deny_unresolvable() {
+            return;
+        }
+        let _lock = CA_ENV.lock().unwrap_or_else(|poison| poison.into_inner());
+        let _env = CaEnv::set("SSL_CERT_FILE", "/opt/ws-fixture/corp.pem");
+        let workspace = std::env::temp_dir();
+        let ca = Path::new("/opt/ws-fixture/corp.pem");
+        let strict = ProfileName::Strict
+            .resolve_profile(&workspace, &SandboxConfig::default())
+            .expect("strict resolves");
+        assert!(
+            strict.read_only.iter().any(|path| path == ca),
+            "strict must list the CA file: {:?}",
+            strict.read_only
+        );
+        let mut profiles = HashMap::new();
+        profiles.insert(
+            "minimal".to_string(),
+            ProfileConfig {
+                extends: Some("workspace".to_string()),
+                restrict_network: None,
+                read_only: vec![],
+                read_write: vec![],
+                deny: vec![],
+            },
+        );
+        let minimal = ProfileName::Custom("minimal".to_string())
+            .resolve_profile(&workspace, &SandboxConfig { profiles })
+            .expect("minimal resolves");
+        assert!(
+            minimal.read_only.iter().any(|path| path == ca),
+            "a profile named minimal must list the CA file: {:?}",
+            minimal.read_only
+        );
+        let open = ProfileName::Workspace
+            .resolve_profile(&workspace, &SandboxConfig::default())
+            .expect("workspace resolves");
+        assert!(
+            open.read_only.iter().all(|path| path != ca),
+            "workspace already reads the filesystem"
+        );
     }
 
     #[test]
