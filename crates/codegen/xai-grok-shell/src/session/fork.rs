@@ -5,7 +5,7 @@ use crate::remote::BackendClient;
 const FORK_LOG: &str = "xai_fork";
 use crate::session::export::ExportedMetadata;
 use crate::session::info::Info;
-use crate::session::storage::{CopySessionOptions, JsonlStorageAdapter};
+use crate::session::storage::{CopySessionOptions, JsonlStorageAdapter, StorageAdapter};
 use crate::util::grok_home::grok_home;
 use agent_client_protocol as acp;
 use std::io;
@@ -156,6 +156,10 @@ pub(crate) async fn fork_session_in(
         });
     }
 
+    // The copy already carries `head_commit`. Check that commit out now, before
+    // the fork returns, so the new session is not left on the branch tip.
+    restore_forked_session_commit(root_dir, &new_session_id, &request.new_cwd).await;
+
     let total_ms = t0.elapsed().as_millis() as u64;
     tracing::info!(
         target: FORK_LOG,
@@ -177,6 +181,60 @@ pub(crate) async fn fork_session_in(
         parent_session_id: request.source_session_id,
         new_model_id: request.new_model_id,
     })
+}
+
+/// Check out the source session's saved commit in the fork's directory.
+/// A saved commit wins over the branch tip. A missing directory, or a checkout
+/// that cannot run, leaves the fork's files in place.
+async fn restore_forked_session_commit(root_dir: &std::path::Path, session_id: &str, cwd: &str) {
+    let new_cwd = std::path::Path::new(cwd);
+    if !new_cwd.is_dir() {
+        return;
+    }
+    if !xai_grok_workspace::session::git::restore_code_checkout_allowed(new_cwd, Some(cwd)) {
+        return;
+    }
+    let storage = JsonlStorageAdapter::with_root(root_dir.to_path_buf());
+    let info = Info {
+        id: acp::SessionId::new(session_id.to_string()),
+        cwd: cwd.to_string(),
+    };
+    let Ok(summary) = storage.load_summary(&info).await else {
+        return;
+    };
+    let commit = summary
+        .head_commit
+        .as_deref()
+        .map(str::trim)
+        .filter(|sha| !sha.is_empty());
+    let branch = summary
+        .head_branch
+        .as_deref()
+        .map(str::trim)
+        .filter(|name| !name.is_empty());
+    if commit.is_none() && branch.is_none() {
+        return;
+    }
+    // The saved oid is the commit the source session recorded. Checking out the
+    // branch name would follow a tip that has moved since that save.
+    let (commit, branch) = if commit.is_some() {
+        (commit, None)
+    } else {
+        (None, branch)
+    };
+    let outcome = xai_grok_workspace::session::git::checkout_saved_session_head(
+        new_cwd, commit, branch, true, session_id,
+    )
+    .await;
+    if !outcome.checked_out {
+        tracing::warn!(
+            target: FORK_LOG,
+            session_id,
+            cwd,
+            reason = outcome.stash_skipped_reason.as_deref().unwrap_or(""),
+            "fork: source commit was not checked out"
+        );
+    }
 }
 
 /// Sync a forked session to the backend (for writeback mode).
@@ -808,5 +866,78 @@ mod tests {
                 "wire sessionKind={wire:?}"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn fork_checks_out_the_source_saved_commit() {
+        if std::env::var("BAZEL_TEST").is_ok() {
+            return;
+        }
+        let repo = tempfile::TempDir::new().unwrap();
+        let dir = repo.path();
+        let git = |args: &[&str]| {
+            let out = std::process::Command::new("git")
+                .arg("-C")
+                .arg(dir)
+                .args(args)
+                .output()
+                .expect("git");
+            assert!(
+                out.status.success(),
+                "{args:?} {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            String::from_utf8_lossy(&out.stdout).trim().to_string()
+        };
+        git(&["init", "-q", "-b", "main"]);
+        git(&["config", "user.email", "t@t.com"]);
+        git(&["config", "user.name", "t"]);
+        git(&["config", "commit.gpgsign", "false"]);
+        std::fs::write(dir.join("README.md"), "one\n").unwrap();
+        git(&["add", "."]);
+        git(&["commit", "-q", "-m", "one"]);
+        let saved = git(&["rev-parse", "HEAD"]);
+        std::fs::write(dir.join("README.md"), "two\n").unwrap();
+        git(&["add", "."]);
+        git(&["commit", "-q", "-m", "two"]);
+        let tip = git(&["rev-parse", "HEAD"]);
+        assert_ne!(saved, tip);
+
+        let root = tempfile::TempDir::new().unwrap();
+        let adapter = JsonlStorageAdapter::with_root(root.path().to_path_buf());
+        let cwd = dir.to_string_lossy().to_string();
+        let source = Info {
+            id: acp::SessionId::new("source-saved-commit"),
+            cwd: cwd.clone(),
+        };
+        adapter
+            .init_session(&source, crate::session::persistence::default_model_id())
+            .await
+            .unwrap();
+        adapter
+            .update_git_head(&source, Some(saved.clone()), Some("main".into()))
+            .await
+            .unwrap();
+
+        let response = fork_session_in(
+            ForkSessionRequest {
+                source_session_id: source.id.to_string(),
+                source_cwd: cwd.clone(),
+                new_cwd: cwd,
+                new_session_id: Some("forked-saved-commit".to_string()),
+                ..Default::default()
+            },
+            "agent",
+            None,
+            root.path(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(response.new_session_id, "forked-saved-commit");
+        assert_eq!(
+            git(&["rev-parse", "HEAD"]),
+            saved,
+            "fork must check out the saved commit, not the branch tip {tip}"
+        );
     }
 }
