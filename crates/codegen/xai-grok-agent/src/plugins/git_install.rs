@@ -298,10 +298,13 @@ pub fn install_from_source_with_label(
             }
             // Deliberate full copy (not a symlink): isolates the install from later source edits/deletion and keeps uninstall a simple dir remove
             // local_refresh re-copies trusted sources to pick up new components.
-            copy_dir_recursive(path, &repo_path).map_err(|e| InstallError::Io {
-                path: repo_path.clone(),
-                source: e,
-            })?;
+            if let Err(error) = copy_dir_recursive(path, &repo_path) {
+                let _ = remove_repo_path(&repo_path);
+                return Err(InstallError::Io {
+                    path: repo_path,
+                    source: error,
+                });
+            }
             let kind = InstallKind::Local {
                 source_path: path.clone(),
                 subdir: subdir.clone(),
@@ -1522,6 +1525,37 @@ mod tests {
                 Ok(UpdateStatus::Pinned { ref_name }) if ref_name == expected_pin
             ));
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_failed_local_install_removes_the_partial_folder() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("source");
+        let blocked = source.join("skills");
+        std::fs::create_dir_all(&blocked).unwrap();
+        std::fs::write(blocked.join("SKILL.md"), b"ship").unwrap();
+        std::fs::set_permissions(&blocked, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let install_dir = root.path().join("installed-plugins");
+        let registry = InstallRegistry::empty(install_dir.clone());
+        let result = install_from_source(
+            &InstallSource::Local {
+                path: source.clone(),
+                subdir: None,
+            },
+            &registry,
+            false,
+        );
+        std::fs::set_permissions(&blocked, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(result.is_err(), "the unreadable source must fail the install");
+        let leftover = std::fs::read_dir(&install_dir)
+            .map(|entries| entries.count())
+            .unwrap_or(0);
+        assert_eq!(
+            leftover, 0,
+            "a failed local install must not leave its partial folder"
+        );
     }
 
     #[test]
