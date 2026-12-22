@@ -637,6 +637,66 @@ fn remove_worktree_inner(
     Ok(report)
 }
 
+/// Mount points strictly inside `root`, deepest first. The root itself is not included.
+fn mount_points_inside(root: &Path, mount_points: &[PathBuf]) -> Vec<PathBuf> {
+    let root = dunce::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    let mut inside = Vec::new();
+    for point in mount_points {
+        let point = dunce::canonicalize(point).unwrap_or_else(|_| point.clone());
+        if point != root && point.starts_with(&root) {
+            inside.push(point);
+        }
+    }
+    inside.sort_by(|left, right| {
+        right
+            .components()
+            .count()
+            .cmp(&left.components().count())
+            .then_with(|| right.as_os_str().len().cmp(&left.as_os_str().len()))
+    });
+    inside.dedup();
+    inside
+}
+
+/// Drop bind mounts a sandbox profile placed over files in the worktree, then delete it.
+/// `remove_dir_all` stops on the first hidden mount and would leave the folder behind.
+fn remove_worktree_directory(worktree_path: &Path) -> Result<()> {
+    use anyhow::Context;
+    if std::fs::remove_dir_all(worktree_path).is_ok() {
+        return Ok(());
+    }
+    #[cfg(target_os = "linux")]
+    if unmount_mounts_inside(worktree_path) > 0 && std::fs::remove_dir_all(worktree_path).is_ok() {
+        return Ok(());
+    }
+    std::fs::remove_dir_all(worktree_path).context(format!(
+        "failed to remove worktree directory: {}",
+        worktree_path.display()
+    ))
+}
+
+#[cfg(target_os = "linux")]
+fn unmount_mounts_inside(root: &Path) -> usize {
+    let Ok(entries) = crate::mount_info::parse_mountinfo() else {
+        return 0;
+    };
+    let points: Vec<_> = entries.into_iter().map(|entry| entry.mount_point).collect();
+    let mut removed = 0;
+    for point in mount_points_inside(root, &points) {
+        let mut command = std::process::Command::new("umount");
+        xai_tty_utils::detach_std_command(&mut command);
+        command.stdin(std::process::Stdio::null());
+        if command
+            .arg(&point)
+            .status()
+            .is_ok_and(|status| status.success())
+        {
+            removed += 1;
+        }
+    }
+    removed
+}
+
 /// Remove the worktree from disk (overlay/btrfs/metadata fast paths or `rm -rf`
 /// + deregister), without touching the metadata DB. Returns `Err` if the on-disk
 /// removal fails, so the caller can keep the DB record.
@@ -703,10 +763,7 @@ fn remove_worktree_from_disk(
             ))?;
         }
         Ok(_) => {
-            std::fs::remove_dir_all(worktree_path).context(format!(
-                "failed to remove worktree directory: {}",
-                worktree_path.display()
-            ))?;
+            remove_worktree_directory(worktree_path)?;
         }
         Err(_) => {} // nothing at the path
     }
@@ -2577,5 +2634,61 @@ mod tests {
         );
         assert!(result.is_ok());
         assert!(result.unwrap().is_none());
+    }
+}
+
+#[cfg(test)]
+mod hidden_mount_tests {
+    use super::{mount_points_inside, remove_worktree};
+    use std::path::PathBuf;
+
+    #[test]
+    fn hidden_mounts_are_the_ones_inside_the_worktree() {
+        let root = PathBuf::from("/tmp/grok-wt-hide-filter");
+        let points = vec![
+            root.clone(),
+            root.join("secret"),
+            root.join("nested").join("file"),
+            PathBuf::from("/tmp/grok-wt-hide-other"),
+        ];
+        assert_eq!(
+            mount_points_inside(&root, &points),
+            vec![root.join("nested").join("file"), root.join("secret")]
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn removing_a_worktree_unmounts_a_file_the_sandbox_hid() {
+        let dir = std::env::temp_dir().join(format!("grok-wt-hide-{}", std::process::id()));
+        let mask = std::env::temp_dir().join(format!("grok-wt-mask-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_file(&mask);
+        std::fs::create_dir_all(&dir).unwrap();
+        let secret = dir.join("secret");
+        std::fs::write(&secret, b"secret").unwrap();
+        std::fs::write(&mask, b"mask").unwrap();
+        let mounted = std::process::Command::new("mount")
+            .args([
+                "--bind",
+                &mask.display().to_string(),
+                &secret.display().to_string(),
+            ])
+            .status()
+            .is_ok_and(|status| status.success());
+        if !mounted {
+            let _ = std::fs::remove_dir_all(&dir);
+            let _ = std::fs::remove_file(&mask);
+            eprintln!("skip: this process cannot bind-mount a hidden file");
+            return;
+        }
+        let result = remove_worktree(&dir);
+        if dir.exists() {
+            let _ = super::unmount_mounts_inside(&dir);
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+        let _ = std::fs::remove_file(&mask);
+        result.expect("the worktree is removed after the hidden file is unmounted");
+        assert!(!dir.exists());
     }
 }

@@ -56,6 +56,10 @@ Never decompile the official `grok` binary and never paste recovered pseudocode 
 
 Append new entries as `D-019`, `D-020`, and so on. Do not renumber.
 
+### D-537 — Worktree removal unmounts a file the sandbox hid
+
+`v110-x20`. `remove_worktree_directory` (`crates/codegen/xai-fast-worktree/src/api.rs`) unmounts mount points inside the worktree and deletes the folder again. A sandbox bind over a file no longer stops `grok worktree rm` and leaves the directory. This process cannot create a bind mount, so that unmount was not run here. The next pending row is `v110-x07`.
+
 ### D-536 — A worktree session keeps user and plugin hooks
 
 `v110-x06`. `session_is_another_checkout` (`crates/codegen/xai-grok-workspace/src/session/git.rs`) is a linked worktree, or a directory under the Grok worktrees folder. Session start and hook reload then keep user hooks and plugin hooks for that folder. Project hooks still wait until the folder is trusted. The next pending row is `v110-x20`.
@@ -2420,7 +2424,7 @@ Refresh these numbers at the end of a session.
 | W6 | Memory | 0 | 0 | 6 | 1 | 0 |
 | W4 | Hooks | 3 | 0 | 32 | 10 | 3 |
 | W5 | Workflows and goals | 0 | 0 | 38 | 7 | 0 |
-| W7 | Worktrees | 3 | 0 | 40 | 4 | 0 |
+| W7 | Worktrees | 2 | 0 | 41 | 4 | 0 |
 | W8 | Sessions, resume, and dashboard | 3 | 0 | 99 | 17 | 7 |
 | W9 | Prompt, mentions, and keyboard | 5 | 0 | 69 | 9 | 3 |
 | W10 | Transcript, density, and copy | 1 | 0 | 81 | 4 | 0 |
@@ -2432,9 +2436,9 @@ Refresh these numbers at the end of a session.
 | W15 | Performance | 5 | 0 | 25 | 7 | 5 |
 | W16 | Fork regression | 0 | 0 | 9 | 0 | 0 |
 
-Catalog rows: 1287. Pending: 84. Skipped: 10. Done: 919. Already: 152. Deferred: 122.
+Catalog rows: 1287. Pending: 83. Skipped: 10. Done: 920. Already: 152. Deferred: 122.
 
-**Next:** `v110-x20`.
+**Next:** `v110-x07`.
 
 ## Waves
 
@@ -2464,7 +2468,7 @@ Pending: 0. Done: 38 (`v108-x14`, D-492; `v107-x08`, D-470; `v90-x07`; `v89-x12`
 
 ### W7 — Worktrees
 
-Pending: 3. Done: 40 (`v108-x01`, D-493; `v90-x13`; `v51-x96`, with `v50-b01`, D-023; `v50-x30`, D-058; `v50-x50`, D-059; `v50-x51`, D-060; `v50-x53`, D-062; `v50-x57`, D-063; `v50-x58`, D-064; `v50-x62`, D-065; `v51-f13` and `v51-f15`, D-066; `v51-f16`, D-067; `v51-f26`, D-068; `v51-x34`, D-069; `v51-x42`, D-070; `v51-x55`, D-071; `v51-x56`, D-072; `v51-x59`, D-073; `v51-x68`, D-074; `v51-x79`, D-075; `v51-x98`, D-076; `v52-x06`, D-077; `v52-x11`, D-078; `v53-x01`, D-079; `v54-x06`, D-080; `v63-f02`, D-082; `v63-x03`, D-083; `v64-f01`, D-084; `v64-x01`, D-085; `v64-x04`, D-086; `v64-x05`, D-087; `v64-x06`, D-088; `v67-f01`, D-089; `v68-f01`, D-090; `v68-x01`, D-091; `v69-f04`, D-092; `v73-x08`, D-093; `v73-x13`, D-094; `v75-x01`, D-095). Already: 4 (`v101-x05`, D-418; `v50-f11`, D-057; `v50-x52`, D-061; `v59-x02`, D-081). Look first: Subcommands such as `detach` and `salvage` already exist. This wave is safety, Jujutsu, missing-folder reporting, and copy behavior, not a new command tree.
+Pending: 2. Done: 41 (`v110-x20`, D-537; `v108-x01`, D-493; `v90-x13`; `v51-x96`, with `v50-b01`, D-023; `v50-x30`, D-058; `v50-x50`, D-059; `v50-x51`, D-060; `v50-x53`, D-062; `v50-x57`, D-063; `v50-x58`, D-064; `v50-x62`, D-065; `v51-f13` and `v51-f15`, D-066; `v51-f16`, D-067; `v51-f26`, D-068; `v51-x34`, D-069; `v51-x42`, D-070; `v51-x55`, D-071; `v51-x56`, D-072; `v51-x59`, D-073; `v51-x68`, D-074; `v51-x79`, D-075; `v51-x98`, D-076; `v52-x06`, D-077; `v52-x11`, D-078; `v53-x01`, D-079; `v54-x06`, D-080; `v63-f02`, D-082; `v63-x03`, D-083; `v64-f01`, D-084; `v64-x01`, D-085; `v64-x04`, D-086; `v64-x05`, D-087; `v64-x06`, D-088; `v67-f01`, D-089; `v68-f01`, D-090; `v68-x01`, D-091; `v69-f04`, D-092; `v73-x08`, D-093; `v73-x13`, D-094; `v75-x01`, D-095). Already: 4 (`v101-x05`, D-418; `v50-f11`, D-057; `v50-x52`, D-061; `v59-x02`, D-081). Look first: Subcommands such as `detach` and `salvage` already exist. This wave is safety, Jujutsu, missing-folder reporting, and copy behavior, not a new command tree.
 
 ### W8 — Sessions, resume, and dashboard
 
@@ -2690,7 +2694,7 @@ id | status | wave | kind | flag | covered | note
 - v90-x13 | done | W7 | Bug Fixes |  |  | **Worktree forks** preserve the original session title even when the source is renamed during creation.
 - v101-x05 | already | W7 | Bug Fixes |  |  | **A fork into a new worktree in Grok Build 2.0** keeps images, attached files, and code citations from the source prompts.
 - v108-x01 | done | W7 | Bug Fixes |  |  | **Git commit and add** work inside git worktrees when using the workspace sandbox profile.
-- v110-x20 | pending | W7 | Bug Fixes |  |  | On Linux, `grok worktree rm` leaves a worktree in place when a sandbox profile is hiding a file in it.
+- v110-x20 | done | W7 | Bug Fixes |  |  | On Linux, `grok worktree rm` leaves a worktree in place when a sandbox profile is hiding a file in it.
 - v111-x07 | pending | W7 | Bug Fixes |  |  | **Worktree removal refusal** now prints the full path so the suggested recovery command succeeds.
 - v113-x02 | pending | W7 | Bug Fixes |  |  | **Creating a worktree** now fails early with a clear message when the git folder cannot be written.
 - v51-f11 | done | W8 | Features |  |  | **Pinned sessions** on the dashboard now stay in the order you pinned or reordered them.
