@@ -78,8 +78,11 @@ pub(crate) enum ExtEvent {
         will_wake: bool,
     },
     /// A turn reached its terminal outcome. Headless uses this to release a follow-up it is still waiting on.
+    /// `stop_reason` and `error_kind` are the outcome a later turn contributes to the process exit.
     TurnCompleted {
         prompt_id: String,
+        stop_reason: String,
+        error_kind: Option<String>,
     },
     SubagentSpawned {
         subagent_id: String,
@@ -326,6 +329,10 @@ fn decode_session_notification(method: &str, params: &str) -> ExtEvent {
         },
         TurnCompleted {
             prompt_id: String,
+            #[serde(default)]
+            stop_reason: String,
+            #[serde(default)]
+            error_kind: Option<String>,
         },
         #[serde(other)]
         Other,
@@ -457,7 +464,15 @@ fn decode_session_notification(method: &str, params: &str) -> ExtEvent {
         XaiUpdate::TurnUsage { usage } => {
             ExtEvent::Stream(Box::new(StreamEvent::TurnUsage { usage }))
         }
-        XaiUpdate::TurnCompleted { prompt_id } => ExtEvent::TurnCompleted { prompt_id },
+        XaiUpdate::TurnCompleted {
+            prompt_id,
+            stop_reason,
+            error_kind,
+        } => ExtEvent::TurnCompleted {
+            prompt_id,
+            stop_reason,
+            error_kind,
+        },
         // A task_backgrounded or task_completed tag arriving here belongs on its dedicated method; log loudly
         // Any other unknown tag stays a clean ignore
         XaiUpdate::Other => {

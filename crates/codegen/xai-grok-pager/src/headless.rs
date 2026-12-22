@@ -1629,6 +1629,7 @@ pub async fn run_single_turn(
         emitter.on_error(&msg, None);
         return Err(emitter.outcome_error(anyhow::anyhow!("{msg}")));
     }
+    let mut user_prompt_id = None;
     let t_prompt = Instant::now();
     emitter.mark_prompt_started();
     let mut ttf_logged = false;
@@ -1648,6 +1649,7 @@ pub async fn run_single_turn(
                 serde_json::Value::String("headless".to_string()),
             );
             let prompt_id = uuid::Uuid::new_v4().to_string();
+            user_prompt_id = Some(prompt_id.clone());
             meta.insert(
                 "promptId".to_string(),
                 serde_json::Value::String(prompt_id.clone()),
@@ -1669,6 +1671,7 @@ pub async fn run_single_turn(
     let mut connection_closed = false;
     let mut prompt_unacknowledged = false;
     let mut terminated_by_signal = None;
+    let mut hold_for_final_turn = false;
     if let Some(mut prompt_fut) = prompt_fut {
         let deferred_exit = signals.defer_exit();
         loop {
@@ -1676,7 +1679,8 @@ pub async fn run_single_turn(
                 tracing::warn!("headless: stdout write failed; stopping the stream loop");
                 break;
             }
-            if options.wait_for_background && prompt_result.is_some() && pending_bg.is_empty() {
+            let waiting_after_prompt = options.wait_for_background || hold_for_final_turn;
+            if waiting_after_prompt && prompt_result.is_some() && pending_bg.is_empty() {
                 drain_pending_acp_messages(
                     &mut acp_rx,
                     &mut emitter,
@@ -1691,7 +1695,7 @@ pub async fn run_single_turn(
                     break;
                 }
             }
-            if options.wait_for_background
+            if waiting_after_prompt
                 && let Some(done_at) = prompt_done_at
                 && done_at.elapsed() >= options.background_wait_timeout
                 && !pending_bg.is_empty()
@@ -1704,7 +1708,7 @@ pub async fn run_single_turn(
                 background_wait_timed_out = true;
                 break;
             }
-            let timeout_deadline = if options.wait_for_background
+            let timeout_deadline = if waiting_after_prompt
                 && prompt_result.is_some()
                 && !pending_bg.is_empty()
                 && let Some(done_at) = prompt_done_at
@@ -1752,8 +1756,13 @@ pub async fn run_single_turn(
                 }
                 res = &mut prompt_fut, if prompt_result.is_none() => {
                     prompt_ack = None;
+                    let failed = res.as_ref().is_err();
                     prompt_result = Some(res);
                     prompt_done_at = Some(Instant::now());
+                    if failed {
+                        background_lifecycle.capture_turn_after_prompt = true;
+                        background_lifecycle.user_prompt_id = user_prompt_id.clone();
+                    }
                     if !options.wait_for_background {
                         drain_acp_with_grace(
                             &mut acp_rx,
@@ -1766,7 +1775,17 @@ pub async fn run_single_turn(
                             &mut background_lifecycle,
                         )
                         .await;
-                        break;
+                        let follow_up_pending = pending_bg
+                            .iter()
+                            .any(|work| matches!(work, BackgroundWork::FollowUp(_)));
+                        if failed
+                            && follow_up_pending
+                            && background_lifecycle.turn_after_failed_prompt.is_none()
+                        {
+                            hold_for_final_turn = true;
+                        } else {
+                            break;
+                        }
                     }
                     // Drain now so a task_backgrounded around completion is recorded before the empty-check.
                     drain_pending_acp_messages(
@@ -1779,7 +1798,7 @@ pub async fn run_single_turn(
                         &mut background_lifecycle,
                     );
                 }
-                _ = tokio::time::sleep(timeout_deadline), if options.wait_for_background
+                _ = tokio::time::sleep(timeout_deadline), if waiting_after_prompt
                     && prompt_result.is_some()
                     && !pending_bg.is_empty() =>
                 {
@@ -1918,6 +1937,10 @@ pub async fn run_single_turn(
         }
         None => Ok(()),
     };
+    outcome = apply_final_turn_after_failed_prompt(
+        outcome,
+        background_lifecycle.turn_after_failed_prompt.as_ref(),
+    );
     outcome = apply_background_wait_timeout(outcome, background_wait_timed_out);
     let flush_error = if options.memory_flush && outcome.is_ok() {
         run_headless_memory_flush(
@@ -2102,6 +2125,51 @@ struct BackgroundLifecycleState {
     finished_goals: HashSet<String>,
     /// Follow-up prompt ids that already finished. A late `will_wake` must not wait again.
     finished_follow_ups: HashSet<String>,
+    /// Set once the user prompt has failed, so a later turn can replace that exit.
+    capture_turn_after_prompt: bool,
+    /// The failed prompt. Its own completion is not the later turn.
+    user_prompt_id: Option<String>,
+    /// The last turn that finished after the failed prompt.
+    turn_after_failed_prompt: Option<LaterTurn>,
+}
+
+struct LaterTurn {
+    stop_reason: String,
+    error_kind: Option<String>,
+}
+
+fn later_turn_failed(turn: &LaterTurn) -> bool {
+    turn.error_kind.as_deref().is_some_and(|kind| !kind.is_empty())
+        || matches!(
+            turn.stop_reason.as_str(),
+            "cancelled" | "refusal" | "error" | "max_turn_requests"
+        )
+}
+
+/// A failed prompt's exit stands until a later turn finishes.
+/// That turn's outcome is the process exit: a clean stop is success, a failed stop replaces the prompt error.
+fn apply_final_turn_after_failed_prompt(
+    outcome: Result<()>,
+    later: Option<&LaterTurn>,
+) -> Result<()> {
+    let Err(prompt_error) = outcome else {
+        return outcome;
+    };
+    let Some(turn) = later else {
+        return Err(prompt_error);
+    };
+    if later_turn_failed(turn) {
+        let detail = turn
+            .error_kind
+            .clone()
+            .filter(|kind| !kind.is_empty())
+            .unwrap_or_else(|| turn.stop_reason.clone());
+        Err(anyhow::anyhow!(detail))
+    } else if turn.stop_reason.is_empty() {
+        Err(prompt_error)
+    } else {
+        Ok(())
+    }
 }
 /// Ext request that kills one unit of background work (subagent cancel or task kill).
 fn reap_request_for_work(
@@ -2323,7 +2391,19 @@ fn track_background_lifecycle(
                 }
             }
         }
-        ExtEvent::TurnCompleted { prompt_id } => {
+        ExtEvent::TurnCompleted {
+            prompt_id,
+            stop_reason,
+            error_kind,
+        } => {
+            if state.capture_turn_after_prompt
+                && state.user_prompt_id.as_deref() != Some(prompt_id.as_str())
+            {
+                state.turn_after_failed_prompt = Some(LaterTurn {
+                    stop_reason,
+                    error_kind,
+                });
+            }
             state.finished_follow_ups.insert(prompt_id.clone());
             pending_bg.remove(&BackgroundWork::FollowUp(prompt_id));
         }

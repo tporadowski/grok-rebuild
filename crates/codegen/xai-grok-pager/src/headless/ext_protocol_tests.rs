@@ -154,7 +154,7 @@ fn headless_task_completed_will_wake_and_turn_completed_decode() {
     );
     assert!(matches!(
         handle_ext_notification(&turn),
-        ExtEvent::TurnCompleted { prompt_id } if prompt_id == "task-completed-task-abc"
+        ExtEvent::TurnCompleted { prompt_id, .. } if prompt_id == "task-completed-task-abc"
     ));
 }
 

@@ -73,6 +73,44 @@ fn headless_goal_completion_does_not_print_a_later_pause() {
 }
 
 #[test]
+fn a_later_turn_replaces_a_failed_prompt_exit() {
+    let failed = anyhow::anyhow!("prompt failed");
+    let kept = super::apply_final_turn_after_failed_prompt(Err(failed), None)
+        .expect_err("no later turn leaves the prompt error");
+    assert!(kept.to_string().contains("prompt failed"));
+
+    let clean = super::LaterTurn {
+        stop_reason: "end_turn".into(),
+        error_kind: None,
+    };
+    assert!(
+        super::apply_final_turn_after_failed_prompt(
+            Err(anyhow::anyhow!("prompt failed")),
+            Some(&clean),
+        )
+        .is_ok(),
+        "a finished later turn is the exit"
+    );
+
+    let refused = super::LaterTurn {
+        stop_reason: "refusal".into(),
+        error_kind: None,
+    };
+    let err = super::apply_final_turn_after_failed_prompt(
+        Err(anyhow::anyhow!("prompt failed")),
+        Some(&refused),
+    )
+    .expect_err("a refused later turn fails the run");
+    assert!(err.to_string().contains("refusal"), "{err}");
+    assert!(!err.to_string().contains("prompt failed"));
+
+    assert!(
+        super::apply_final_turn_after_failed_prompt(Ok(()), Some(&refused)).is_ok(),
+        "a prompt that succeeded keeps its exit"
+    );
+}
+
+#[test]
 fn a_background_wait_timeout_is_an_error() {
     let message = super::background_wait_timeout_message();
     assert!(message.contains("timed out"));
@@ -117,6 +155,8 @@ fn a_finished_task_that_wakes_keeps_headless_waiting_for_the_follow_up() {
     super::track_background_lifecycle(
         super::ExtEvent::TurnCompleted {
             prompt_id: prompt_id.clone(),
+            stop_reason: "end_turn".into(),
+            error_kind: None,
         },
         &mut pending,
         &mut completed,
