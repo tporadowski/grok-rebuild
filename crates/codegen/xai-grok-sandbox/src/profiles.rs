@@ -1500,6 +1500,38 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    #[test]
+    fn workspace_profile_writes_a_submodule_git_dir() {
+        let root = std::env::temp_dir().join(format!(
+            "grok-submodule-git-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let modules = root.join(".git").join("modules").join("vendor");
+        let submodule = root.join("vendor");
+        std::fs::create_dir_all(modules.join("objects")).unwrap();
+        std::fs::create_dir_all(&submodule).unwrap();
+        std::fs::write(submodule.join(".git"), "gitdir: ../.git/modules/vendor\n").unwrap();
+        let config = SandboxConfig::default();
+        let profile = ProfileName::Workspace
+            .resolve_profile(&submodule, &config)
+            .expect("workspace resolves");
+        let modules = dunce::canonicalize(&modules).unwrap();
+        assert!(
+            profile.read_write.iter().any(|path| path == &modules),
+            "git commit inside the submodule writes {}",
+            modules.display()
+        );
+        let strict = ProfileName::Strict
+            .resolve_profile(&submodule, &config)
+            .expect("strict resolves");
+        assert!(
+            strict.read_write.iter().all(|path| path != &modules),
+            "strict does not gain the submodule git dir"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     fn custom_ca_paths_skip_empty_values_and_repeat_a_path_once() {
         let paths = custom_ca_certificate_paths_from([
             String::new(),
