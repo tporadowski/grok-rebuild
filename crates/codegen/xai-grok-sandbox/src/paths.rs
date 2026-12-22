@@ -65,8 +65,16 @@ pub(crate) fn temp_writable_paths() -> Vec<PathBuf> {
 /// Device files are handled separately via `allow_file` in `to_capability_set_with_config`.
 /// A linked git worktree also needs its private git dir and the main repository's
 /// common git dir, which live outside the worktree folder. `git add` and `git commit`
-/// write the index and objects there.
+/// write the index and objects there. An existing GnuPG agent socket is included so
+/// `git commit -S` can connect; the rest of the key store stays out of this list.
 pub(crate) fn essential_writable_paths(workspace: &Path) -> Vec<PathBuf> {
+    essential_writable_paths_for(workspace, &gnupg_home_dirs())
+}
+
+pub(crate) fn essential_writable_paths_for(
+    workspace: &Path,
+    gnupg_homes: &[PathBuf],
+) -> Vec<PathBuf> {
     let mut paths = vec![workspace.to_path_buf(), grok_home()];
     paths.extend(temp_writable_paths());
     for dir in linked_worktree_git_dirs(workspace) {
@@ -74,7 +82,76 @@ pub(crate) fn essential_writable_paths(workspace: &Path) -> Vec<PathBuf> {
             paths.push(dir);
         }
     }
+    for socket in gnupg_agent_sockets_under(gnupg_homes) {
+        if !paths.iter().any(|existing| existing == &socket) {
+            paths.push(socket);
+        }
+    }
     paths
+}
+
+/// Directories that may hold the GnuPG agent socket `gpg` connects to when signing.
+/// `GNUPGHOME` wins when it is absolute. The default store is `~/.gnupg`. On Linux
+/// the live socket is usually under `/run/user/<uid>/gnupg` instead.
+pub(crate) fn gnupg_home_dirs() -> Vec<PathBuf> {
+    let mut homes = Vec::new();
+    if let Some(value) = std::env::var_os("GNUPGHOME") {
+        let path = PathBuf::from(value);
+        if path.is_absolute() {
+            homes.push(path);
+        }
+    }
+    if let Some(home) = xai_dirs::home_dir() {
+        let dir = home.join(".gnupg");
+        if !homes.iter().any(|existing| existing == &dir) {
+            homes.push(dir);
+        }
+    }
+    #[cfg(target_os = "linux")]
+    {
+        // SAFETY: getuid reads a credential and does not touch memory the caller owns.
+        let uid = unsafe { libc::getuid() };
+        let runtime = PathBuf::from(format!("/run/user/{uid}/gnupg"));
+        if !homes.iter().any(|existing| existing == &runtime) {
+            homes.push(runtime);
+        }
+    }
+    homes
+}
+
+/// Existing `S.gpg-agent` sockets under `homes`, as their canonical paths.
+/// A regular file with that name is not a socket and is left out, as is every
+/// other file in the directory (the private-key store among them).
+pub(crate) fn gnupg_agent_sockets_under(homes: &[PathBuf]) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    for home in homes {
+        let path = home.join("S.gpg-agent");
+        if !is_unix_socket(&path) {
+            continue;
+        }
+        let grant = dunce::canonicalize(&path).unwrap_or(path);
+        if !out.iter().any(|existing| existing == &grant) {
+            out.push(grant);
+        }
+    }
+    out
+}
+
+pub(crate) fn gnupg_agent_socket_paths() -> Vec<PathBuf> {
+    gnupg_agent_sockets_under(&gnupg_home_dirs())
+}
+
+pub(crate) fn is_unix_socket(path: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::FileTypeExt;
+        return std::fs::metadata(path).is_ok_and(|meta| meta.file_type().is_socket());
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        false
+    }
 }
 
 /// Git directories a linked worktree writes, when `.git` is a gitfile.

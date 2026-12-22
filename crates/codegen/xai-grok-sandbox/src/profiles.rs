@@ -233,9 +233,7 @@ fn ca_paths_for_spelling(path: &Path) -> Vec<PathBuf> {
 fn path_contains_symlink(path: &Path) -> bool {
     let mut current = path.to_path_buf();
     loop {
-        if std::fs::symlink_metadata(&current)
-            .is_ok_and(|meta| meta.file_type().is_symlink())
-        {
+        if std::fs::symlink_metadata(&current).is_ok_and(|meta| meta.file_type().is_symlink()) {
             return true;
         }
         if !current.pop() {
@@ -358,10 +356,7 @@ pub fn sandbox_config_load_errors(workspace: &Path) -> Vec<SandboxConfigLoadErro
 }
 
 /// Same as [`sandbox_config_load_errors`] with explicit file paths.
-pub fn sandbox_config_load_errors_at(
-    global: &Path,
-    project: &Path,
-) -> Vec<SandboxConfigLoadError> {
+pub fn sandbox_config_load_errors_at(global: &Path, project: &Path) -> Vec<SandboxConfigLoadError> {
     [global, project]
         .into_iter()
         .filter_map(config_load_error)
@@ -615,7 +610,16 @@ impl ProfileName {
                 tracing::warn!(path = ?grant, "Skipping non-UTF8 read_write path");
                 continue;
             };
-            caps = caps.allow_path(path_str, AccessMode::ReadWrite)?;
+            // A pathname socket is not a directory. Landlock treats connect(2) on it as a
+            // write of that inode, so the agent socket is granted as a file. allow_path
+            // would reject it and refuse the whole profile.
+            caps = if grant.is_dir() {
+                caps.allow_path(path_str, AccessMode::ReadWrite)?
+            } else if crate::paths::is_unix_socket(&grant) {
+                caps.allow_file(path_str, AccessMode::ReadWrite)?
+            } else {
+                caps.allow_path(path_str, AccessMode::ReadWrite)?
+            };
         }
 
         // Device special files (character devices like /dev/null, /dev/tty, etc.).
@@ -1399,10 +1403,7 @@ mod tests {
 
     #[test]
     fn ancestor_hook_reads_cover_a_trusted_repo_above_the_launch_folder() {
-        let root = std::env::temp_dir().join(format!(
-            "grok-ancestor-hooks-{}",
-            std::process::id()
-        ));
+        let root = std::env::temp_dir().join(format!("grok-ancestor-hooks-{}", std::process::id()));
         let sub = root.join("crates").join("app");
         let hooks = root.join(".grok");
         std::fs::create_dir_all(&sub).unwrap();
@@ -1423,7 +1424,11 @@ mod tests {
         let git_dir = root.join("gitdirs").join("repo");
         std::fs::create_dir_all(&sub).unwrap();
         std::fs::create_dir_all(&git_dir).unwrap();
-        std::fs::write(repo.join(".git"), format!("gitdir: {}\n", git_dir.display())).unwrap();
+        std::fs::write(
+            repo.join(".git"),
+            format!("gitdir: {}\n", git_dir.display()),
+        )
+        .unwrap();
         let git_dir = dunce::canonicalize(&git_dir).unwrap();
         let dot_git = repo.join(".git");
         let reads = ancestor_gitfile_read_paths(&sub, &repo);
@@ -1441,10 +1446,7 @@ mod tests {
 
     #[test]
     fn workspace_profile_writes_a_linked_worktree_git_dir() {
-        let root = std::env::temp_dir().join(format!(
-            "grok-worktree-git-{}",
-            std::process::id()
-        ));
+        let root = std::env::temp_dir().join(format!("grok-worktree-git-{}", std::process::id()));
         let main_git = root.join("main").join(".git");
         let wt_git = main_git.join("worktrees").join("wt");
         let worktree = root.join("worktree");
@@ -1502,10 +1504,7 @@ mod tests {
 
     #[test]
     fn workspace_profile_writes_a_submodule_git_dir() {
-        let root = std::env::temp_dir().join(format!(
-            "grok-submodule-git-{}",
-            std::process::id()
-        ));
+        let root = std::env::temp_dir().join(format!("grok-submodule-git-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let modules = root.join(".git").join("modules").join("vendor");
         let submodule = root.join("vendor");
@@ -1529,6 +1528,108 @@ mod tests {
             strict.read_write.iter().all(|path| path != &modules),
             "strict does not gain the submodule git dir"
         );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn workspace_profile_writes_a_gpg_agent_socket() {
+        let root = std::env::temp_dir().join(format!("grok-gpg-agent-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let home = root.join("gnupg");
+        let keys = home.join("private-keys-v1.d");
+        std::fs::create_dir_all(&keys).unwrap();
+        let key = keys.join("key");
+        std::fs::write(&key, b"secret").unwrap();
+        std::fs::write(home.join("pubring.kbx"), b"pub").unwrap();
+        let socket = home.join("S.gpg-agent");
+        let _listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        let found = crate::paths::gnupg_agent_sockets_under(std::slice::from_ref(&home));
+        let socket = dunce::canonicalize(&socket).unwrap();
+        assert_eq!(found, vec![socket.clone()]);
+        assert!(found.iter().all(|path| path != &key));
+
+        let planted = root.join("planted");
+        std::fs::create_dir_all(&planted).unwrap();
+        std::fs::write(planted.join("S.gpg-agent"), b"not a socket").unwrap();
+        assert!(crate::paths::gnupg_agent_sockets_under(std::slice::from_ref(&planted)).is_empty());
+
+        let via = root.join("linkdir");
+        std::fs::create_dir_all(&via).unwrap();
+        std::os::unix::fs::symlink(&socket, via.join("S.gpg-agent")).unwrap();
+        assert_eq!(
+            crate::paths::gnupg_agent_sockets_under(std::slice::from_ref(&via)),
+            vec![socket.clone()]
+        );
+
+        let workspace = root.join("ws");
+        std::fs::create_dir_all(&workspace).unwrap();
+        let writable =
+            crate::paths::essential_writable_paths_for(&workspace, std::slice::from_ref(&home));
+        assert!(
+            writable.iter().any(|path| path == &socket),
+            "workspace writes the agent socket: {writable:?}"
+        );
+        assert!(writable.iter().all(|path| path != &key && path != &home));
+        let strict = crate::paths::essential_writable_paths_strict(&workspace);
+        assert!(
+            strict.iter().all(|path| path != &socket),
+            "strict does not gain the agent socket"
+        );
+
+        if !skip_if_host_hook_write_deny_unresolvable() {
+            let config = SandboxConfig::default();
+            let profile = ProfileName::Workspace
+                .resolve_profile(&workspace, &config)
+                .expect("workspace resolves");
+            for live in crate::paths::gnupg_agent_socket_paths() {
+                assert!(
+                    profile.read_write.iter().any(|path| path == &live),
+                    "workspace must write {}",
+                    live.display()
+                );
+            }
+            let strict_profile = ProfileName::Strict
+                .resolve_profile(&workspace, &config)
+                .expect("strict resolves");
+            assert!(
+                strict_profile
+                    .read_write
+                    .iter()
+                    .all(|path| { path.file_name() != Some(std::ffi::OsStr::new("S.gpg-agent")) }),
+                "strict does not list the agent socket: {:?}",
+                strict_profile.read_write
+            );
+        }
+
+        #[cfg(all(feature = "enforce", unix))]
+        {
+            let profile = SandboxProfile {
+                name: "workspace".to_string(),
+                read_only: vec![],
+                read_write: vec![workspace.clone(), socket.clone()],
+                deny: vec![],
+                write_deny: vec![],
+                default_read: false,
+                restrict_network: false,
+            };
+            let caps = ProfileName::capability_set_from_profile(&workspace, &profile)
+                .expect("socket grant builds");
+            let granted = caps
+                .fs_capabilities()
+                .iter()
+                .find(|cap| cap.resolved == socket)
+                .expect("agent socket is granted");
+            assert!(granted.is_file);
+            assert_eq!(granted.access, nono::AccessMode::ReadWrite);
+            assert!(
+                caps.fs_capabilities()
+                    .iter()
+                    .all(|cap| { cap.resolved != key && !cap.resolved.starts_with(&keys) })
+            );
+        }
+
+        drop(_listener);
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -1616,11 +1717,7 @@ mod tests {
         include_custom_ca_reads(&mut strict, &[ca.clone()]);
         include_custom_ca_reads(&mut strict, &[ca.clone()]);
         assert_eq!(
-            strict
-                .read_only
-                .iter()
-                .filter(|path| *path == &ca)
-                .count(),
+            strict.read_only.iter().filter(|path| *path == &ca).count(),
             1
         );
 
@@ -1690,14 +1787,16 @@ mod tests {
             return;
         }
         let workspace = Path::new("/opt/ws-fixture/proj");
-        let warning = unwritable_session_folder_warning(Some("read-only"), Some(workspace), workspace)
-            .expect("read-only cannot write the session folder");
+        let warning =
+            unwritable_session_folder_warning(Some("read-only"), Some(workspace), workspace)
+                .expect("read-only cannot write the session folder");
         assert!(
             warning.contains("/opt/ws-fixture/proj"),
             "the warning names the folder: {warning}"
         );
         assert!(
-            unwritable_session_folder_warning(Some("workspace"), Some(workspace), workspace).is_none(),
+            unwritable_session_folder_warning(Some("workspace"), Some(workspace), workspace)
+                .is_none(),
             "workspace can write its own folder"
         );
         assert!(
