@@ -765,6 +765,35 @@ fn loop_does_not_resolve_when_scheduler_unavailable() {
     assert!(reply.contains("disabled"), "{reply}");
 }
 
+/// `/loop` has no auth argument. An xAI API key session and a custom model
+/// endpoint share this resolution whenever `scheduler_create` is registered.
+#[test]
+fn loop_resolves_when_scheduler_is_available() {
+    use xai_grok_tools::implementations::grok_build::loop_schedule_instruction;
+    let availability = CommandAvailability {
+        scheduler: true,
+        ..CommandAvailability::default()
+    };
+    let err = resolve(
+        vec![text_block("/loop 5m check deploy")],
+        &[],
+        availability,
+        SkillSlashRewrite::default(),
+        &[],
+    )
+    .expect_err("a registered scheduler turns /loop into a schedule instruction");
+    let SlashCommandOutcome::InvokeSkill { blocks, skills } = err else {
+        panic!("expected the schedule instruction, got {err:?}");
+    };
+    assert!(skills.is_empty());
+    let Some(acp::ContentBlock::Text(text)) = blocks.first() else {
+        panic!("expected a text block, got {blocks:?}");
+    };
+    assert_eq!(text.text, loop_schedule_instruction("5m check deploy"));
+    assert!(text.text.contains("scheduler_create"));
+    assert!(text.text.contains("fire_immediately: true"));
+}
+
 fn loop_text(args: &str) -> String {
     match build_loop_prompt_blocks(args).into_iter().next() {
         Some(acp::ContentBlock::Text(t)) => t.text,

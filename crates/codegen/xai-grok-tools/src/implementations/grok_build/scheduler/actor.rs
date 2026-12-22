@@ -2175,6 +2175,10 @@ mod tests {
         assert!(request.parent_prompt_id.is_none());
         assert!(request.resume_from.is_none(), "first iteration is fresh");
         assert_eq!(request.subagent_type, "general-purpose");
+        assert!(
+            request.runtime_overrides.model.is_none(),
+            "a loop fire inherits the parent model and its endpoint"
+        );
         assert_eq!(request.parent_session_id, "parent-session");
         assert!(request.prompt.contains("check deploy status"));
         assert!(request.prompt.contains(&task_id));

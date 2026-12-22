@@ -2305,6 +2305,72 @@ async fn read_parent_sampling_config_fallback_no_resolver_for_api_key_method() {
     let (config, _) = read_parent_sampling_config(&ctx).await;
     assert!(config.bearer_resolver.is_none());
 }
+/// The child a `/loop` fire spawns is `general-purpose` with no model override
+/// (`fire_as_loop_subagent`). That definition inherits, so `resolve_effective_model_config`
+/// — the call `run_shell_child` makes — is the sampling config the iteration runs with.
+/// A wired bearer resolver is the sampler's only credential and would drop the endpoint key.
+#[tokio::test]
+async fn loop_iteration_keeps_an_xai_api_key_and_a_custom_endpoint() {
+    use xai_grok_agent::config::{AgentDefinition, ModelOverride};
+    assert!(
+        matches!(AgentDefinition::general_purpose().model, ModelOverride::Inherit),
+        "the loop child inherits the parent model"
+    );
+    let session = xai_grok_login::GrokAuth {
+        key: "session-jwt".into(),
+        ..xai_grok_login::GrokAuth::test_default()
+    };
+    let shapes = [
+        ("grok-4", "xai-api-key", "https://api.x.ai/v1"),
+        (
+            "endpoint-model",
+            "endpoint-key",
+            "https://inference.example.com/v1",
+        ),
+    ];
+    for (model, key, base_url) in shapes {
+        for auth in [None, Some(session.clone())] {
+            let mut models = indexmap::IndexMap::new();
+            models.insert(model.to_string(), test_model_entry(model));
+            let mut ctx = ctx_with_parent_chat_state(model, model, model, models);
+            ctx.auth_method_id = acp::AuthMethodId::new(
+                crate::agent::auth_method::XAI_API_KEY_METHOD_ID,
+            );
+            ctx.auth = auth;
+            ctx.subagent_model_overrides.clear();
+            let mut parent = test_sampling_config(model);
+            parent.base_url = base_url.to_string();
+            ctx.parent_chat_state
+                .as_ref()
+                .unwrap()
+                .update_sampling_config(parent);
+            ctx.parent_chat_state
+                .as_ref()
+                .unwrap()
+                .update_credentials(xai_chat_state::Credentials {
+                    api_key: Some(key.to_string()),
+                    auth_type: xai_chat_state::AuthType::ApiKey,
+                    alpha_test_key: None,
+                    client_version: None,
+                });
+            let (config, model_id) = resolve_effective_model_config(
+                None,
+                "general-purpose",
+                &ModelOverride::Inherit,
+                &ctx,
+            )
+            .await;
+            assert_eq!(model_id.0.as_ref(), model, "auth present={}", ctx.auth.is_some());
+            assert_eq!(config.model, model);
+            assert_eq!(config.api_key.as_deref(), Some(key));
+            assert_eq!(config.base_url, base_url);
+            assert!(
+                config.bearer_resolver.is_none(),
+                "{model} must keep its own credential"
+            );
+        }
+    }
+}
 /// The override path wires the resolver for a session key regardless of freshness. Hard-expired (the post-sleep 401 window) is the case that matters.
 /// Gating on whether the key is still valid would freeze the subagent for life. The sampler strips the dead seeded key at request time instead.
 #[test]

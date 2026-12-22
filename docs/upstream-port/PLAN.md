@@ -56,6 +56,10 @@ Never decompile the official `grok` binary and never paste recovered pseudocode 
 
 Append new entries as `D-019`, `D-020`, and so on. Do not renumber.
 
+### D-462 — `/loop` runs on an xAI API key and on another model endpoint
+
+`v106-x11`. `/loop` resolves when `scheduler_create` is registered (`BuiltinGate::Scheduler` in `crates/codegen/xai-grok-shell/src/session/slash_commands.rs`, set from the registered tool names in `build_local_command_availability`). The grok-build toolset includes that tool (`grok_build_core_toolset_with` in `crates/codegen/xai-grok-agent/src/config.rs`). `loop_resolves_when_scheduler_is_available` turns `/loop 5m check deploy` into `loop_schedule_instruction`, which calls `scheduler_create` with `fire_immediately: true`. The scheduler actor fires a `general-purpose` child and leaves `runtime_overrides.model` empty (`background_fire_spawns_loop_subagent` in `crates/codegen/xai-grok-tools/src/implementations/grok_build/scheduler/actor.rs`). `AgentDefinition::general_purpose` inherits the parent model. `run_shell_child` resolves that through `resolve_effective_model_config`. `loop_iteration_keeps_an_xai_api_key_and_a_custom_endpoint` runs that inherit under `xai.api_key` for the public API key on `https://api.x.ai/v1` and for a custom endpoint key on its own base URL, with and without a session object present. Both keep the key and the URL, and neither installs a bearer resolver, so the sampler keeps the endpoint credential. The next pending row is `v106-x12`.
+
 ### D-461 — A slash after a `!` command stays after that command on reload
 
 `v106-x10`. A `!` command is one text block of the raw command with `bash_command` content meta (`Effect::SendBashCommand` in `crates/codegen/xai-grok-pager/src/app/effects/mod.rs`). `handle_turn_input` (`crates/codegen/xai-grok-shell/src/session/acp_session_impl/turn.rs`) takes that block into `handle_direct_bash_command` before slash resolution. The user chunk is written to persistence immediately, and the Execute tool goes out through the session event queue. `flush_to_disk` waits until that queue has forwarded the tool call and its completion. The pager holds a following slash until the bash turn is idle (`maybe_drain_queue`). `/compact` then persists with `persist_typed_compact_prompt`, and any other host-turn slash uses `persist_host_turn_user_echo`. Reload walks `prepare_replay_lines` and `ReplayToolCollapser` in that file order (`replay_session_updates`). `slash_after_a_finished_bash_command_reloads_after_that_command` runs this schedule: the command row and the execute card are already before `/compact` and a later host-turn `/help`. The next pending row is `v106-x11`.
@@ -2103,7 +2107,7 @@ Refresh these numbers at the end of a session.
 | Wave | Name | Pending | Skipped | Done | Already | Deferred |
 |---|---|---:|---:|---:|---:|---:|
 | W1 | Breaking changes | 0 | 0 | 6 | 0 | 2 |
-| W2 | CLI surface | 33 | 0 | 42 | 12 | 19 |
+| W2 | CLI surface | 32 | 0 | 42 | 13 | 19 |
 | W3 | Permissions, sandbox, and config | 31 | 0 | 34 | 14 | 13 |
 | W6 | Memory | 0 | 0 | 6 | 1 | 0 |
 | W4 | Hooks | 6 | 0 | 29 | 10 | 3 |
@@ -2120,9 +2124,9 @@ Refresh these numbers at the end of a session.
 | W15 | Performance | 6 | 0 | 25 | 6 | 5 |
 | W16 | Fork regression | 0 | 0 | 9 | 0 | 0 |
 
-Catalog rows: 1287. Pending: 169. Skipped: 10. Done: 852. Already: 142. Deferred: 114.
+Catalog rows: 1287. Pending: 168. Skipped: 10. Done: 852. Already: 143. Deferred: 114.
 
-**Next:** `v106-x11`.
+**Next:** `v106-x12`.
 
 ## Waves
 
@@ -2132,7 +2136,7 @@ Pending: 0. Done: 6. Deferred: 2 (`v108-b01`; `v51-b01`, D-020). Look first: Sha
 
 ### W2 — CLI surface
 
-Pending: 33. Done: 42 (`v106-f01`, D-459; `v104-x09`, D-447; `v104-x04`, D-444; `v104-f01`, D-443; `v103-x12`; `v103-x10`; `v103-x03`; `v102-x14`, D-432; `v102-x11`, D-430; `v102-x07`, D-428; `v102-x03`, D-425; `v102-x02`, D-424; `v101-x04`, D-416; `v101-x02`, D-415; `v101-x01`, D-414; `v100-x02`, D-403; `v99-f07`, D-387; `v99-f05`, D-386; `v99-f03`, D-384; `v92-f01`; `v91-f04`; `v91-f03`; `v89-f02`). Already: 12 (`v106-x10`, D-461; `v106-x08`, D-460; `v104-x11`, D-449; `v104-x10`, D-448; `v103-x09`, D-438; `v103-x07`, D-437; `v102-x08`, D-429; `v100-x06`, D-406; `v100-x05`, D-405; `v100-x03`, D-404; `v99-f08`, D-388; `v89-x07`, D-335). Deferred: 19 (`v104-x08`, D-446; `v104-x06`, D-445; `v103-x11`, D-439; `v103-x05`, D-436; `v103-x04`, D-435; `v102-x12`, D-431; `v102-x06`, D-427; `v102-x04`, D-426; `v101-x08`, D-417; `v99-f04`, D-385; `v99-x08`; `v99-x14`; `v109-f05`; `v110-f02`; `v111-f02`; `v111-x15`; `v112-x06`; `v112-x15`; `v86-x21`, D-265). Look first: Clap structs in `crates/codegen/xai-grok-pager-bin/src/main.rs`. `grok -p --resume` with another flag names that flag (`v86-x32`, D-266). Cursor worker already exists: `xai-grok-shell/src/agent/cursor_worker_config.rs` and the leader's `CursorWorkerStartArgs`. `grok usage` today prints session tokens. A plan-limit query that needs a background service not present in this tree is deferred, not invented. Bundled MinGit selects schannel in its system gitconfig when a child is given that git, and when the installer publishes the tree. A global or repo backend still wins. Windows was not run (`v83-x03`, D-239).
+Pending: 32. Done: 42 (`v106-f01`, D-459; `v104-x09`, D-447; `v104-x04`, D-444; `v104-f01`, D-443; `v103-x12`; `v103-x10`; `v103-x03`; `v102-x14`, D-432; `v102-x11`, D-430; `v102-x07`, D-428; `v102-x03`, D-425; `v102-x02`, D-424; `v101-x04`, D-416; `v101-x02`, D-415; `v101-x01`, D-414; `v100-x02`, D-403; `v99-f07`, D-387; `v99-f05`, D-386; `v99-f03`, D-384; `v92-f01`; `v91-f04`; `v91-f03`; `v89-f02`). Already: 13 (`v106-x11`, D-462; `v106-x10`, D-461; `v106-x08`, D-460; `v104-x11`, D-449; `v104-x10`, D-448; `v103-x09`, D-438; `v103-x07`, D-437; `v102-x08`, D-429; `v100-x06`, D-406; `v100-x05`, D-405; `v100-x03`, D-404; `v99-f08`, D-388; `v89-x07`, D-335). Deferred: 19 (`v104-x08`, D-446; `v104-x06`, D-445; `v103-x11`, D-439; `v103-x05`, D-436; `v103-x04`, D-435; `v102-x12`, D-431; `v102-x06`, D-427; `v102-x04`, D-426; `v101-x08`, D-417; `v99-f04`, D-385; `v99-x08`; `v99-x14`; `v109-f05`; `v110-f02`; `v111-f02`; `v111-x15`; `v112-x06`; `v112-x15`; `v86-x21`, D-265). Look first: Clap structs in `crates/codegen/xai-grok-pager-bin/src/main.rs`. `grok -p --resume` with another flag names that flag (`v86-x32`, D-266). Cursor worker already exists: `xai-grok-shell/src/agent/cursor_worker_config.rs` and the leader's `CursorWorkerStartArgs`. `grok usage` today prints session tokens. A plan-limit query that needs a background service not present in this tree is deferred, not invented. Bundled MinGit selects schannel in its system gitconfig when a child is given that git, and when the installer publishes the tree. A global or repo backend still wins. Windows was not run (`v83-x03`, D-239).
 
 ### W3 — Permissions, sandbox, and config
 
@@ -3098,7 +3102,7 @@ id | status | wave | kind | flag | covered | note
 - v106-f01 | done | W2 | Features |  |  | **`gork`** is a command alias that runs the same Grok CLI.
 - v106-x08 | already | W2 | Bug Fixes |  |  | **In Grok Build 2.0**, a session fork keeps a `/compact` typed on an imported chat.
 - v106-x10 | already | W2 | Bug Fixes |  |  | **In Grok Build 2.0**, a slash command sent right after a `!` shell command no longer appears before that command when you reload the session.
-- v106-x11 | pending | W2 | Bug Fixes |  |  | **In Grok Build 2.0**, `/loop` runs when you are signed in with an xAI API key or another model endpoint.
+- v106-x11 | already | W2 | Bug Fixes |  |  | **In Grok Build 2.0**, `/loop` runs when you are signed in with an xAI API key or another model endpoint.
 - v106-x12 | pending | W2 | Bug Fixes |  |  | **In Grok Build 2.0**, a request retries over HTTP/1.1 when a proxy does not negotiate HTTP/2, instead of failing with a protocol error.
 - v106-x13 | pending | W2 | Bug Fixes |  |  | **In Grok Build 2.0**, long turns on third-party models compact before the context window fills, so the turn can continue.
 - v107-x09 | pending | W2 | Bug Fixes |  |  | **In Grok Build 2.0**, restoring a session's code keeps a commit or branch you switched to while the session was idle.
