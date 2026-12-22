@@ -236,6 +236,9 @@ pub(super) fn build_grok_auth(
 pub(super) struct Discovery {
     pub(super) authorization_endpoint: String,
     pub(super) token_endpoint: String,
+    /// RFC 7009. Absent when this issuer has no server-side revoke.
+    #[serde(default)]
+    pub(super) revocation_endpoint: Option<String>,
     #[serde(default)]
     pub(super) jwks_uri: Option<String>,
     #[serde(default)]
@@ -297,11 +300,73 @@ async fn discover_once(issuer_key: &str) -> anyhow::Result<Discovery> {
     tracing::debug!(
         authorization_endpoint = %doc.authorization_endpoint,
         token_endpoint = %doc.token_endpoint,
+        revocation_endpoint = ?doc.revocation_endpoint,
         jwks_uri = ?doc.jwks_uri,
         id_token_algs = ?doc.id_token_signing_alg_values_supported,
         "OIDC: discovery complete"
     );
     Ok(doc)
+}
+/// Whether the issuer accepted a refresh-token revocation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RefreshTokenRevocation {
+    /// `revocation_endpoint` returned 2xx. RFC 7009 uses 200 for an already-invalid token too.
+    Revoked,
+    /// No endpoint in discovery, or the POST never completed.
+    NotSent,
+    /// The endpoint answered and refused the token.
+    Rejected,
+}
+/// One unretried RFC 7009 POST of `refresh_token`. The token is not logged.
+/// Callers still delete the local login when this is [`RefreshTokenRevocation::NotSent`]
+/// or [`RefreshTokenRevocation::Rejected`].
+pub(crate) async fn revoke_refresh_token(
+    issuer: &str,
+    client_id: &str,
+    refresh_token: &str,
+) -> RefreshTokenRevocation {
+    let doc = match discover(issuer).await {
+        Ok(doc) => doc,
+        Err(err) => {
+            tracing::debug!(error = %err, "OIDC: revocation discovery failed");
+            return RefreshTokenRevocation::NotSent;
+        }
+    };
+    let Some(endpoint) = doc
+        .revocation_endpoint
+        .as_deref()
+        .filter(|endpoint| !endpoint.is_empty())
+    else {
+        tracing::debug!("OIDC: discovery has no revocation endpoint");
+        return RefreshTokenRevocation::NotSent;
+    };
+    let response = with_alpha_test_key(
+        xai_grok_http::shared_client()
+            .post(endpoint)
+            .form(&[
+                ("token", refresh_token),
+                ("token_type_hint", "refresh_token"),
+                ("client_id", client_id),
+            ])
+            .timeout(StdDuration::from_secs(5)),
+        endpoint,
+    )
+    .send()
+    .await;
+    match response {
+        Ok(response) if response.status().is_success() => RefreshTokenRevocation::Revoked,
+        Ok(response) => {
+            tracing::warn!(
+                status = response.status().as_u16(),
+                "OIDC: refresh-token revocation rejected"
+            );
+            RefreshTokenRevocation::Rejected
+        }
+        Err(err) => {
+            tracing::warn!(error = %err, "OIDC: refresh-token revocation was not sent");
+            RefreshTokenRevocation::NotSent
+        }
+    }
 }
 #[cfg(test)]
 pub(super) fn clear_discovery_cache() {
@@ -758,6 +823,7 @@ mod tests {
         let discovery = Discovery {
             authorization_endpoint: "https://example.okta.com/authorize".into(),
             token_endpoint: "https://example.okta.com/token".into(),
+            revocation_endpoint: None,
             jwks_uri: None,
             id_token_signing_alg_values_supported: None,
         };
@@ -814,6 +880,7 @@ mod tests {
         let discovery = Discovery {
             authorization_endpoint: "https://auth.x.ai/authorize".into(),
             token_endpoint: "https://auth.x.ai/token".into(),
+            revocation_endpoint: None,
             jwks_uri: None,
             id_token_signing_alg_values_supported: None,
         };
@@ -858,6 +925,7 @@ mod tests {
         let discovery = Discovery {
             authorization_endpoint: "https://auth.x.ai/authorize".into(),
             token_endpoint: "https://auth.x.ai/token".into(),
+            revocation_endpoint: None,
             jwks_uri: None,
             id_token_signing_alg_values_supported: None,
         };
@@ -887,6 +955,7 @@ mod tests {
         let discovery = Discovery {
             authorization_endpoint: "https://example.okta.com/authorize".into(),
             token_endpoint: "https://example.okta.com/token".into(),
+            revocation_endpoint: None,
             jwks_uri: Some("https://example.okta.com/jwks".into()),
             id_token_signing_alg_values_supported: Some(vec!["RS256".into()]),
         };

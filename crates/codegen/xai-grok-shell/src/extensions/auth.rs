@@ -177,6 +177,7 @@ async fn handle_logout(agent: &MvpAgent, args: &acp::ExtRequest) -> ExtResult {
         params.scope.as_deref(),
         xai_grok_cloud_config::managed_config::clear_orphan,
     )
+    .await
     .map_err(|e| acp::Error::internal_error().data(format!("failed to logout: {e}")))?;
     // `auth.lifecycle` (not `auth`) avoids colliding with the pre-existing per-request `AuthManager::auth()` `#[instrument]` span
     xai_grok_telemetry::event_span!("auth.lifecycle", action = "logout", success = true);

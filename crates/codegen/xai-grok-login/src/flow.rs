@@ -996,9 +996,10 @@ fn refuse_withheld_login() -> anyhow::Result<()> {
     }
 }
 /// Core logout logic shared by the CLI subcommand and the ACP handler.
-/// `None` scope clears the default (same as `/logout`); `Some` removes only that scope entry.
+/// `None` scope clears the default (same as `/logout`) and revokes an OIDC browser grant first.
+/// `Some` removes only that scope entry and does not call the issuer.
 /// `clear_orphan_managed_config` is injected so this crate stays off the shell's managed config.
-pub fn perform_logout(
+pub async fn perform_logout(
     auth_manager: &AuthManager,
     scope: Option<&str>,
     clear_orphan_managed_config: impl FnOnce(),
@@ -1012,6 +1013,13 @@ pub fn perform_logout(
     let auth = auth_manager.current_or_expired();
     let email = auth.as_ref().and_then(|a| a.email.clone());
     let was_logged_in = auth.is_some();
+    // Unscoped logout is `/logout` and `grok logout`. Revoke before the file delete so the
+    // issuer still has the refresh token this computer is about to drop.
+    let server_sign_out = if was_logged_in && scope.is_none() {
+        end_browser_sign_in(auth.as_ref()).await
+    } else {
+        "not_attempted"
+    };
     xai_grok_telemetry::unified_log::info(
         "auth: logout",
         None,
@@ -1019,6 +1027,7 @@ pub fn perform_logout(
             "was_logged_in": was_logged_in,
             "scope": scope.unwrap_or("(current)"),
             "user_id": auth.as_ref().map(|a| a.user_id.clone()),
+            "server_sign_out": server_sign_out,
         })),
     );
     if was_logged_in {
@@ -1038,6 +1047,30 @@ pub fn perform_logout(
         email,
         api_key_still_set: crate::auth_method::has_xai_api_key_env(),
     })
+}
+/// OIDC with a refresh token is the browser sign-in. API keys and issuers with no
+/// revocation endpoint stay local. A miss does not keep the login on this computer.
+async fn end_browser_sign_in(auth: Option<&GrokAuth>) -> &'static str {
+    let Some(auth) = auth else {
+        return "no_login";
+    };
+    if auth.auth_mode != crate::AuthMode::Oidc {
+        return "not_browser";
+    }
+    let Some(issuer) = auth.oidc_issuer.as_deref().filter(|s| !s.is_empty()) else {
+        return "no_issuer";
+    };
+    let Some(client_id) = auth.oidc_client_id.as_deref().filter(|s| !s.is_empty()) else {
+        return "no_client";
+    };
+    let Some(refresh_token) = auth.refresh_token.as_deref().filter(|s| !s.is_empty()) else {
+        return "no_refresh_token";
+    };
+    match crate::oidc::protocol::revoke_refresh_token(issuer, client_id, refresh_token).await {
+        crate::oidc::protocol::RefreshTokenRevocation::Revoked => "revoked",
+        crate::oidc::protocol::RefreshTokenRevocation::NotSent => "not_sent",
+        crate::oidc::protocol::RefreshTokenRevocation::Rejected => "rejected",
+    }
 }
 #[derive(serde::Deserialize)]
 struct LoginConfigResponse {
@@ -2172,6 +2205,173 @@ mod tests {
             fs2::FileExt::try_lock_exclusive(&probe).is_err(),
             "the flock must still be held exclusively after the bounded refresh"
         );
+    }
+    struct RevokeHit {
+        token: String,
+        hint: String,
+        client_id: String,
+        refresh_still_on_disk: bool,
+    }
+    const BROWSER_REFRESH: &str = "browser-refresh-token";
+    const BROWSER_CLIENT: &str = "cli-client";
+    async fn serve_revocation(
+        auth_path: std::path::PathBuf,
+        advertise: bool,
+        status: axum::http::StatusCode,
+    ) -> (
+        String,
+        std::sync::Arc<parking_lot::Mutex<Vec<RevokeHit>>>,
+        tokio::task::JoinHandle<()>,
+    ) {
+        let hits = std::sync::Arc::new(parking_lot::Mutex::new(Vec::new()));
+        let hits_for_route = hits.clone();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let issuer = format!(
+            "http://127.0.0.1:{}",
+            listener.local_addr().unwrap().port()
+        );
+        let issuer_for_doc = issuer.clone();
+        let app = axum::Router::new()
+            .route(
+                "/.well-known/openid-configuration",
+                axum::routing::get(move || {
+                    let issuer = issuer_for_doc.clone();
+                    let revocation = advertise.then(|| format!("{issuer}/oauth2/revoke"));
+                    async move {
+                        axum::Json(serde_json::json!({
+                            "authorization_endpoint": format!("{issuer}/authorize"),
+                            "token_endpoint": format!("{issuer}/token"),
+                            "revocation_endpoint": revocation,
+                        }))
+                    }
+                }),
+            )
+            .route(
+                "/oauth2/revoke",
+                axum::routing::post(move |body: axum::extract::Form<Vec<(String, String)>>| {
+                    let hits = hits_for_route.clone();
+                    let auth_path = auth_path.clone();
+                    async move {
+                        let on_disk = std::fs::read_to_string(&auth_path).unwrap_or_default();
+                        let field = |name: &str| {
+                            body.iter()
+                                .find(|(key, _)| key == name)
+                                .map(|(_, value)| value.clone())
+                                .unwrap_or_default()
+                        };
+                        hits.lock().push(RevokeHit {
+                            token: field("token"),
+                            hint: field("token_type_hint"),
+                            client_id: field("client_id"),
+                            refresh_still_on_disk: on_disk.contains(BROWSER_REFRESH),
+                        });
+                        status
+                    }
+                }),
+            );
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        (issuer, hits, server)
+    }
+    fn store_login(dir: &Path, auth: GrokAuth) -> AuthManager {
+        let cfg = GrokComConfig::default();
+        let path = crate::storage::auth_json_path(dir);
+        let mut store = crate::model::AuthStore::new();
+        store.insert(cfg.auth_scope(), auth);
+        crate::storage::write_auth_json(&path, &store).unwrap();
+        AuthManager::new(dir, cfg)
+    }
+    fn browser_login(issuer: &str) -> GrokAuth {
+        GrokAuth {
+            key: "access-token".into(),
+            auth_mode: AuthMode::Oidc,
+            email: Some("ada@example.com".into()),
+            refresh_token: Some(BROWSER_REFRESH.into()),
+            oidc_issuer: Some(issuer.into()),
+            oidc_client_id: Some(BROWSER_CLIENT.into()),
+            expires_at: Some(Utc::now() + chrono::Duration::hours(1)),
+            ..GrokAuth::test_default()
+        }
+    }
+    #[tokio::test]
+    async fn browser_sign_in_logout_revokes_the_refresh_token_before_deleting_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let auth_path = crate::storage::auth_json_path(dir.path());
+        let (issuer, hits, server) =
+            serve_revocation(auth_path.clone(), true, axum::http::StatusCode::OK).await;
+        let manager = store_login(dir.path(), browser_login(&issuer));
+        let result = perform_logout(&manager, None, || {}).await.unwrap();
+        server.abort();
+        assert!(result.was_logged_in);
+        assert_eq!(result.email.as_deref(), Some("ada@example.com"));
+        assert!(manager.current_or_expired().is_none());
+        assert!(!auth_path.exists(), "local login is deleted after revoke");
+        let hits = hits.lock();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].token, BROWSER_REFRESH);
+        assert_eq!(hits[0].hint, "refresh_token");
+        assert_eq!(hits[0].client_id, BROWSER_CLIENT);
+        assert!(
+            hits[0].refresh_still_on_disk,
+            "refresh token must still be stored when the issuer is asked to revoke it"
+        );
+    }
+    #[tokio::test]
+    async fn browser_sign_in_logout_clears_local_when_revocation_is_rejected() {
+        let dir = tempfile::tempdir().unwrap();
+        let auth_path = crate::storage::auth_json_path(dir.path());
+        let (issuer, hits, server) = serve_revocation(
+            auth_path.clone(),
+            true,
+            axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+        )
+        .await;
+        let manager = store_login(dir.path(), browser_login(&issuer));
+        let result = perform_logout(&manager, None, || {}).await.unwrap();
+        server.abort();
+        assert!(result.was_logged_in);
+        assert!(manager.current_or_expired().is_none());
+        assert!(!auth_path.exists());
+        let hits = hits.lock();
+        assert_eq!(hits.len(), 1);
+        assert!(hits[0].refresh_still_on_disk);
+    }
+    #[tokio::test]
+    async fn browser_sign_in_logout_of_an_api_key_does_not_call_the_idp() {
+        let dir = tempfile::tempdir().unwrap();
+        let auth_path = crate::storage::auth_json_path(dir.path());
+        let (issuer, hits, server) =
+            serve_revocation(auth_path.clone(), true, axum::http::StatusCode::OK).await;
+        let manager = store_login(
+            dir.path(),
+            GrokAuth {
+                key: "xai-test-key".into(),
+                auth_mode: AuthMode::ApiKey,
+                refresh_token: Some(BROWSER_REFRESH.into()),
+                oidc_issuer: Some(issuer),
+                oidc_client_id: Some(BROWSER_CLIENT.into()),
+                ..GrokAuth::test_default()
+            },
+        );
+        perform_logout(&manager, None, || {}).await.unwrap();
+        server.abort();
+        assert!(hits.lock().is_empty(), "an API key is not a browser grant");
+        assert!(!auth_path.exists());
+        assert!(manager.current_or_expired().is_none());
+    }
+    #[tokio::test]
+    async fn browser_sign_in_logout_without_a_revocation_endpoint_stays_local() {
+        let dir = tempfile::tempdir().unwrap();
+        let auth_path = crate::storage::auth_json_path(dir.path());
+        let (issuer, hits, server) =
+            serve_revocation(auth_path.clone(), false, axum::http::StatusCode::OK).await;
+        let manager = store_login(dir.path(), browser_login(&issuer));
+        perform_logout(&manager, None, || {}).await.unwrap();
+        server.abort();
+        assert!(
+            hits.lock().is_empty(),
+            "logout must not invent a revocation URL"
+        );
+        assert!(!auth_path.exists());
     }
     mod login_config {
         use super::super::{LoginConfigResponse, fetch_login_device_flow};

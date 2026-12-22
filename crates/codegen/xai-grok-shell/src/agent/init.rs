@@ -587,7 +587,9 @@ pub async fn apply_post_login_config(
 }
 /// `grok logout` CLI subcommand: clear the cached session and, when one was cleared, drop any orphaned synced files.
 /// The orphan cleanup runs here in shell so auth stays out of managed config.
-pub fn run_cli_logout(grok_com_config: &xai_grok_login::GrokComConfig) -> anyhow::Result<()> {
+pub async fn run_cli_logout(
+    grok_com_config: &xai_grok_login::GrokComConfig,
+) -> anyhow::Result<()> {
     let grok_home = xai_grok_shell_base::util::grok_home::grok_home();
     let auth_manager = xai_grok_login::AuthManager::new_with_proxy_base_url(
         &grok_home,
@@ -599,6 +601,7 @@ pub fn run_cli_logout(grok_com_config: &xai_grok_login::GrokComConfig) -> anyhow
         None,
         xai_grok_cloud_config::managed_config::clear_orphan,
     )
+    .await
     .map_err(|e| anyhow::anyhow!("Failed to clear auth: {e}"))?;
     if !result.was_logged_in {
         eprintln!("No cached session to log out of.");
