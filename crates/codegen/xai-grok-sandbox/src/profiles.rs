@@ -257,6 +257,42 @@ pub fn ancestor_hook_read_dirs(cwd: &Path, git_root: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
+/// Reads a subfolder launch needs when the trusted repo's `.git` is a file.
+/// The launch folder grant does not cover that file or the git dir it names.
+/// A `.git` directory is already the normal discovery walk and is not added here.
+pub fn ancestor_gitfile_read_paths(cwd: &Path, git_root: &Path) -> Vec<PathBuf> {
+    if cwd == git_root || !cwd.starts_with(git_root) {
+        return Vec::new();
+    }
+    let dot_git = git_root.join(".git");
+    let Ok(text) = std::fs::read_to_string(&dot_git) else {
+        return Vec::new();
+    };
+    let mut paths = vec![dot_git];
+    if let Some(git_dir) = gitdir_line_target(git_root, &text)
+        && git_dir.is_dir()
+        && !paths.iter().any(|path| path == &git_dir)
+    {
+        paths.push(git_dir);
+    }
+    paths
+}
+
+fn gitdir_line_target(base: &Path, text: &str) -> Option<PathBuf> {
+    let rest = text.lines().next()?.trim().strip_prefix("gitdir:")?;
+    let rest = rest.trim();
+    if rest.is_empty() {
+        return None;
+    }
+    let path = PathBuf::from(rest);
+    let path = if path.is_absolute() {
+        path
+    } else {
+        base.join(path)
+    };
+    Some(dunce::canonicalize(&path).unwrap_or(path))
+}
+
 fn include_custom_ca_reads(profile: &mut SandboxProfile, paths: &[PathBuf]) {
     for path in paths {
         if profile.read_only.iter().any(|existing| existing == path)
@@ -1375,6 +1411,31 @@ mod tests {
         assert_eq!(reads, vec![hooks]);
         assert!(ancestor_hook_read_dirs(&root, &root).is_empty());
         assert!(ancestor_hook_read_dirs(Path::new("/opt/ws-fixture/other"), &root).is_empty());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_subfolder_of_a_gitfile_repo_can_read_the_git_pointer() {
+        let root = std::env::temp_dir().join(format!("grok-gitfile-trust-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let repo = root.join("repo");
+        let sub = repo.join("crates").join("app");
+        let git_dir = root.join("gitdirs").join("repo");
+        std::fs::create_dir_all(&sub).unwrap();
+        std::fs::create_dir_all(&git_dir).unwrap();
+        std::fs::write(repo.join(".git"), format!("gitdir: {}\n", git_dir.display())).unwrap();
+        let git_dir = dunce::canonicalize(&git_dir).unwrap();
+        let dot_git = repo.join(".git");
+        let reads = ancestor_gitfile_read_paths(&sub, &repo);
+        assert!(reads.iter().any(|path| path == &dot_git), "{reads:?}");
+        assert!(reads.iter().any(|path| path == &git_dir), "{reads:?}");
+        assert!(ancestor_gitfile_read_paths(&repo, &repo).is_empty());
+        std::fs::remove_file(repo.join(".git")).unwrap();
+        std::fs::create_dir_all(repo.join(".git")).unwrap();
+        assert!(
+            ancestor_gitfile_read_paths(&sub, &repo).is_empty(),
+            "a .git directory is not this grant"
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 

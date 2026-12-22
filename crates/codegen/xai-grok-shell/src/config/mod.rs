@@ -1369,7 +1369,12 @@ fn register_trusted_subfolder_hook_reads(
     else {
         return;
     };
-    let reads = xai_grok_sandbox::ancestor_hook_read_dirs(workspace, &root);
+    let mut reads = xai_grok_sandbox::ancestor_hook_read_dirs(workspace, &root);
+    for path in xai_grok_sandbox::ancestor_gitfile_read_paths(workspace, &root) {
+        if !reads.iter().any(|existing| existing == &path) {
+            reads.push(path);
+        }
+    }
     if !reads.is_empty() {
         xai_grok_sandbox::set_extra_read_roots(reads);
     }
