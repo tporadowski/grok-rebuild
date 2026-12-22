@@ -86,6 +86,109 @@ fn neutral_update(info: &Info, text: &str) -> SessionUpdate {
     SessionUpdate::Acp(Box::new(notification(info, text)))
 }
 
+fn user_prompt(info: &Info, text: &str, prompt_index: usize) -> SessionUpdate {
+    SessionUpdate::Acp(Box::new(acp::SessionNotification::new(
+        info.id.clone(),
+        acp::SessionUpdate::UserMessageChunk(
+            acp::ContentChunk::new(acp::ContentBlock::Text(acp::TextContent::new(text)))
+                .meta(serde_json::json!({ "promptIndex": prompt_index }).as_object().cloned()),
+        ),
+    )))
+}
+
+fn host_slash(info: &Info, text: &str) -> SessionUpdate {
+    SessionUpdate::Acp(Box::new(acp::SessionNotification::new(
+        info.id.clone(),
+        acp::SessionUpdate::UserMessageChunk(
+            acp::ContentChunk::new(acp::ContentBlock::Text(acp::TextContent::new(text))).meta(
+                serde_json::json!({ "hostTurn": true })
+                    .as_object()
+                    .cloned(),
+            ),
+        ),
+    )))
+}
+
+fn rewind_to(info: &Info, target: usize) -> SessionUpdate {
+    SessionUpdate::Xai(Box::new(crate::extensions::notification::SessionNotification {
+        session_id: info.id.clone(),
+        update: crate::extensions::notification::SessionUpdate::RewindMarker {
+            target_prompt_index: target,
+            created_at: "2026-01-01T00:00:00Z".to_string(),
+        },
+        meta: None,
+    }))
+}
+
+/// A slash typed after rewinding to the start must replay on its own.
+/// The prompt it follows is still in the merge buffer when the marker is written.
+#[tokio::test]
+async fn slash_after_rewind_to_start_replays_after_the_marker() {
+    let dir = tempfile::tempdir().unwrap();
+    let info = Info {
+        id: acp::SessionId::new("rewind-start-slash"),
+        cwd: "/test".into(),
+    };
+    let storage = Arc::new(JsonlStorageAdapter::with_explicit_session_dir(
+        dir.path().to_path_buf(),
+    ));
+    storage
+        .init_session(&info, default_model_id())
+        .await
+        .unwrap();
+    let actor = test_actor(info.clone(), storage);
+    for update in [
+        user_prompt(&info, "old prompt", 0),
+        rewind_to(&info, 0),
+        host_slash(&info, "/compact"),
+        host_slash(&info, "/session-info"),
+    ] {
+        actor
+            .handle
+            .tx
+            .send(PersistenceMsg::Update(update))
+            .unwrap();
+    }
+    let (respond_to, response) = tokio::sync::oneshot::channel();
+    actor
+        .handle
+        .tx
+        .send(PersistenceMsg::FlushAndAck { respond_to })
+        .unwrap();
+    response.await.unwrap().unwrap();
+
+    let updates = std::fs::read_to_string(dir.path().join("updates.jsonl")).unwrap();
+    let marker = updates
+        .lines()
+        .position(|line| line.contains("rewind_marker"))
+        .expect("rewind marker on disk");
+    let old_prompt = updates
+        .lines()
+        .position(|line| line.contains("old prompt"))
+        .expect("buffered prompt flushed");
+    assert!(
+        old_prompt < marker,
+        "the buffered prompt must stay in the discarded timeline\n{updates}"
+    );
+    let replay = crate::session::storage::prepare_replay_lines(&updates, None);
+    let replayed = replay.lines.join("\n");
+    assert!(
+        !replayed.contains("old prompt"),
+        "rewind to the start drops the buffered prompt\n{replayed}"
+    );
+    let compact = replayed
+        .find("/compact")
+        .expect("typed /compact replays");
+    let session_info = replayed
+        .find("/session-info")
+        .expect("typed /session-info replays");
+    assert!(
+        compact < session_info,
+        "slashes keep send order\n{replayed}"
+    );
+    actor.stop().await;
+}
+
 #[tokio::test]
 async fn writeback_backfill_is_fresh_only_and_acp_only() {
     let info = Info {

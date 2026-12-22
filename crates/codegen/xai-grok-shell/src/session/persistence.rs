@@ -2278,9 +2278,21 @@ impl SessionPersistence {
                                 }
                             }
                         }
-                        SessionUpdate::Xai(_) => {
-                            // xAI notifications are written directly without merging
-                            if let Err(error) = self.write_update(&update).await {
+                        SessionUpdate::Xai(notification) => {
+                            // The last ACP chunk is still in the merge buffer. A rewind
+                            // marker has to follow it, or a slash typed after rewinding
+                            // to the start replays inside the turn that was discarded.
+                            if matches!(
+                                notification.update,
+                                crate::extensions::notification::SessionUpdate::RewindMarker { .. }
+                            ) && let Err(error) = self.drain_pending().await
+                            {
+                                tracing::warn!(%error, "failed to flush the transcript before a rewind marker");
+                            }
+                            if let Err(error) = self
+                                .write_update(&SessionUpdate::Xai(notification))
+                                .await
+                            {
                                 tracing::warn!(%error, "failed to write update");
                             }
                         }
