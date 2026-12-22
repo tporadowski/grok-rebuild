@@ -1419,6 +1419,15 @@ pub(in crate::app::dispatch) fn refuse_chat_mode_build_agent(app: &mut AppView, 
         }
     }
 }
+/// A broken project `.grok/config.toml` drops its rules. Say so in the session.
+pub(in crate::app::dispatch) fn note_broken_project_config(agent: &mut AgentView) {
+    for line in xai_grok_workspace::permission::resolution::broken_project_config_warnings(
+        &agent.session.cwd,
+    ) {
+        agent.scrollback.push_block(RenderBlock::system(line));
+    }
+}
+
 pub(in crate::app::dispatch) fn handle_session_created(
     app: &mut AppView,
     agent_id: AgentId,
@@ -1449,6 +1458,7 @@ pub(in crate::app::dispatch) fn handle_session_created(
                 session_id_clone.0,
             )));
         }
+        note_broken_project_config(agent);
         agent.bind_session_id(session_id);
         if let Some(m) = new_models {
             let created_via_new = agent.session.created_via_new;
@@ -1597,6 +1607,7 @@ pub(in crate::app::dispatch) fn handle_worktree_session_created(
         if let Some(summary) = strategy_summary {
             agent.scrollback.push_block(RenderBlock::system(summary));
         }
+        note_broken_project_config(agent);
         let deferred = apply_deferred_model_switch(agent, app.cli_effort_token.as_deref());
         let deferred_mode = agent.deferred_session_mode.take();
         let deferred_permission = agent.deferred_permission_mode.take();

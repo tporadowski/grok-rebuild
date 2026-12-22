@@ -1308,6 +1308,7 @@ pub(in crate::app::dispatch) fn handle_session_loaded(
             );
             agent.scrollback.push_block(RenderBlock::system(banner));
         }
+        super::lifecycle::note_broken_project_config(agent);
         let adopting = running_prompt_id
             .as_deref()
             .is_some_and(|pid| agent.should_adopt_running_prompt(pid));

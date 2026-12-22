@@ -23,6 +23,31 @@ fn pending_trust_workspace() -> (tempfile::TempDir, std::path::PathBuf, AppView)
     (repo, workspace, app)
 }
 #[test]
+fn a_broken_project_config_warns_in_the_session() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join(".grok")).unwrap();
+    std::fs::write(dir.path().join(".grok/config.toml"), "not = [valid\n").unwrap();
+    let mut app = test_app_with_agent();
+    let id = AgentId(0);
+    app.agents.get_mut(&id).unwrap().session.cwd = dir.path().to_path_buf();
+    crate::app::dispatch::session::lifecycle::note_broken_project_config(
+        app.agents.get_mut(&id).unwrap(),
+    );
+    let agent = expect_agent(&app, id);
+    assert!(
+        (0..agent.scrollback.len()).any(|index| {
+            matches!(
+                agent.scrollback.entry(index).map(|entry| &entry.block),
+                Some(crate::scrollback::block::RenderBlock::System(block))
+                    if block.text.contains("permission rules not loaded")
+                        && block.text.contains("could not be read")
+            )
+        }),
+        "a broken .grok/config.toml must warn in the session"
+    );
+}
+
+#[test]
 fn new_session_inherits_always_approve_from_the_active_tab() {
     let mut app = test_app_with_agent();
     app.default_yolo = false;

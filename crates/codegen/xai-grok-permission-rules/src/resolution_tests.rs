@@ -3132,3 +3132,27 @@ fn invalid_claude_settings_json_is_reported_as_not_loaded() {
     );
     assert!(line.contains("not valid JSON"), "{line}");
 }
+
+#[test]
+fn a_broken_project_config_says_its_rules_were_not_loaded() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(".grok").join("config.toml");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, "not = [valid\n").unwrap();
+
+    let lines = broken_project_config_warnings_in(std::slice::from_ref(&path));
+
+    let line = lines.first().expect("the broken file is a warning");
+    assert_eq!(lines.len(), 1);
+    assert!(
+        line.starts_with("grok: permission rules not loaded:"),
+        "{line}"
+    );
+    assert!(line.contains(&path.display().to_string()), "{line}");
+    assert!(line.contains("could not be read"), "{line}");
+    assert!(line.contains("TOML parse error"), "{line}");
+
+    let ok = dir.path().join("ok.toml");
+    std::fs::write(&ok, "[permission]\n").unwrap();
+    assert!(broken_project_config_warnings_in(std::slice::from_ref(&ok)).is_empty());
+}

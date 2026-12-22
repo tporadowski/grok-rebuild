@@ -429,6 +429,25 @@ pub fn skipped_permission_warning(skipped: &SkippedPermission) -> String {
     )
 }
 
+/// Session lines for project `.grok/config.toml` files that exist but cannot be read.
+/// A missing file is not a warning. The rules in a broken file are not loaded.
+pub fn broken_project_config_warnings(cwd: &Path) -> Vec<String> {
+    broken_project_config_warnings_in(&crate::project_config::find_project_configs(cwd))
+}
+
+pub fn broken_project_config_warnings_in(paths: &[PathBuf]) -> Vec<String> {
+    paths
+        .iter()
+        .filter_map(|path| match xai_grok_config::load_config_file(path) {
+            Ok(_) => None,
+            Err(error) => Some(skipped_permission_warning(&SkippedPermission {
+                rule: path.display().to_string(),
+                reason: format!("config.toml could not be read: {error}"),
+            })),
+        })
+        .collect()
+}
+
 /// Client `startupHints.permissionMode` pre-declares an allow for headless agent-initiated turns after the client hangs up.
 /// Any session-creating client may stamp it; it grants nothing a connected allow-all client could not, and never weakens deny or pre-prompt rejection.
 /// The always-approve pin kills it fleet-wide, and an explicit `defaultMode` outranks it.
