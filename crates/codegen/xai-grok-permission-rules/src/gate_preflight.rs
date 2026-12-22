@@ -143,6 +143,7 @@ mod tests {
             tool: ToolFilter::Bash,
             pattern: Some(pattern.to_owned()),
             pattern_mode: PatternMode::Glob,
+            written: None,
         }
     }
 
@@ -240,6 +241,7 @@ mod tests {
             tool: ToolFilter::Edit,
             pattern: Some("**/unrelated/**".into()),
             pattern_mode: PatternMode::Glob,
+            written: None,
         }]));
         let access = AccessKind::Edit("a".into());
         let preflight = GatePreflight::evaluate(Some(&restricted), &access, ws.path(), false);
@@ -259,6 +261,7 @@ mod tests {
             tool: ToolFilter::Grep,
             pattern: Some("**/unrelated/**".into()),
             pattern_mode: PatternMode::Glob,
+            written: None,
         }]));
         let grep_access = AccessKind::Grep {
             path: Some("a".into()),

@@ -53,6 +53,7 @@ fn synthetic_rules_for_default_mode(
                 tool: ToolFilter::Any,
                 pattern: None,
                 pattern_mode: PatternMode::Glob,
+                written: None,
             });
         }
     } else if effects.accept_edits {
@@ -62,6 +63,7 @@ fn synthetic_rules_for_default_mode(
             tool: ToolFilter::Edit,
             pattern: None,
             pattern_mode: PatternMode::Glob,
+            written: None,
         });
     }
 

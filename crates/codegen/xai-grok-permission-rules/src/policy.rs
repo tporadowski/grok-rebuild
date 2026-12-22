@@ -322,11 +322,16 @@ impl CompiledPolicy {
                         ToolFilter::WebSearch => "web_search",
                         ToolFilter::AgentMessage => "agent_message",
                     };
-                    let reason = match &rule.pattern {
-                        Some(pattern) => format!(
-                            "Denied by permission policy: deny rule on {tool_label} matching \"{pattern}\""
-                        ),
-                        None => format!("Denied by permission policy: deny rule on {tool_label}"),
+                    let reason = match rule.written.as_deref().filter(|text| !text.is_empty()) {
+                        Some(written) => format!("Denied by permission policy: {written}"),
+                        None => match &rule.pattern {
+                            Some(pattern) => format!(
+                                "Denied by permission policy: deny rule on {tool_label} matching \"{pattern}\""
+                            ),
+                            None => {
+                                format!("Denied by permission policy: deny rule on {tool_label}")
+                            }
+                        },
                     };
                     return Some(Decision::Reject(reason));
                 }
@@ -935,6 +940,7 @@ mod tests {
             tool: ToolFilter::Any,
             pattern: Some(pattern.to_string()),
             pattern_mode: PatternMode::Glob,
+            written: None,
         }
     }
 
@@ -944,6 +950,7 @@ mod tests {
             tool: ToolFilter::WebFetch,
             pattern: Some(pattern.to_string()),
             pattern_mode: PatternMode::Domain,
+            written: None,
         }
     }
 
@@ -1008,6 +1015,7 @@ mod tests {
             tool,
             pattern: pattern.map(str::to_string),
             pattern_mode: mode,
+            written: None,
         };
         let glob = |tool: ToolFilter, p: Option<&str>| rule(tool, p, PatternMode::Glob);
 
@@ -1152,6 +1160,7 @@ mod tests {
             tool: ToolFilter::Any,
             pattern: None,
             pattern_mode: PatternMode::Glob,
+            written: None,
         };
         assert!(matches(&AccessKind::Bash("anything".into()), &none_rule));
         assert!(matches(&AccessKind::Read(None), &none_rule));
@@ -1298,6 +1307,7 @@ mod tests {
             tool: ToolFilter::Edit,
             pattern: None,
             pattern_mode: PatternMode::Glob,
+            written: None,
         }]);
         assert!(evaluate_policy(&access, &edit_allow).is_none());
         assert!(matches!(
@@ -1369,6 +1379,7 @@ mod tests {
             tool: ToolFilter::Bash,
             pattern: Some(pattern.to_string()),
             pattern_mode: PatternMode::Glob,
+            written: None,
         }
     }
 
@@ -1791,6 +1802,7 @@ mod tests {
             tool: ToolFilter::Any,
             pattern: None,
             pattern_mode: PatternMode::Glob,
+            written: None,
         }]);
         let result = evaluate_policy(&AccessKind::Bash("anything".into()), &policy);
         assert!(
@@ -1802,12 +1814,36 @@ mod tests {
     // ── other tests from main ────────────────────────────────────────────
 
     #[test]
+    fn a_refusal_quotes_the_rule_that_was_written() {
+        use crate::rules::parse_permission_rule;
+        let bash = CompiledPolicy::new(PermissionConfig::new(vec![
+            parse_permission_rule("Bash(git:*)", RuleAction::Deny).unwrap(),
+        ]));
+        assert_eq!(
+            bash.evaluate(&AccessKind::Bash("git status".into())),
+            Some(Decision::Reject(
+                "Denied by permission policy: Bash(git:*)".into()
+            ))
+        );
+        let read = CompiledPolicy::new(PermissionConfig::new(vec![
+            parse_permission_rule("Read(notes.toml)", RuleAction::Deny).unwrap(),
+        ]));
+        assert_eq!(
+            read.evaluate(&AccessKind::Read(Some("notes.toml".into()))),
+            Some(Decision::Reject(
+                "Denied by permission policy: Read(notes.toml)".into()
+            ))
+        );
+    }
+
+    #[test]
     fn mcp_tool_respects_deny_policy() {
         let policy = PermissionConfig::new(vec![PermissionRule {
             action: RuleAction::Deny,
             tool: ToolFilter::Mcp,
             pattern: Some("evil_tool".into()),
             pattern_mode: PatternMode::Glob,
+            written: None,
         }]);
         let result = evaluate_policy(
             &AccessKind::MCPTool {
@@ -1828,6 +1864,7 @@ mod tests {
             tool: ToolFilter::Bash,
             pattern: Some(pattern.to_owned()),
             pattern_mode: PatternMode::Glob,
+            written: None,
         };
         for (pattern, cmd) in [
             ("python", "python -c 'import os'"),
@@ -1873,6 +1910,7 @@ mod tests {
             tool: ToolFilter::Bash,
             pattern: None,
             pattern_mode: PatternMode::Glob,
+            written: None,
         };
         let policy = CompiledPolicy::new(PermissionConfig::new(vec![narrow.clone()]));
         assert!(policy.narrow_allow_authorizes(&push));
@@ -1938,6 +1976,7 @@ mod tests {
             tool: ToolFilter::Edit,
             pattern: Some("src/**/*.rs".into()),
             pattern_mode: PatternMode::Glob,
+            written: None,
         }]);
         assert!(matches!(
             evaluate_policy(&AccessKind::Edit("src/lib.rs".into()), &policy),
@@ -1952,6 +1991,7 @@ mod tests {
             tool: ToolFilter::WebSearch,
             pattern: None,
             pattern_mode: PatternMode::Glob,
+            written: None,
         }]);
         assert!(matches!(
             evaluate_policy(&AccessKind::WebSearch("rust lang".into()), &policy),
@@ -1969,6 +2009,7 @@ mod tests {
             tool: ToolFilter::WebFetch,
             pattern: None,
             pattern_mode: PatternMode::Glob,
+            written: None,
         }]);
         assert!(matches!(
             evaluate_policy(&AccessKind::WebFetch("https://x.com".into()), &policy),
@@ -1987,6 +2028,7 @@ mod tests {
             tool: ToolFilter::Read,
             pattern: Some(pattern.to_string()),
             pattern_mode: PatternMode::Glob,
+            written: None,
         };
         let config = PermissionConfig::new(vec![
             read_rule(RuleAction::Deny, "**/.env"),
@@ -2033,6 +2075,7 @@ mod tests {
             tool: ToolFilter::Read,
             pattern: Some(pattern.to_string()),
             pattern_mode: PatternMode::Glob,
+            written: None,
         }
     }
 
@@ -2042,6 +2085,7 @@ mod tests {
             tool: ToolFilter::Read,
             pattern: Some(pattern.to_string()),
             pattern_mode: PatternMode::Glob,
+            written: None,
         }
     }
 
@@ -2160,6 +2204,7 @@ mod tests {
             tool: ToolFilter::Edit,
             pattern: Some("./**".into()),
             pattern_mode: PatternMode::Glob,
+            written: None,
         };
         let policy = CompiledPolicy::new(PermissionConfig::new(vec![edit_allow]));
         assert!(matches!(
@@ -2285,6 +2330,7 @@ mod tests {
             tool,
             pattern: Some(pattern.to_owned()),
             pattern_mode: PatternMode::Glob,
+            written: None,
         }
     }
 

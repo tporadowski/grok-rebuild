@@ -1726,6 +1726,7 @@ mod tests {
             tool,
             pattern: Some(pattern.to_owned()),
             pattern_mode: PatternMode::Glob,
+            written: None,
         }
     }
 

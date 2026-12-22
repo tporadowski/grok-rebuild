@@ -15,6 +15,7 @@ fn deny_read_globs_selects_read_capable_denies_only() {
         tool,
         pattern: Some(pat.to_string()),
         pattern_mode: PatternMode::Glob,
+        written: None,
     };
     let config = PermissionConfig::new(vec![
         rule(RuleAction::Deny, ToolFilter::Read, "**/.env"),
@@ -659,12 +660,20 @@ fn compact_lists_load_alongside_verbose_rules() {
     )
     .unwrap();
     let rules = parse_toml_permission_section(&both).unwrap();
-    assert_eq!(rules.len(), 2, "compact and verbose rules both load: {rules:?}");
-    let compact = rules.first().unwrap_or_else(|| panic!("expected compact rule"));
+    assert_eq!(
+        rules.len(),
+        2,
+        "compact and verbose rules both load: {rules:?}"
+    );
+    let compact = rules
+        .first()
+        .unwrap_or_else(|| panic!("expected compact rule"));
     assert_eq!(compact.action, RuleAction::Deny);
     assert_eq!(compact.tool, ToolFilter::Read);
     assert_eq!(compact.pattern.as_deref(), Some("**/.env*"));
-    let verbose = rules.get(1).unwrap_or_else(|| panic!("expected verbose rule"));
+    let verbose = rules
+        .get(1)
+        .unwrap_or_else(|| panic!("expected verbose rule"));
     assert_eq!(verbose.action, RuleAction::Allow);
     assert_eq!(verbose.tool, ToolFilter::Bash);
     assert_eq!(verbose.pattern.as_deref(), Some("git *"));
@@ -681,7 +690,9 @@ fn compact_lists_load_alongside_verbose_rules() {
     let only = parse_toml_permission_section(&verbose_only).unwrap();
     assert_eq!(only.len(), 1);
     assert_eq!(
-        only.first().unwrap_or_else(|| panic!("expected verbose rule")).tool,
+        only.first()
+            .unwrap_or_else(|| panic!("expected verbose rule"))
+            .tool,
         ToolFilter::Read
     );
 
@@ -693,9 +704,15 @@ fn compact_lists_load_alongside_verbose_rules() {
     )
     .unwrap();
     let (kept, skipped) = parse_toml_permission_section_with_skips(&broken).unwrap();
-    assert_eq!(kept.len(), 1, "a bad verbose list must not drop compact rules");
     assert_eq!(
-        kept.first().unwrap_or_else(|| panic!("expected compact rule")).action,
+        kept.len(),
+        1,
+        "a bad verbose list must not drop compact rules"
+    );
+    assert_eq!(
+        kept.first()
+            .unwrap_or_else(|| panic!("expected compact rule"))
+            .action,
         RuleAction::Allow
     );
     assert!(
@@ -831,6 +848,7 @@ fn managed_deny_rules_block_env_reads() {
         tool: ToolFilter::Read,
         pattern: Some("**/.env*".to_string()),
         pattern_mode: PatternMode::Glob,
+        written: None,
     }];
 
     let policy = CompiledPolicy::new(PermissionConfig::new(rules));
@@ -1837,6 +1855,7 @@ fn allow_any(pattern: Option<&str>) -> PermissionRule {
         tool: ToolFilter::Any,
         pattern: pattern.map(str::to_string),
         pattern_mode: PatternMode::Glob,
+        written: None,
     }
 }
 
@@ -1846,6 +1865,7 @@ fn allow_tool(tool: &ToolFilter, pattern: Option<&str>) -> PermissionRule {
         tool: tool.clone(),
         pattern: pattern.map(str::to_string),
         pattern_mode: PatternMode::Glob,
+        written: None,
     }
 }
 
@@ -1867,6 +1887,7 @@ fn catchall_allow_detection() {
         tool: ToolFilter::Any,
         pattern: Some("*".into()),
         pattern_mode: PatternMode::Glob,
+        written: None,
     }));
 }
 
@@ -3113,13 +3134,9 @@ fn invalid_claude_settings_json_is_reported_as_not_loaded() {
     }
     assert!(load_claude_settings(&path).is_none());
 
-    let (_cfg, skipped, _) = resolve_claude_settings_inner(
-        tmp.path(),
-        true,
-        None,
-        UserDefaultModeLoad::Apply,
-    )
-    .expect("a broken settings file must still resolve so the skip is visible");
+    let (_cfg, skipped, _) =
+        resolve_claude_settings_inner(tmp.path(), true, None, UserDefaultModeLoad::Apply)
+            .expect("a broken settings file must still resolve so the skip is visible");
     let hit = skipped
         .iter()
         .find(|skipped| skipped.rule.contains("settings.json"))

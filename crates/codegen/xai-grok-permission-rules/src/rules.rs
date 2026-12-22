@@ -185,6 +185,7 @@ pub fn parse_permission_rule(
             tool,
             pattern: pattern_opt,
             pattern_mode,
+            written: Some(rule.to_string()),
         })
     } else {
         if matches!(rule, "EnterWorktree" | "NotebookEdit" | "NotebookRead") {
@@ -199,6 +200,7 @@ pub fn parse_permission_rule(
                 tool,
                 pattern: None,
                 pattern_mode: PatternMode::Glob,
+                written: Some(rule.to_string()),
             });
         }
 
@@ -223,6 +225,7 @@ pub fn parse_permission_rule(
                 tool: ToolFilter::Mcp,
                 pattern,
                 pattern_mode: PatternMode::Glob,
+                written: Some(rule.to_string()),
             });
         }
 
@@ -237,6 +240,7 @@ pub fn parse_permission_rule(
             tool: ToolFilter::Any,
             pattern: pattern_opt,
             pattern_mode: PatternMode::Glob,
+            written: Some(rule.to_string()),
         })
     }
 }
@@ -329,9 +333,17 @@ mod tests {
             ),
             ("run_terminal_command", ToolFilter::Bash, None),
             ("Shell", ToolFilter::Bash, None),
-            ("read_file(src/lib.rs)", ToolFilter::Read, Some("src/lib.rs")),
+            (
+                "read_file(src/lib.rs)",
+                ToolFilter::Read,
+                Some("src/lib.rs"),
+            ),
             ("web_search(*)", ToolFilter::WebSearch, None),
-            ("web_fetch(domain:example.com)", ToolFilter::WebFetch, Some("example.com")),
+            (
+                "web_fetch(domain:example.com)",
+                ToolFilter::WebFetch,
+                Some("example.com"),
+            ),
             ("list_dir", ToolFilter::Read, None),
         ] {
             let rule = parse_permission_rule(rule_str, RuleAction::Deny).unwrap();

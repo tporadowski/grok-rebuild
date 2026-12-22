@@ -210,6 +210,7 @@ fn rule(action: RuleAction, pattern: &str) -> PermissionRule {
         tool: ToolFilter::Mcp,
         pattern: Some(pattern.to_owned()),
         pattern_mode: PatternMode::Glob,
+        written: None,
     }
 }
 
@@ -627,6 +628,7 @@ async fn deny_rule_enforced_in_yolo_mode_bash() {
         tool: ToolFilter::Bash,
         pattern: Some("rm*".to_owned()),
         pattern_mode: PatternMode::Glob,
+        written: None,
     }]);
 
     run_actor_test_full(
@@ -663,6 +665,7 @@ async fn deny_rule_enforced_in_yolo_mode_mcp() {
         tool: ToolFilter::Mcp,
         pattern: Some("dangerous__*".to_owned()),
         pattern_mode: PatternMode::Glob,
+        written: None,
     }]);
 
     run_actor_test_full(
@@ -694,6 +697,7 @@ async fn deny_rule_enforced_in_yolo_mode_edit() {
         tool: ToolFilter::Edit,
         pattern: Some("/etc/**".to_owned()),
         pattern_mode: PatternMode::Glob,
+        written: None,
     }]);
 
     run_actor_test_full(
@@ -725,6 +729,7 @@ async fn deny_rule_enforced_in_yolo_mode_web_fetch() {
         tool: ToolFilter::WebFetch,
         pattern: Some("evil.com".to_owned()),
         pattern_mode: PatternMode::Domain,
+        written: None,
     }]);
 
     run_actor_test_full(

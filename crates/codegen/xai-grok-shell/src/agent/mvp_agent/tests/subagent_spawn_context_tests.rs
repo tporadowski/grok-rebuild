@@ -27,6 +27,7 @@ async fn subagent_spawn_context_inherits_parent_permission_handle() {
                         tool: ToolFilter::Read,
                         pattern: Some("**/.env".to_owned()),
                         pattern_mode: PatternMode::Glob,
+                        written: None,
                     }],
                     ),
                 ),
@@ -134,10 +135,15 @@ async fn subagent_inherited_handle_keeps_yolo_and_saved_allow() {
                     inherited.request(xai_grok_workspace::permission::PermissionRequest {
                         session_id: Some("child-session".to_owned()),
                         subagent_type: Some("general-purpose".to_owned()),
-                        subagent_description: Some("still running after the parent turn".to_owned()),
+                        subagent_description: Some(
+                            "still running after the parent turn".to_owned(),
+                        ),
                         ..xai_grok_workspace::permission::PermissionRequest::new(
                             xai_grok_workspace::permission::AccessKind::Bash(command.into()),
-                            acp::ToolCallUpdate::new(acp::ToolCallId::new("tc"), Default::default()),
+                            acp::ToolCallUpdate::new(
+                                acp::ToolCallId::new("tc"),
+                                Default::default(),
+                            ),
                         )
                     }),
                 )

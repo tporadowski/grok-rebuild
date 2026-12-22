@@ -56,6 +56,10 @@ Never decompile the official `grok` binary and never paste recovered pseudocode 
 
 Append new entries as `D-019`, `D-020`, and so on. Do not renumber.
 
+### D-533 — A permission refusal quotes the rule text
+
+`v110-x19`. `parse_permission_rule` (`crates/codegen/xai-grok-permission-rules/src/rules.rs`) keeps the rule string. A deny match quotes that string (`Denied by permission policy: Bash(git:*)`) instead of rewriting it as a lower-case tool and pattern. A rule built in code, with no source string, keeps the older sentence. The next pending row is `v110-x21`.
+
 ### D-532 — Appearance and mouse settings wait in the session folder
 
 `v110-x15`. A sandbox that cannot write `config.toml` used to roll those changes back. Appearance and mouse values now stay in memory. `sessions/pending-ui-settings.json` holds them, which strict can still write. The next process applies that file before the sandbox starts. Other settings still roll back. The next pending row is `v110-x19`.
@@ -2400,7 +2404,7 @@ Refresh these numbers at the end of a session.
 |---|---|---:|---:|---:|---:|---:|
 | W1 | Breaking changes | 0 | 0 | 6 | 0 | 2 |
 | W2 | CLI surface | 12 | 0 | 55 | 17 | 22 |
-| W3 | Permissions, sandbox, and config | 14 | 0 | 48 | 16 | 14 |
+| W3 | Permissions, sandbox, and config | 13 | 0 | 49 | 16 | 14 |
 | W6 | Memory | 0 | 0 | 6 | 1 | 0 |
 | W4 | Hooks | 4 | 0 | 31 | 10 | 3 |
 | W5 | Workflows and goals | 0 | 0 | 38 | 7 | 0 |
@@ -2416,9 +2420,9 @@ Refresh these numbers at the end of a session.
 | W15 | Performance | 5 | 0 | 25 | 7 | 5 |
 | W16 | Fork regression | 0 | 0 | 9 | 0 | 0 |
 
-Catalog rows: 1287. Pending: 88. Skipped: 10. Done: 917. Already: 152. Deferred: 120.
+Catalog rows: 1287. Pending: 87. Skipped: 10. Done: 918. Already: 152. Deferred: 120.
 
-**Next:** `v110-x19`.
+**Next:** `v110-x21`.
 
 ## Waves
 
@@ -2432,7 +2436,7 @@ Pending: 12. Done: 55 (`v109-x23`; `v109-x20`, D-508; `v109-x14`, D-507; `v109-x
 
 ### W3 — Permissions, sandbox, and config
 
-Pending: 14. Done: 48 (`v110-x15`, D-532; `v110-x04`, D-530; `v110-x01`, D-527; `v109-x13`, D-513; `v109-x09`, D-512; `v109-x07`, D-511; `v109-x06`; `v109-x03`, D-510; `v109-x01`; `v108-x25`, D-489; `v108-x22`, D-488; `v108-x03`, D-487; `v108-x02`, D-486; `v106-x04`; `v95-x04`; `v95-x03`; `v95-x02`; `v95-x01`; `v94-x06`; `v94-x05`; `v92-x01`; `v90-x17`; `v90-x16`; `v90-x09`; `v90-x06`; `v89-x10`; `v89-x02`; `v88-x12`, `v88-x19`, `v88-x30`, `v88-x35`, `v88-x55`, `v88-x56`). Already: 16 (`v110-x14`, D-531; `v110-x02`, D-528; `v99-x02`, D-389; `v94-f02`, D-357). Deferred: 14 (`v110-x03`, D-529; `v99-x10`; `v112-x03`; `v112-x08`; `v112-x12`; `v94-x01`, D-357; D-026, D-224, D-245). A bottom click on a question scrollbar, with the freeform row showing, stops on the last option. The click uses the same options-only total as the painted bar (`bottom_scrollbar_click_keeps_the_last_option_when_freeform_is_shown`). Look first: `xai-grok-permission-rules`, `xai-grok-workspace/src/permission`, and config types under `xai-grok-config` / `xai-grok-config-types`. Auto-review is the name this tree already uses for auto mode. Rejecting or cancelling a permission prompt leaves queued follow-ups in the queue for the next turn (`v84-x08`).
+Pending: 13. Done: 49 (`v110-x19`, D-533; `v110-x15`, D-532; `v110-x04`, D-530; `v110-x01`, D-527; `v109-x13`, D-513; `v109-x09`, D-512; `v109-x07`, D-511; `v109-x06`; `v109-x03`, D-510; `v109-x01`; `v108-x25`, D-489; `v108-x22`, D-488; `v108-x03`, D-487; `v108-x02`, D-486; `v106-x04`; `v95-x04`; `v95-x03`; `v95-x02`; `v95-x01`; `v94-x06`; `v94-x05`; `v92-x01`; `v90-x17`; `v90-x16`; `v90-x09`; `v90-x06`; `v89-x10`; `v89-x02`; `v88-x12`, `v88-x19`, `v88-x30`, `v88-x35`, `v88-x55`, `v88-x56`). Already: 16 (`v110-x14`, D-531; `v110-x02`, D-528; `v99-x02`, D-389; `v94-f02`, D-357). Deferred: 14 (`v110-x03`, D-529; `v99-x10`; `v112-x03`; `v112-x08`; `v112-x12`; `v94-x01`, D-357; D-026, D-224, D-245). A bottom click on a question scrollbar, with the freeform row showing, stops on the last option. The click uses the same options-only total as the painted bar (`bottom_scrollbar_click_keeps_the_last_option_when_freeform_is_shown`). Look first: `xai-grok-permission-rules`, `xai-grok-workspace/src/permission`, and config types under `xai-grok-config` / `xai-grok-config-types`. Auto-review is the name this tree already uses for auto mode. Rejecting or cancelling a permission prompt leaves queued follow-ups in the queue for the next turn (`v84-x08`).
 
 ### W6 — Memory
 
@@ -3303,7 +3307,7 @@ id | status | wave | kind | flag | covered | note
 - v110-x04 | done | W3 | Bug Fixes |  |  | Signed git commits with GnuPG work under the workspace sandbox profile on Linux.
 - v110-x14 | already | W3 | Bug Fixes |  |  | In Grok Build 2.0, Grok starts without the workspace sandbox when your team turns sandboxing off.
 - v110-x15 | done | W3 | Bug Fixes |  |  | Appearance and mouse settings changed under a sandbox profile stay for the session and are saved at the next start.
-- v110-x19 | pending | W3 | Bug Fixes |  |  | A permission refusal shows the rule as you wrote it.
+- v110-x19 | done | W3 | Bug Fixes |  |  | A permission refusal shows the rule as you wrote it.
 - v110-x21 | pending | W3 | Bug Fixes |  |  | Workspace and read-only sandbox profiles start when the Grok home path is long.
 - v110-x25 | pending | W3 | Bug Fixes |  |  | When your team limits network access and the sandbox is off, the prompt explains the team limit instead of saying the shell allowlist is empty.
 - v111-x03 | pending | W3 | Bug Fixes |  |  | **Starting a session** in a folder the sandbox profile cannot write shows a notice that names that folder.

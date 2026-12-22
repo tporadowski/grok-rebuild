@@ -15,6 +15,7 @@ fn symlinked_cwd_rules_match_every_spelling_of_a_workspace_path() {
     let ws = fixture.physical_ws();
     let notes = path_string(&ws.join("notes.toml"));
     let logical_notes = path_string(&cwd.join("notes.toml"));
+    let logical_read = format!("Read({logical_notes})");
     let physical_ws_glob = format!("{}/**", path_string(&ws));
     let read = |path: &str| AccessKind::Read(Some(path.to_owned()));
     let edit = |path: &str| AccessKind::Edit(path.to_owned());
@@ -23,25 +24,25 @@ fn symlinked_cwd_rules_match_every_spelling_of_a_workspace_path() {
             "alias read",
             vec![deny("Read(notes.toml)")],
             read("alias"),
-            reject("read", "notes.toml"),
+            reject("Read(notes.toml)"),
         ),
         (
             "physical edit",
             vec![deny("Edit(notes.toml)")],
             edit(&notes),
-            reject("edit", "notes.toml"),
+            reject("Edit(notes.toml)"),
         ),
         (
             "physical edit through sub/..",
             vec![deny("Edit(notes.toml)")],
             edit(&path_string(&ws.join("sub/../notes.toml"))),
-            reject("edit", "notes.toml"),
+            reject("Edit(notes.toml)"),
         ),
         (
             "new file spelled physically",
             vec![deny("Edit(new.toml)")],
             edit(&path_string(&ws.join("new.toml"))),
-            reject("edit", "new.toml"),
+            reject("Edit(new.toml)"),
         ),
         (
             "grep physical path",
@@ -50,7 +51,7 @@ fn symlinked_cwd_rules_match_every_spelling_of_a_workspace_path() {
                 path: Some(notes.clone()),
                 glob: None,
             },
-            reject("read", "notes.toml"),
+            reject("Read(notes.toml)"),
         ),
         (
             "ask alias",
@@ -62,19 +63,19 @@ fn symlinked_cwd_rules_match_every_spelling_of_a_workspace_path() {
             "../ws from symlinked cwd",
             vec![deny("Read(notes.toml)")],
             read("../ws/notes.toml"),
-            reject("read", "notes.toml"),
+            reject("Read(notes.toml)"),
         ),
         (
             "logical absolute deny, alias",
             vec![deny(&format!("Read({logical_notes})"))],
             read("alias"),
-            reject("read", &logical_notes),
+            reject(&logical_read),
         ),
         (
             "logical absolute deny, physical",
             vec![deny(&format!("Read({logical_notes})"))],
             read(&notes),
-            reject("read", &logical_notes),
+            reject(&logical_read),
         ),
         (
             "relative deny beats physical absolute allow",
@@ -83,7 +84,7 @@ fn symlinked_cwd_rules_match_every_spelling_of_a_workspace_path() {
                 deny("Edit(notes.toml)"),
             ],
             edit(&notes),
-            reject("edit", "notes.toml"),
+            reject("Edit(notes.toml)"),
         ),
         (
             "physical allow",
@@ -138,14 +139,14 @@ fn symlinked_cwd_shell_reads_match_relative_deny_only_for_workspace_files() {
     let policy = CompiledPolicy::new(PermissionConfig::new(vec![deny("Read(notes.toml)")]));
     let ws = fixture.physical_ws();
     let cases = [
-        ("cat alias".to_owned(), reject("read", "notes.toml")),
+        ("cat alias".to_owned(), reject("Read(notes.toml)")),
         (
             format!("cat {}", path_string(&ws.join("notes.toml"))),
-            reject("read", "notes.toml"),
+            reject("Read(notes.toml)"),
         ),
         (
             format!("cat {}", path_string(&ws.join("sub/../notes.toml"))),
-            reject("read", "notes.toml"),
+            reject("Read(notes.toml)"),
         ),
         ("cat ../../b/c/real/ws/notes.toml".to_owned(), None),
     ];
@@ -206,9 +207,9 @@ fn allow(rule: &str) -> PermissionRule {
     parse_permission_rule(rule, RuleAction::Allow).expect("parse allow rule")
 }
 
-fn reject(tool: &str, pattern: &str) -> Option<Decision> {
+fn reject(rule: &str) -> Option<Decision> {
     Some(Decision::Reject(format!(
-        "Denied by permission policy: deny rule on {tool} matching \"{pattern}\""
+        "Denied by permission policy: {rule}"
     )))
 }
 
@@ -222,7 +223,8 @@ fn rm_rules_match_dotdot_and_symlinked_cwd() {
     let fixture = SymlinkedWorkspace::new();
     let cwd = fixture.cwd();
     let physical_notes = path_string(&fixture.physical_ws().join("notes.toml"));
-    let deny_relative = CompiledPolicy::new(PermissionConfig::new(vec![deny("Bash(rm notes.toml)")]));
+    let deny_relative =
+        CompiledPolicy::new(PermissionConfig::new(vec![deny("Bash(rm notes.toml)")]));
     let ask_physical = CompiledPolicy::new(PermissionConfig::new(vec![ask(&format!(
         "Bash(rm {physical_notes})"
     ))]));

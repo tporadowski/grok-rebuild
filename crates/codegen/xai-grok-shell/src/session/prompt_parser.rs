@@ -317,9 +317,7 @@ Below are some potentially helpful/relevant pieces of information for figuring o
     (context, query)
 }
 /// Read-deny rules as the session stores them: glob patterns from Read, Grep, and Any denies.
-fn read_deny_policy(
-    globs: &[String],
-) -> Option<xai_grok_workspace::permission::CompiledPolicy> {
+fn read_deny_policy(globs: &[String]) -> Option<xai_grok_workspace::permission::CompiledPolicy> {
     if globs.is_empty() {
         return None;
     }
@@ -333,6 +331,7 @@ fn read_deny_policy(
             tool: ToolFilter::Read,
             pattern: Some(pattern.clone()),
             pattern_mode: PatternMode::Glob,
+            written: None,
         })
         .collect();
     Some(xai_grok_workspace::permission::CompiledPolicy::new(
@@ -367,8 +366,7 @@ pub(crate) fn omit_read_denied_placeholders(
     let Some(policy) = read_deny_policy(deny_read_globs) else {
         return query;
     };
-    let placeholders =
-        crate::session::placeholder_images::extract_placeholders(&query);
+    let placeholders = crate::session::placeholder_images::extract_placeholders(&query);
     let mut denied_spans = Vec::new();
     let mut denied_numbers = Vec::new();
     for ph in placeholders {
@@ -382,10 +380,9 @@ pub(crate) fn omit_read_denied_placeholders(
             crate::session::placeholder_images::canonical_from_file_uri(uri)
                 .is_some_and(|path| read_path_denied(&policy, &path, cwd))
         });
-        let number_denied = crate::session::placeholder_images::display_number_from_meta(
-            img.meta.as_ref(),
-        )
-        .is_some_and(|number| denied_numbers.contains(&number));
+        let number_denied =
+            crate::session::placeholder_images::display_number_from_meta(img.meta.as_ref())
+                .is_some_and(|number| denied_numbers.contains(&number));
         !path_denied && !number_denied
     });
     if denied_spans.is_empty() {

@@ -1849,6 +1849,7 @@ mod tests {
                     tool: ToolFilter::Read,
                     pattern: Some(format!("{}/**", parent.path().display())),
                     pattern_mode: PatternMode::Glob,
+                    written: None,
                 }]);
                 let tc = || {
                     acp::ToolCallUpdate::new(
@@ -2039,6 +2040,7 @@ mod tests {
                     tool: ToolFilter::Read,
                     pattern: Some("**/secrets/**".to_owned()),
                     pattern_mode: PatternMode::Glob,
+                    written: None,
                 }]);
                 let tc = || {
                     acp::ToolCallUpdate::new(
@@ -2083,14 +2085,11 @@ mod tests {
                     tool,
                     pattern: Some(pattern.to_owned()),
                     pattern_mode: mode,
+                    written: None,
                 };
                 let config = PermissionConfig::new(vec![
                     ask(ToolFilter::WebSearch, "secret*", PatternMode::Glob),
-                    ask(
-                        ToolFilter::WebFetch,
-                        "example.com",
-                        PatternMode::Domain,
-                    ),
+                    ask(ToolFilter::WebFetch, "example.com", PatternMode::Domain),
                 ]);
                 let tc = || {
                     acp::ToolCallUpdate::new(
@@ -2115,18 +2114,13 @@ mod tests {
                     None,
                     None,
                 );
-                let asked_search = decide(
-                    &mgr,
-                    AccessKind::WebSearch("secret plans".into()),
-                    tc(),
-                )
-                .await;
+                let asked_search =
+                    decide(&mgr, AccessKind::WebSearch("secret plans".into()), tc()).await;
                 assert!(
                     !matches!(asked_search, Decision::Allow),
                     "ask-ruled web search must prompt, got {asked_search:?}"
                 );
-                let open_search =
-                    decide(&mgr, AccessKind::WebSearch("weather".into()), tc()).await;
+                let open_search = decide(&mgr, AccessKind::WebSearch("weather".into()), tc()).await;
                 assert!(
                     matches!(open_search, Decision::Allow),
                     "a search outside the ask rule must auto-allow, got {open_search:?}"
@@ -2173,8 +2167,7 @@ mod tests {
                     let prompts = client.prompts.clone();
                     let mut config = PermissionConfig::new(rules);
                     config.prompt_policy = policy;
-                    let (gateway, receiver) =
-                        xai_acp_lib::acp_gateway::<acp::AgentSide, _>(client);
+                    let (gateway, receiver) = xai_acp_lib::acp_gateway::<acp::AgentSide, _>(client);
                     tokio::task::spawn_local(receiver.run());
                     let (mgr, _events) = spawn_permission_manager_with_pin(
                         acp::SessionId::new(Arc::from("test-session")),
@@ -2203,6 +2196,7 @@ mod tests {
                     tool,
                     pattern: Some(pattern.to_owned()),
                     pattern_mode: PatternMode::Glob,
+                    written: None,
                 };
                 let search = AccessKind::WebSearch("rust".into());
                 let listed = AccessKind::WebFetch("https://example.com/docs".into());
@@ -2338,6 +2332,7 @@ mod tests {
                     tool,
                     pattern: Some(pattern.to_owned()),
                     pattern_mode: PatternMode::Glob,
+                    written: None,
                 };
                 let config = || {
                     PermissionConfig::new(vec![
@@ -2457,6 +2452,7 @@ mod tests {
                     tool: ToolFilter::Bash,
                     pattern: Some("rm*".to_owned()),
                     pattern_mode: PatternMode::Glob,
+                    written: None,
                 }]);
                 let client = RecordingClient::default();
                 let prompts = client.prompts.clone();
@@ -2533,6 +2529,7 @@ mod tests {
                     tool,
                     pattern: Some(pattern.to_owned()),
                     pattern_mode: PatternMode::Glob,
+                    written: None,
                 };
                 let tc = || {
                     acp::ToolCallUpdate::new(
@@ -3221,6 +3218,7 @@ mod tests {
                 tool: ToolFilter::AgentMessage,
                 pattern: None,
                 pattern_mode: PatternMode::Glob,
+                written: None,
             }
         }
 
@@ -3391,6 +3389,7 @@ mod tests {
                     tool: ToolFilter::Bash,
                     pattern: Some("evil-tool*".to_owned()),
                     pattern_mode: PatternMode::Glob,
+                    written: None,
                 }]);
                 let (mgr, _e) = manager_with_recording_client_remember(
                     &cwd,
@@ -3623,6 +3622,7 @@ mod tests {
                     tool: ToolFilter::Bash,
                     pattern: Some("ls*".to_owned()),
                     pattern_mode: PatternMode::Glob,
+                    written: None,
                 }]);
                 let client = RecordingClient::default();
                 let prompts = client.prompts.clone();
@@ -3668,6 +3668,7 @@ mod tests {
                     tool: ToolFilter::Bash,
                     pattern: Some("never-match*".to_owned()),
                     pattern_mode: Default::default(),
+                    written: None,
                 }]);
                 let client = RecordingClient::default();
                 let (mgr, mut events) =
@@ -3705,6 +3706,7 @@ mod tests {
                     tool: ToolFilter::Read,
                     pattern: Some("**/notes.txt".to_owned()),
                     pattern_mode: PatternMode::Glob,
+                    written: None,
                 }]);
                 let client = RecordingClient::default();
                 let (mgr, mut events) =
@@ -3738,6 +3740,7 @@ mod tests {
                 tool,
                 pattern: Some(pattern.to_owned()),
                 pattern_mode: PatternMode::Glob,
+                written: None,
             }
         }
 
@@ -4816,6 +4819,7 @@ mod tests {
                         tool: ToolFilter::Bash,
                         pattern: Some("*".to_owned()),
                         pattern_mode: PatternMode::Glob,
+                        written: None,
                     }]);
                 let client = RecordingClient::default();
                 let prompts = client.prompts.clone();
@@ -5292,6 +5296,7 @@ mod tests {
                             tool: ToolFilter::Edit,
                             pattern: None,
                             pattern_mode: Default::default(),
+                            written: None,
                         }]);
                     let mut deny = crate::permission::types::PermissionConfig::new(vec![]);
                     deny.prompt_policy = PromptPolicy::Deny;
@@ -5893,6 +5898,7 @@ mod tests {
             tool: ToolFilter::Bash,
             pattern: Some(glob.to_owned()),
             pattern_mode: PatternMode::Glob,
+            written: None,
         }])
     }
 
@@ -5997,6 +6003,7 @@ mod tests {
                     tool: ToolFilter::Read,
                     pattern: Some("**/notes.txt".to_owned()),
                     pattern_mode: PatternMode::Glob,
+                    written: None,
                 }]);
                 let client = RecordingClient::default();
                 let prompts = client.prompts.clone();
@@ -6636,6 +6643,7 @@ mod tests {
                         tool: ToolFilter::Bash,
                         pattern: Some("rm -rf *".to_owned()),
                         pattern_mode: PatternMode::Glob,
+                        written: None,
                     }]);
                     let (mgr, mut events) = manager_with_recording_client(
                         &cwd,
@@ -7421,6 +7429,7 @@ mod tests {
                     tool: ToolFilter::Bash,
                     pattern: Some("my-deploy-tool *".to_owned()),
                     pattern_mode: PatternMode::Glob,
+                    written: None,
                 }]);
                 let (mgr, _ev) = test_manager_with_config(&cwd, config, false);
                 mgr.set_auto_mode(true);
@@ -7673,6 +7682,7 @@ mod tests {
                     tool: ToolFilter::Bash,
                     pattern: Some("git push".to_owned()),
                     pattern_mode: PatternMode::Glob,
+                    written: None,
                 }]);
                 let (mgr, _ev) = test_manager_with_config(&cwd, narrow, false);
                 mgr.set_auto_mode(true);
@@ -7695,6 +7705,7 @@ mod tests {
                     tool: ToolFilter::Bash,
                     pattern: None,
                     pattern_mode: PatternMode::Glob,
+                    written: None,
                 }]);
                 let (mgr2, _ev2) = test_manager_with_config(&cwd, catchall, false);
                 mgr2.set_auto_mode(true);
@@ -7978,7 +7989,11 @@ mod tests {
                 );
                 let asked = prompts.borrow();
                 assert_eq!(asked.len(), 1);
-                let labels: Vec<&str> = asked[0].options.iter().map(|opt| opt.name.as_str()).collect();
+                let labels: Vec<&str> = asked[0]
+                    .options
+                    .iter()
+                    .map(|opt| opt.name.as_str())
+                    .collect();
                 assert!(
                     labels.iter().any(|label| {
                         label.contains("always allow")
@@ -7999,9 +8014,7 @@ mod tests {
 
                 let persisted = crate::permission::state::load_state_from_disk(&cwd, None).await;
                 assert!(
-                    persisted
-                        .allowed_web_fetch_domains
-                        .contains("example.com"),
+                    persisted.allowed_web_fetch_domains.contains("example.com"),
                     "the domain must be saved for the folder, got {:?}",
                     persisted.allowed_web_fetch_domains
                 );
@@ -8017,7 +8030,11 @@ mod tests {
                     matches!(d2, Decision::Allow),
                     "a later fetch on the saved domain must be allowed, got {d2:?}"
                 );
-                assert_eq!(prompts.borrow().len(), 1, "the saved domain must not prompt again");
+                assert_eq!(
+                    prompts.borrow().len(),
+                    1,
+                    "the saved domain must not prompt again"
+                );
             })
             .await;
     }

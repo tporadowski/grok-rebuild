@@ -112,6 +112,10 @@ pub struct PermissionRule {
     pub pattern: Option<String>,
     #[serde(default)]
     pub pattern_mode: PatternMode,
+    /// The rule text from the config file. A refusal quotes this. Rules built in
+    /// code leave it empty and keep the older description.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub written: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
