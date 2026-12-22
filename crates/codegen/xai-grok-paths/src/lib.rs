@@ -78,47 +78,58 @@ pub fn normalize_lexically(path: &Path) -> PathBuf {
     }
 }
 
-/// An absolute UTF-8 path.
+/// An absolute path.
+/// A UTF-8 path keeps its exact text. A path with non-UTF-8 bytes is still accepted:
+/// [`Self::as_path`] is the real path, and [`Self::as_str`] is the lossy text used as the
+/// session-directory key. Resume and the session list both use that same lossy text.
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
-#[repr(transparent)]
-pub struct AbsPathBuf(camino::Utf8PathBuf);
+pub struct AbsPathBuf {
+    path: PathBuf,
+    text: String,
+}
+
+fn path_text(path: &Path) -> String {
+    path.to_str()
+        .map(str::to_owned)
+        .unwrap_or_else(|| path.to_string_lossy().into_owned())
+}
 
 impl AbsPathBuf {
-    /// Create from a PathBuf. Errors if not absolute or not UTF-8.
+    /// Create from a PathBuf. Errors if the path is not absolute.
     pub fn new(path: std::path::PathBuf) -> Result<Self, AbsPathError> {
         if !path.is_absolute() {
             return Err(AbsPathError::NotAbsolute {
                 input: path.display().to_string(),
             });
         }
-        match camino::Utf8PathBuf::from_path_buf(path) {
-            Ok(utf8) => Ok(Self(utf8)),
-            Err(p) => Err(AbsPathError::NotUtf8(p)),
-        }
+        let text = path_text(&path);
+        Ok(Self { path, text })
     }
 
     pub fn as_str(&self) -> &str {
-        self.0.as_str()
+        &self.text
     }
 
     pub fn as_path(&self) -> &std::path::Path {
-        self.0.as_std_path()
+        &self.path
     }
 
     pub fn to_path_buf(&self) -> std::path::PathBuf {
-        self.as_path().to_path_buf()
+        self.path.clone()
     }
 
     pub fn into_string(self) -> String {
-        self.0.into_string()
+        self.text
     }
 
     pub fn join(&self, path: impl AsRef<str>) -> Self {
-        Self(self.0.join(path.as_ref()))
+        let path = self.path.join(path.as_ref());
+        let text = path_text(&path);
+        Self { path, text }
     }
 
     pub fn is_dir(&self) -> bool {
-        self.0.is_dir()
+        self.path.is_dir()
     }
 
     /// Check if `self` contains `path` (normalizing `.`/`..`).
@@ -129,25 +140,25 @@ impl AbsPathBuf {
 
 impl std::fmt::Display for AbsPathBuf {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}", self.0)
+        write!(f, "{}", self.text)
     }
 }
 
 impl AsRef<str> for AbsPathBuf {
     fn as_ref(&self) -> &str {
-        self.0.as_str()
+        &self.text
     }
 }
 
 impl AsRef<std::path::Path> for AbsPathBuf {
     fn as_ref(&self) -> &std::path::Path {
-        self.0.as_std_path()
+        &self.path
     }
 }
 
 impl AsRef<OsStr> for AbsPathBuf {
     fn as_ref(&self) -> &OsStr {
-        self.0.as_os_str()
+        self.path.as_os_str()
     }
 }
 
@@ -365,6 +376,18 @@ mod tests {
         assert!(cwd.contains_path(&AbsPathBuf::new("/a/b/../../../a/b".into()).unwrap()));
         // Extra `..` components above root still normalize to root level
         assert!(!cwd.contains_path(&AbsPathBuf::new("/a/b/../../../../../c".into()).unwrap()));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn absolute_non_utf8_path_is_accepted() {
+        use std::os::unix::ffi::OsStringExt;
+        let raw = std::ffi::OsString::from_vec(b"/tmp/caf\xff".to_vec());
+        let path = PathBuf::from(raw);
+        let abs = AbsPathBuf::new(path.clone()).expect("a non-utf8 absolute path");
+        assert_eq!(abs.as_path(), path.as_path());
+        assert_eq!(abs.as_str(), path.to_string_lossy());
+        assert!(abs.as_str().starts_with("/tmp/caf"));
     }
 
     #[cfg(unix)]

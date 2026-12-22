@@ -66,9 +66,17 @@ pub async fn run(args: SessionsArgs, agent_config: &AgentConfig) -> Result<()> {
 
     match args.command {
         SessionsCommand::List { limit } => {
+            let cwd_text;
+            let cwd_filter = match cwd.to_str() {
+                Some(text) => Some(text),
+                None => {
+                    cwd_text = cwd.to_string_lossy().into_owned();
+                    Some(cwd_text.as_str())
+                }
+            };
             let sessions = xai_grok_shell::session::merge::fetch_merged(
                 Some(&client),
-                cwd.to_str(),
+                cwd_filter,
                 xai_grok_shell::session::merge::CwdScope::WithSiblings,
                 None,
                 limit,
