@@ -139,6 +139,37 @@ fn summary_relocation_metadata_round_trips() {
 }
 
 #[test]
+fn chat_start_head_keeps_the_commit_the_session_opened_on() {
+    let repo_dir = tempfile::tempdir().unwrap();
+    let repo = git2::Repository::init(repo_dir.path()).unwrap();
+    let sig = git2::Signature::now("test", "test@test.com").unwrap();
+    let mut index = repo.index().unwrap();
+    let tree_id = index.write_tree().unwrap();
+    let tree = repo.find_tree(tree_id).unwrap();
+    let first = repo
+        .commit(Some("HEAD"), &sig, &sig, "start", &tree, &[])
+        .unwrap();
+    let store = tempfile::tempdir().unwrap();
+    record_start_head_in(store.path(), repo_dir.path());
+    let parent = repo.find_commit(first).unwrap();
+    let tree2 = repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let _second = repo
+        .commit(Some("HEAD"), &sig, &sig, "later", &tree2, &[&parent])
+        .unwrap();
+    record_start_head_in(store.path(), repo_dir.path());
+    let (commit, branch) = read_start_head_in(store.path()).expect("start head");
+    assert_eq!(commit, first.to_string());
+    assert!(branch.is_some());
+    assert!(!store.path().join("summary.json").exists());
+
+    let bare = tempfile::tempdir().unwrap();
+    let empty = tempfile::tempdir().unwrap();
+    record_start_head_in(bare.path(), empty.path());
+    assert!(read_start_head_in(bare.path()).is_none());
+    assert!(!bare.path().join("start_head.json").exists());
+}
+
+#[test]
 fn summary_skips_none_head_fields_in_serialized_json() {
     let summary = Summary::new(
         &Info {

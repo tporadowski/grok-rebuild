@@ -394,6 +394,53 @@ pub enum PersistenceMsg {
 
 pub use xai_grok_shared::session::session_dir;
 
+const START_HEAD_FILE: &str = "start_head.json";
+
+/// The commit a new chat session opened on. Chat sessions do not write `summary.json`,
+/// and code restore reads that file. This sidecar is not a session, so a later load can
+/// still pull the remote transcript.
+pub(crate) fn record_start_head(info: &Info) {
+    record_start_head_in(&session_dir(info), Path::new(&info.cwd));
+}
+
+pub(crate) fn record_start_head_in(dir: &Path, cwd: &Path) {
+    let path = dir.join(START_HEAD_FILE);
+    if path.is_file() {
+        return;
+    }
+    let meta = xai_grok_workspace::session::git::resolve_persisted_session_git_metadata_sync(cwd);
+    let Some(commit) = meta.head_commit.filter(|sha| !sha.is_empty()) else {
+        return;
+    };
+    if std::fs::create_dir_all(dir).is_err() {
+        return;
+    }
+    let body = serde_json::json!({
+        "commit": commit,
+        "branch": meta.head_branch,
+    });
+    let _ = std::fs::write(path, body.to_string());
+}
+
+pub(crate) fn read_start_head(info: &Info) -> Option<(String, Option<String>)> {
+    read_start_head_in(&session_dir(info))
+}
+
+pub(crate) fn read_start_head_in(dir: &Path) -> Option<(String, Option<String>)> {
+    let text = std::fs::read_to_string(dir.join(START_HEAD_FILE)).ok()?;
+    let value: serde_json::Value = serde_json::from_str(&text).ok()?;
+    let commit = value.get("commit")?.as_str()?.to_owned();
+    if commit.is_empty() {
+        return None;
+    }
+    let branch = value
+        .get("branch")
+        .and_then(|branch| branch.as_str())
+        .filter(|branch| !branch.is_empty())
+        .map(str::to_owned);
+    Some((commit, branch))
+}
+
 type RelocationResult<T> = crate::session::storage::relocation::Result<T>;
 type SummaryReader = fn(&Path) -> RelocationResult<Summary>;
 

@@ -542,6 +542,9 @@ impl MvpAgent {
             });
         let session_info = session_info_for(&session_id, &cwd);
         spawn_session_sweep(&session_info);
+        if is_chat_kind {
+            crate::session::persistence::record_start_head(&session_info);
+        }
         let mut model_agent_type: Option<String> = None;
         let mut session_sampling_override: Option<SamplingConfig> = None;
         let mut disallowed_custom: Option<String> = None;
@@ -1486,11 +1489,21 @@ impl MvpAgent {
                 cwd.as_path(),
                 Some(summary.info.cwd.as_str()),
             );
-        let saved_commit = summary.head_commit.as_deref().filter(|sha| !sha.is_empty());
-        let saved_branch = summary
+        let start_head = crate::session::persistence::read_start_head(&summary.info);
+        let saved_commit_owned = summary
+            .head_commit
+            .as_deref()
+            .filter(|sha| !sha.is_empty())
+            .map(str::to_owned)
+            .or_else(|| start_head.as_ref().map(|(commit, _)| commit.clone()));
+        let saved_branch_owned = summary
             .head_branch
             .as_deref()
-            .filter(|name| !name.is_empty());
+            .filter(|name| !name.is_empty())
+            .map(str::to_owned)
+            .or_else(|| start_head.as_ref().and_then(|(_, branch)| branch.clone()));
+        let saved_commit = saved_commit_owned.as_deref();
+        let saved_branch = saved_branch_owned.as_deref();
         let has_saved_head = saved_commit.is_some() || saved_branch.is_some();
         if restore_code_requested && !restore_checkout_allowed && has_saved_head {
             tracing::warn!(

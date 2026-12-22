@@ -371,8 +371,20 @@ async fn resume_local_session_in_worktree(
             let saved = std::fs::read_to_string(&summary_path).ok().and_then(|raw| {
                 serde_json::from_str::<crate::session::persistence::Summary>(&raw).ok()
             });
-            let head_commit = saved.as_ref().and_then(|s| s.head_commit.clone());
-            let head_branch = saved.as_ref().and_then(|s| s.head_branch.clone());
+            let start_head = crate::session::persistence::read_start_head(&info);
+            let from_summary = saved.as_ref().and_then(|summary| {
+                let commit = summary
+                    .head_commit
+                    .as_deref()
+                    .filter(|sha| !sha.is_empty())?
+                    .to_owned();
+                let branch = summary.head_branch.clone().filter(|name| !name.is_empty());
+                Some((commit, branch))
+            });
+            let (head_commit, head_branch) = from_summary
+                .or(start_head)
+                .map(|(commit, branch)| (Some(commit), branch))
+                .unwrap_or((None, None));
             tracing::info!(
                 target: WORKTREE_LOG,
                 head_commit = ?head_commit,
