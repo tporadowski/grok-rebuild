@@ -857,15 +857,27 @@ pub(super) fn count_chat_history_stats(history_path: &Path) -> (usize, usize) {
     }
     (turn_count, tool_call_count)
 }
-pub(super) async fn send_logout(tx: &AcpAgentTx) {
+/// `warning` from `x.ai/auth/logout`. Absent, null, empty, or a transport error is no warning.
+pub(super) fn logout_warning_from_body(body: &str) -> Option<String> {
+    let value: serde_json::Value = serde_json::from_str(body).ok()?;
+    match value.get("warning")? {
+        serde_json::Value::String(text) if !text.is_empty() => Some(text.clone()),
+        _ => None,
+    }
+}
+pub(super) async fn send_logout(tx: &AcpAgentTx) -> Option<String> {
     let req = acp::ExtRequest::new(
         "x.ai/auth/logout",
         serde_json::value::to_raw_value(&serde_json::json!({}))
             .expect("serialize auth/logout params")
             .into(),
     );
-    if let Err(e) = acp_send(req, tx).await {
-        tracing::warn!(error = %e, "logout failed");
+    match acp_send(req, tx).await {
+        Ok(resp) => logout_warning_from_body(resp.0.get()),
+        Err(e) => {
+            tracing::warn!(error = %e, "logout failed");
+            None
+        }
     }
 }
 /// Best-effort `x.ai/auth/cancel`: stops the shell's device/loopback wait so a later login is single-flight.
@@ -1840,5 +1852,32 @@ pub(super) fn unregister_active_session_best_effort_in(
         )
         }
         Err(e) => tracing::warn!(?e, "Failed to unregister active session"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::logout_warning_from_body;
+
+    #[test]
+    fn logout_warning_from_body_reads_the_shell_sentence() {
+        let sentence = xai_grok_login::NO_SERVER_SIGN_OUT_WARNING;
+        let body = serde_json::json!({
+            "ok": true,
+            "was_logged_in": true,
+            "email": "ada@example.com",
+            "warning": sentence,
+        })
+        .to_string();
+        assert_eq!(logout_warning_from_body(&body).as_deref(), Some(sentence));
+        let quiet = serde_json::json!({
+            "ok": true,
+            "was_logged_in": false,
+            "warning": null,
+        })
+        .to_string();
+        assert!(logout_warning_from_body(&quiet).is_none());
+        assert!(logout_warning_from_body("").is_none());
+        assert!(logout_warning_from_body(r#"{"warning":""}"#).is_none());
     }
 }

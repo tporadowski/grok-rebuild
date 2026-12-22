@@ -977,6 +977,9 @@ async fn run_cli_login_steps(
     };
     Ok(authenticated)
 }
+/// Shown when `/logout` cleared a login and no server sign-out was posted.
+pub const NO_SERVER_SIGN_OUT_WARNING: &str =
+    "Logged out on this computer. No server sign-out was sent.";
 /// Result of a logout operation.
 /// Both the CLI subcommand and the ACP `/logout` slash command use it, so the presentation layer formats the outcome without duplicating auth logic.
 pub struct LogoutResult {
@@ -986,6 +989,18 @@ pub struct LogoutResult {
     pub email: Option<String>,
     /// `true` if `XAI_API_KEY` / `GROK_CODE_XAI_API_KEY` env var is set.
     pub api_key_still_set: bool,
+    /// Set when a login was cleared and no server sign-out was posted.
+    pub server_sign_out_warning: Option<&'static str>,
+}
+/// `not_browser`, `no_issuer`, `no_client`, `no_refresh_token`, and `not_sent` never posted.
+/// `revoked` and `rejected` did. `not_attempted` is an empty or scoped logout.
+fn server_sign_out_warning(outcome: &str) -> Option<&'static str> {
+    match outcome {
+        "not_browser" | "no_issuer" | "no_client" | "no_refresh_token" | "not_sent" => {
+            Some(NO_SERVER_SIGN_OUT_WARNING)
+        }
+        _ => None,
+    }
 }
 /// Every interactive login and logout starts here, so a build without account logins opens no
 /// browser or device flow and touches no credential.
@@ -1046,6 +1061,7 @@ pub async fn perform_logout(
         was_logged_in,
         email,
         api_key_still_set: crate::auth_method::has_xai_api_key_env(),
+        server_sign_out_warning: server_sign_out_warning(server_sign_out),
     })
 }
 /// OIDC with a refresh token is the browser sign-in. API keys and issuers with no
@@ -2314,6 +2330,7 @@ mod tests {
             hits[0].refresh_still_on_disk,
             "refresh token must still be stored when the issuer is asked to revoke it"
         );
+        assert!(result.server_sign_out_warning.is_none());
     }
     #[tokio::test]
     async fn browser_sign_in_logout_clears_local_when_revocation_is_rejected() {
@@ -2334,6 +2351,10 @@ mod tests {
         let hits = hits.lock();
         assert_eq!(hits.len(), 1);
         assert!(hits[0].refresh_still_on_disk);
+        assert!(
+            result.server_sign_out_warning.is_none(),
+            "a refused revocation was still posted"
+        );
     }
     #[tokio::test]
     async fn browser_sign_in_logout_of_an_api_key_does_not_call_the_idp() {
@@ -2352,11 +2373,15 @@ mod tests {
                 ..GrokAuth::test_default()
             },
         );
-        perform_logout(&manager, None, || {}).await.unwrap();
+        let result = perform_logout(&manager, None, || {}).await.unwrap();
         server.abort();
         assert!(hits.lock().is_empty(), "an API key is not a browser grant");
         assert!(!auth_path.exists());
         assert!(manager.current_or_expired().is_none());
+        assert_eq!(
+            result.server_sign_out_warning,
+            Some(NO_SERVER_SIGN_OUT_WARNING)
+        );
     }
     #[tokio::test]
     async fn browser_sign_in_logout_without_a_revocation_endpoint_stays_local() {
@@ -2365,13 +2390,63 @@ mod tests {
         let (issuer, hits, server) =
             serve_revocation(auth_path.clone(), false, axum::http::StatusCode::OK).await;
         let manager = store_login(dir.path(), browser_login(&issuer));
-        perform_logout(&manager, None, || {}).await.unwrap();
+        let result = perform_logout(&manager, None, || {}).await.unwrap();
         server.abort();
         assert!(
             hits.lock().is_empty(),
             "logout must not invent a revocation URL"
         );
         assert!(!auth_path.exists());
+        assert_eq!(
+            result.server_sign_out_warning,
+            Some(NO_SERVER_SIGN_OUT_WARNING)
+        );
+    }
+    #[tokio::test]
+    async fn browser_sign_in_logout_without_a_refresh_token_warns() {
+        let dir = tempfile::tempdir().unwrap();
+        let manager = store_login(
+            dir.path(),
+            GrokAuth {
+                refresh_token: None,
+                ..browser_login("https://issuer.example")
+            },
+        );
+        let result = perform_logout(&manager, None, || {}).await.unwrap();
+        assert!(result.was_logged_in);
+        assert!(manager.current_or_expired().is_none());
+        assert_eq!(
+            result.server_sign_out_warning,
+            Some(NO_SERVER_SIGN_OUT_WARNING)
+        );
+    }
+    #[tokio::test]
+    async fn logout_with_nothing_stored_does_not_warn() {
+        let dir = tempfile::tempdir().unwrap();
+        let manager = AuthManager::new(dir.path(), GrokComConfig::default());
+        let result = perform_logout(&manager, None, || {}).await.unwrap();
+        assert!(!result.was_logged_in);
+        assert!(result.server_sign_out_warning.is_none());
+    }
+    #[tokio::test]
+    async fn scoped_logout_does_not_warn_about_a_server_sign_out() {
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = GrokComConfig::default();
+        let scope = cfg.auth_scope();
+        let manager = store_login(
+            dir.path(),
+            GrokAuth {
+                key: "xai-test-key".into(),
+                auth_mode: AuthMode::ApiKey,
+                ..GrokAuth::test_default()
+            },
+        );
+        let result = perform_logout(&manager, Some(scope.as_str()), || {})
+            .await
+            .unwrap();
+        assert!(result.was_logged_in);
+        assert!(result.server_sign_out_warning.is_none());
+        assert!(manager.current_or_expired().is_none());
     }
     mod login_config {
         use super::super::{LoginConfigResponse, fetch_login_device_flow};

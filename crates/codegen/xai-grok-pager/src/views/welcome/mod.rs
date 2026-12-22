@@ -40,6 +40,17 @@ pub(crate) const PROMPT_GUTTER: u16 = 1;
 pub const ZDR_ACCOUNT_REFUSAL: &str =
     "Grok Build is not yet available for this account. Run `/login` with another account.";
 
+pub use xai_grok_login::NO_SERVER_SIGN_OUT_WARNING;
+
+/// Color for a message on the login screen. The logout warning stays amber.
+pub fn pending_auth_message_color(theme: &Theme, text: &str) -> ratatui::style::Color {
+    if text == NO_SERVER_SIGN_OUT_WARNING {
+        theme.warning
+    } else {
+        theme.accent_error
+    }
+}
+
 pub(crate) use logo::shimmer_frame;
 use logo::{LogoTier, logo_line_count, render_logo, render_logo_tier};
 use menu::render_menu;
@@ -825,7 +836,9 @@ pub fn render_welcome(
             let label = params.login_label.unwrap_or("grok.com");
             let login_text = format!("Login with {}", label);
             let menu = [("l", login_text.as_str()), ("q", "Quit")];
-            let msg = error.as_deref().map(|e| (e, theme.accent_error));
+            let msg = error.as_deref().map(|text| {
+                (text, pending_auth_message_color(&theme, text))
+            });
             let info = PromptInfo {
                 model_name: params.model_name,
                 flags: params.flags,
@@ -5052,6 +5065,70 @@ mod tests {
             out.push('\n');
         }
         out
+    }
+
+    fn fg_of_phrase(buf: &Buffer, phrase: &str) -> Option<ratatui::style::Color> {
+        let area = *buf.area();
+        for y in area.y..area.y + area.height {
+            let mut row = String::new();
+            for x in area.x..area.x + area.width {
+                if let Some(cell) = buf.cell((x, y)) {
+                    row.push_str(cell.symbol());
+                }
+            }
+            if let Some(at) = row.find(phrase) {
+                let x = area.x + at as u16;
+                return buf.cell((x, y)).map(|cell| cell.fg);
+            }
+        }
+        None
+    }
+
+    #[test]
+    fn logout_warning_on_the_login_screen_uses_the_warning_color() {
+        // Agent shells set NO_COLOR, which quantizes both accents to Reset.
+        crate::theme::color_support::set_level_for_test(
+            crate::theme::color_support::ColorLevel::TrueColor,
+        );
+        let warning = NO_SERVER_SIGN_OUT_WARNING;
+        let theme = Theme::current();
+        assert_ne!(theme.warning, theme.accent_error);
+        let pending = AuthState::Pending {
+            error: Some(warning.to_string()),
+        };
+        let failed = AuthState::Pending {
+            error: Some("sign-in failed".into()),
+        };
+        let trust = TrustState::Done;
+        let area = Rect::new(0, 0, 100, 40);
+        let mut prompt = PromptWidget::new();
+        let mut picker = PickerState::default();
+
+        let params = render_params(&pending, &trust, None);
+        let mut buf = Buffer::empty(area);
+        render_welcome(area, &mut buf, &params, &mut prompt, &mut picker);
+        let text = buffer_text(&buf);
+        assert!(text.contains(warning), "{text}");
+        assert!(text.contains("Login with grok.com"), "{text}");
+        assert!(text.contains("Quit"), "{text}");
+        assert_eq!(fg_of_phrase(&buf, "Logged out"), Some(theme.warning));
+
+        let params = render_params(&failed, &trust, None);
+        let mut buf = Buffer::empty(area);
+        render_welcome(area, &mut buf, &params, &mut prompt, &mut picker);
+        assert_eq!(
+            fg_of_phrase(&buf, "sign-in failed"),
+            Some(theme.accent_error)
+        );
+
+        let short_area = Rect::new(0, 0, 80, 2);
+        let params = render_params(&pending, &trust, None);
+        let mut buf = Buffer::empty(short_area);
+        render_welcome(short_area, &mut buf, &params, &mut prompt, &mut picker);
+        let short_text = buffer_text(&buf);
+        assert!(short_text.contains("Logged out"), "{short_text}");
+        assert!(short_text.contains("Quit"), "{short_text}");
+        assert_eq!(fg_of_phrase(&buf, "Logged out"), Some(theme.warning));
     }
 
     #[test]

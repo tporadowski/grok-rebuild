@@ -615,6 +615,9 @@ pub async fn run_cli_logout(
     } else {
         eprintln!("Logged out");
     }
+    if let Some(warning) = result.server_sign_out_warning {
+        eprintln!("{warning}");
+    }
     if result.api_key_still_set {
         eprintln!("XAI_API_KEY is still set and will be used for authentication.");
     }

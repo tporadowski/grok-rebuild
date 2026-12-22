@@ -2246,8 +2246,10 @@ pub(super) fn dispatch_task_result(result: TaskResult, app: &mut AppView) -> Vec
         TaskResult::CreditLimitRecheckComplete { agent_id, meta } => {
             handle_credit_limit_recheck_complete(app, agent_id, meta)
         }
-        TaskResult::LogoutComplete => {
-            app.auth_state = AuthState::Pending { error: None };
+        TaskResult::LogoutComplete { warning } => {
+            app.auth_state = AuthState::Pending {
+                error: warning.filter(|text| !text.is_empty()),
+            };
             app.logout_pending = false;
             app.access_gate_shown_logged = false;
             app.announcement_cta_impressions_logged.clear();

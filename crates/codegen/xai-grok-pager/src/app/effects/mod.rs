@@ -201,8 +201,8 @@ pub(crate) fn execute(
             let tx = acp_tx.clone();
             tasks
                 .spawn(async move {
-                    send_logout(&tx).await;
-                    TaskResult::LogoutComplete
+                    let warning = send_logout(&tx).await;
+                    TaskResult::LogoutComplete { warning }
                 });
         }
         Effect::CancelAuth { request_seq } => {
@@ -243,7 +243,8 @@ pub(crate) fn execute(
             let tx = acp_tx.clone();
             let abort_handle = tasks
                 .spawn(async move {
-                    send_logout(&tx).await;
+                    // Account switch signs in again. The warning is for `/logout`.
+                    let _ = send_logout(&tx).await;
                     send_authenticate(&tx, request_seq, method_id, use_oauth, false)
                         .await
                 });

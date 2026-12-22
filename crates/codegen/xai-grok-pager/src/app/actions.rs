@@ -3146,7 +3146,10 @@ pub enum TaskResult {
         commands: Vec<acp::AvailableCommand>,
     },
     /// Shell acknowledged logout (auth cleared).
-    LogoutComplete,
+    /// `warning` is set when no server sign-out was sent.
+    LogoutComplete {
+        warning: Option<String>,
+    },
     /// Best-effort `x.ai/auth/cancel` finished (no UI update; state already left Authenticating).
     AuthCancelComplete,
     /// Shell responded to `x.ai/auth/check_subscription`.

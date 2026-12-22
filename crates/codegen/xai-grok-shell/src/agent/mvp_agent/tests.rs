@@ -6637,6 +6637,81 @@ fn logout_ends_hosted_replicas_before_clearing_the_login() {
         drop(temp_dir);
     });
 }
+/// `/logout` of an API-key login warns that no server sign-out was sent.
+/// Driven through `x.ai/auth/logout`, the same path as the hosted-session logout.
+#[test]
+fn logout_warns_when_an_api_key_sends_no_server_sign_out() {
+    let _env = crate::env::EnvVarGuard::remove("GROK_AUTH")
+        .and_remove("GROK_AUTH_PATH")
+        .and_remove("XAI_API_KEY")
+        .and_remove("GROK_CODE_XAI_API_KEY")
+        .and_remove("GROK_API_KEY")
+        .and_remove("GROK_DEPLOYMENT_KEY")
+        .and_remove("GROK_MODELS_BASE_URL")
+        .and_remove("GROK_MODELS_LIST_URL")
+        .and_set("GROK_MANAGED_CONFIG", "false");
+    run_local_for_bridge_test(|| async {
+        use acp::Agent as _;
+        let temp_dir = tempfile::tempdir().expect("auth dir");
+        let auth_manager = std::sync::Arc::new(xai_grok_login::AuthManager::new(
+            temp_dir.path(),
+            xai_grok_login::GrokComConfig::default(),
+        ));
+        auth_manager.hot_swap(xai_grok_login::GrokAuth {
+            key: "xai-test-key".to_owned(),
+            auth_mode: xai_grok_login::AuthMode::ApiKey,
+            email: Some("ada@example.com".to_owned()),
+            ..xai_grok_login::GrokAuth::test_default()
+        });
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let cfg = crate::agent::config::Config::default();
+        let agent = MvpAgent::new(
+            GatewaySender::new(tx),
+            &cfg,
+            auth_manager.clone(),
+            None,
+            None,
+        )
+        .expect("valid test config");
+        let params = serde_json::json!({});
+        let response = agent
+            .ext_method(acp::ExtRequest::new(
+                "x.ai/auth/logout",
+                std::sync::Arc::from(serde_json::value::to_raw_value(&params).unwrap()),
+            ))
+            .await
+            .expect("logout");
+        let body: serde_json::Value = serde_json::from_str(response.0.get()).unwrap();
+        assert_eq!(body.get("ok").and_then(|v| v.as_bool()), Some(true));
+        assert_eq!(
+            body.get("was_logged_in").and_then(|v| v.as_bool()),
+            Some(true)
+        );
+        assert_eq!(
+            body.get("email").and_then(|v| v.as_str()),
+            Some("ada@example.com")
+        );
+        assert_eq!(
+            body.get("warning").and_then(|v| v.as_str()),
+            Some(xai_grok_login::NO_SERVER_SIGN_OUT_WARNING)
+        );
+        assert!(agent.auth_manager.current_or_expired().is_none());
+        let again = agent
+            .ext_method(acp::ExtRequest::new(
+                "x.ai/auth/logout",
+                std::sync::Arc::from(serde_json::value::to_raw_value(&params).unwrap()),
+            ))
+            .await
+            .expect("second logout");
+        let quiet: serde_json::Value = serde_json::from_str(again.0.get()).unwrap();
+        assert_eq!(
+            quiet.get("was_logged_in").and_then(|v| v.as_bool()),
+            Some(false)
+        );
+        assert!(quiet.get("warning").is_some_and(|value| value.is_null()));
+        drop(temp_dir);
+    });
+}
 #[test]
 fn cancel_does_not_forward_to_bridge_in_local_mode() {
     use crate::session::SessionCommand;

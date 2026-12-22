@@ -337,7 +337,22 @@ fn paint_pending(
     let login_text = format!("Login with {label}");
     let items = [("l", login_text.as_str()), ("q", "Quit")];
     let (status, action) = split_short(area);
-    paint_status(buf, status, error.unwrap_or(login_text.as_str()), theme);
+    let status_text = error.unwrap_or(login_text.as_str());
+    let style = if error == Some(super::NO_SERVER_SIGN_OUT_WARNING) {
+        Style::default().fg(theme.warning)
+    } else {
+        status_style(theme)
+    };
+    if let Some(status) = status {
+        paint_line(
+            buf,
+            status.x,
+            status.y,
+            status.width,
+            status_text,
+            style,
+        );
+    }
     WelcomeRenderResult {
         menu_rects: paint_action_row(action, buf, theme, &items, params.selected, true),
         ..Default::default()

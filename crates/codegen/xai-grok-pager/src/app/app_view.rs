@@ -325,7 +325,7 @@ pub enum AuthState {
     /// No login required (API key, cached token, or already authenticated).
     Done,
     /// Login required: show login menu on welcome screen.
-    /// `error` is set after a failed auth attempt so the user sees what went wrong.
+    /// `error` is a failed sign-in, or the warning when logout sent no server sign-out.
     Pending { error: Option<String> },
     /// Auth flow is in progress.
     Authenticating {

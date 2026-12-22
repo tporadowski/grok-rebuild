@@ -193,6 +193,7 @@ async fn handle_logout(agent: &MvpAgent, args: &acp::ExtRequest) -> ExtResult {
         "was_logged_in": result.was_logged_in,
         "email": result.email,
         "api_key_still_set": result.api_key_still_set,
+        "warning": result.server_sign_out_warning,
     }))
 }
 

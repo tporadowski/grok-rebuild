@@ -3483,10 +3483,40 @@ fn logout_clears_pending_gate_verification() {
     let mut app = test_app();
     let _effs = app.impose_gate(test_gate());
 
-    dispatch_task_result(TaskResult::LogoutComplete, &mut app);
+    dispatch_task_result(
+        TaskResult::LogoutComplete { warning: None },
+        &mut app,
+    );
 
     assert!(app.pending_gate_verification.is_none());
     assert!(app.last_subscription_check_at.is_none());
+    match &app.auth_state {
+        crate::app::app_view::AuthState::Pending { error: None } => {}
+        other => panic!("a completed sign-out stays a quiet login screen, got {other:?}"),
+    }
+}
+
+/// `/logout` keeps the shell warning on the login screen when no server sign-out was sent.
+#[test]
+fn logout_without_a_server_sign_out_keeps_the_warning() {
+    let mut app = test_app();
+    let _effs = app.impose_gate(test_gate());
+    let warning = xai_grok_login::NO_SERVER_SIGN_OUT_WARNING.to_string();
+
+    dispatch_task_result(
+        TaskResult::LogoutComplete {
+            warning: Some(warning.clone()),
+        },
+        &mut app,
+    );
+
+    assert!(app.pending_gate_verification.is_none());
+    match &app.auth_state {
+        crate::app::app_view::AuthState::Pending { error } => {
+            assert_eq!(error.as_deref(), Some(warning.as_str()));
+        }
+        other => panic!("logout returns to the login screen, got {other:?}"),
+    }
 }
 
 /// `apply_setting_rollback` on a known key reverts the in-memory cache without emitting any new effects.

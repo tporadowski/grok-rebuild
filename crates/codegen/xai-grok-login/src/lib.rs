@@ -60,7 +60,8 @@ pub use flow::{
     try_noninteractive_auth_no_mint,
 };
 pub use flow::{
-    AuthUrlInfo, AuthUrlMode, LoginTransportOverride, LogoutResult, ensure_authenticated,
+    AuthUrlInfo, AuthUrlMode, LoginTransportOverride, LogoutResult, NO_SERVER_SIGN_OUT_WARNING,
+    ensure_authenticated,
     ensure_authenticated_or_noninteractive, ensure_authenticated_with_override, perform_logout,
     run_cli_login, try_ensure_fresh_auth,
 };

@@ -322,7 +322,11 @@ pub(super) fn render_auth(buf: &mut Buffer, area: Rect, theme: &Theme, hint: &Mi
             }
         }
         MinimalAuthHint::Failed(err) => {
-            let failed = Style::default().fg(theme.accent_error).bg(Color::Reset);
+            let failed = Style::default()
+                .fg(xai_grok_pager::views::welcome::pending_auth_message_color(
+                    theme, err,
+                ))
+                .bg(Color::Reset);
             for line in wrap_words(err, area.width) {
                 y = put_line(
                     buf,
@@ -773,6 +777,27 @@ mod tests {
         for x in 0..err.len() as u16 {
             let cell = buf.cell((x, 0)).expect("message cell");
             assert_eq!(cell.fg, theme.accent_error, "column {x}");
+        }
+    }
+
+    #[test]
+    fn logout_without_a_server_sign_out_uses_the_warning_color() {
+        xai_grok_pager::theme::color_support::set_level_for_test(
+            xai_grok_pager::theme::color_support::ColorLevel::TrueColor,
+        );
+        let err = xai_grok_pager::views::welcome::NO_SERVER_SIGN_OUT_WARNING;
+        let hint = MinimalAuthHint::Failed(err.to_string());
+        let theme = Theme::current();
+        assert_ne!(theme.warning, theme.accent_error);
+        let area = Rect::new(0, 0, 80, 4);
+        let mut buf = Buffer::empty(area);
+        render_auth(&mut buf, area, &theme, &hint);
+        let text = crate::buffer_text(&buf);
+        assert!(text.contains(err), "{text:?}");
+        assert!(!text.contains("Sign-in failed"), "{text:?}");
+        for x in 0..err.len() as u16 {
+            let cell = buf.cell((x, 0)).expect("warning cell");
+            assert_eq!(cell.fg, theme.warning, "column {x}");
         }
     }
 
