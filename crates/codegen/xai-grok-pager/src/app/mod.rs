@@ -1448,7 +1448,11 @@ fn print_relaunch_failure_hint(
     let _ = writeln!(
         w,
         "  {}",
-        screen_mode_relaunch::screen_mode_relaunch_resume_hint(session_id, want_minimal),
+        screen_mode_relaunch::screen_mode_relaunch_resume_hint_with_profile(
+            session_id,
+            want_minimal,
+            xai_grok_sandbox::configured_profile_name(),
+        ),
     );
 }
 /// `crossterm::enable_raw_mode()` sets flags on stdin only.
@@ -2637,7 +2641,11 @@ mod tests {
     fn print_relaunch_failure_hint_writes_expected_lines() {
         let mut buf = Vec::new();
         print_relaunch_failure_hint(&"exec failed", "sess-xyz", false, &mut buf);
-        let hint = screen_mode_relaunch::screen_mode_relaunch_resume_hint("sess-xyz", false);
+        let hint = screen_mode_relaunch::screen_mode_relaunch_resume_hint_with_profile(
+            "sess-xyz",
+            false,
+            xai_grok_sandbox::configured_profile_name(),
+        );
         assert_eq!(
             String::from_utf8(buf).unwrap(),
             format!(

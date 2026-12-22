@@ -61,6 +61,18 @@ pub(crate) fn build_screen_mode_relaunch_args(
     session_id: &str,
     want_minimal: bool,
 ) -> Vec<OsString> {
+    build_screen_mode_relaunch_args_with_profile(current_args, session_id, want_minimal, None)
+}
+
+/// Same as [`build_screen_mode_relaunch_args`], and replaces any `--sandbox` flag with `sandbox_profile`.
+/// The fallback restart must come back under the profile this process is already using.
+pub(crate) fn build_screen_mode_relaunch_args_with_profile(
+    current_args: impl IntoIterator<Item = impl AsRef<OsStr>>,
+    session_id: &str,
+    want_minimal: bool,
+    sandbox_profile: Option<&str>,
+) -> Vec<OsString> {
+    let replace_sandbox = sandbox_profile.is_some_and(|profile| !profile.is_empty());
     let mut iter = current_args
         .into_iter()
         .map(|a| a.as_ref().to_os_string())
@@ -90,6 +102,19 @@ pub(crate) fn build_screen_mode_relaunch_args(
                 | "--fork-session"
                 | "--restore-code"
         ) {
+            continue;
+        }
+
+        // A stale `--sandbox` would fight the profile this process is running under.
+        if replace_sandbox && (s == "--sandbox" || s.starts_with("--sandbox=")) {
+            if s == "--sandbox"
+                && let Some(next) = iter.peek()
+            {
+                let ns = next.to_string_lossy();
+                if !ns.starts_with('-') {
+                    let _ = iter.next();
+                }
+            }
             continue;
         }
 
@@ -148,6 +173,10 @@ pub(crate) fn build_screen_mode_relaunch_args(
         continue;
     }
 
+    if let Some(profile) = sandbox_profile.filter(|profile| !profile.is_empty()) {
+        out.push(OsString::from("--sandbox"));
+        out.push(OsString::from(profile));
+    }
     out.push(OsString::from("--resume"));
     out.push(OsString::from(session_id));
     // Keep a CLI mode flag for hand-pasted resume hints that omit GROK_SCREEN_MODE.
@@ -177,13 +206,31 @@ pub(crate) fn screen_mode_env_value(want_minimal: bool) -> &'static str {
 
 /// Pasteable shell command when auto re-exec fails (env, flag, and `--resume`).
 pub(crate) fn screen_mode_relaunch_resume_hint(session_id: &str, want_minimal: bool) -> String {
+    screen_mode_relaunch_resume_hint_with_profile(session_id, want_minimal, None)
+}
+
+/// Pasteable shell command when auto re-exec fails (env, flag, sandbox profile, and `--resume`).
+pub(crate) fn screen_mode_relaunch_resume_hint_with_profile(
+    session_id: &str,
+    want_minimal: bool,
+    sandbox_profile: Option<&str>,
+) -> String {
     let mode = screen_mode_env_value(want_minimal);
     let flag = if want_minimal {
         "--minimal"
     } else {
         "--fullscreen"
     };
-    format!("{GROK_SCREEN_MODE_ENV}={mode} grok {flag} --resume {session_id}")
+    let sandbox = sandbox_profile
+        .filter(|profile| !profile.is_empty())
+        .filter(|profile| {
+            profile
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+        })
+        .map(|profile| format!(" --sandbox {profile}"))
+        .unwrap_or_default();
+    format!("{GROK_SCREEN_MODE_ENV}={mode} grok {flag}{sandbox} --resume {session_id}")
 }
 
 /// Replace the current process with a relaunch into the requested screen mode.
@@ -191,7 +238,13 @@ pub(crate) fn screen_mode_relaunch_resume_hint(session_id: &str, want_minimal: b
 /// On failure it returns the IO error so the caller can fall back to a resume hint.
 pub(crate) fn exec_screen_mode_relaunch(session_id: &str, want_minimal: bool) -> io::Result<()> {
     let exe = std::env::current_exe()?;
-    let args = build_screen_mode_relaunch_args(std::env::args_os(), session_id, want_minimal);
+    let sandbox_profile = xai_grok_sandbox::configured_profile_name();
+    let args = build_screen_mode_relaunch_args_with_profile(
+        std::env::args_os(),
+        session_id,
+        want_minimal,
+        sandbox_profile,
+    );
 
     let mut cmd = std::process::Command::new(&exe);
     cmd.args(&args);
@@ -370,6 +423,60 @@ mod tests {
         assert_eq!(
             as_strs(&out),
             vec!["--no-leader", "--resume", "abc", "--minimal"]
+        );
+    }
+
+    /// The fallback restart asks for the profile this process is using, not a stale `--sandbox` from the old argv.
+    #[test]
+    fn relaunch_keeps_the_active_sandbox_profile() {
+        let out = build_screen_mode_relaunch_args_with_profile(
+            args(&["grok", "--sandbox", "workspace", "--no-leader"]),
+            "abc",
+            true,
+            Some("strict"),
+        );
+        assert_eq!(
+            as_strs(&out),
+            vec![
+                "--no-leader",
+                "--sandbox",
+                "strict",
+                "--resume",
+                "abc",
+                "--minimal"
+            ]
+        );
+        let equals = build_screen_mode_relaunch_args_with_profile(
+            args(&["grok", "--sandbox=devbox"]),
+            "abc",
+            false,
+            Some("read-only"),
+        );
+        assert_eq!(
+            as_strs(&equals),
+            vec![
+                "--sandbox",
+                "read-only",
+                "--resume",
+                "abc",
+                "--fullscreen"
+            ]
+        );
+        let kept = build_screen_mode_relaunch_args(
+            args(&["grok", "--sandbox", "workspace", "--no-leader"]),
+            "abc",
+            true,
+        );
+        assert_eq!(
+            as_strs(&kept),
+            vec![
+                "--sandbox",
+                "workspace",
+                "--no-leader",
+                "--resume",
+                "abc",
+                "--minimal"
+            ]
         );
     }
 
@@ -751,6 +858,14 @@ mod tests {
         );
         assert_eq!(
             screen_mode_relaunch_resume_hint("abc-sid", true),
+            "GROK_SCREEN_MODE=minimal grok --minimal --resume abc-sid"
+        );
+        assert_eq!(
+            screen_mode_relaunch_resume_hint_with_profile("abc-sid", false, Some("strict")),
+            "GROK_SCREEN_MODE=fullscreen grok --fullscreen --sandbox strict --resume abc-sid"
+        );
+        assert_eq!(
+            screen_mode_relaunch_resume_hint_with_profile("abc-sid", true, Some("not a profile")),
             "GROK_SCREEN_MODE=minimal grok --minimal --resume abc-sid"
         );
     }
