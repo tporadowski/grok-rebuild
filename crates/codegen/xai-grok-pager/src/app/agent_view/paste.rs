@@ -762,6 +762,84 @@ pub(super) mod paste_key_tests {
         let _ = paste_cmd_v(&mut agent, Some(""));
         assert!(agent.prompt.text().is_empty());
     }
+    fn open_at_picker(agent: &mut AgentView) {
+        agent.prompt.set_text("@src");
+        agent.prompt.set_cursor("@src".len());
+        let context = crate::views::file_search::context::detect("@src", "@src".len())
+            .expect("file-search context");
+        agent.prompt.file_search.set_test_state(
+            context,
+            vec![xai_grok_workspace::file_system::FuzzyMatchResult {
+                path: nucleo::Utf32String::from("src/lib.rs"),
+                score: 100,
+                indices: Vec::new(),
+                is_dir: false,
+            }],
+            0,
+        );
+        assert!(agent.prompt.file_search_visible());
+    }
+    #[test]
+    fn paste_key_image_path_while_at_picker_is_open_matches_picker_closed() {
+        let dir = tempfile::tempdir().unwrap();
+        let png_path = dir.path().join("test.png");
+        std::fs::write(&png_path, make_test_png(10, 10)).unwrap();
+        let path_str = png_path.to_string_lossy().to_string();
+
+        let mut closed = make_agent();
+        closed.set_active_pane(ActivePane::Prompt, true);
+        closed.prompt.set_text("@src");
+        closed.prompt.set_cursor("@src".len());
+        let _ = paste_cmd_v(&mut closed, Some(&path_str));
+
+        let mut open = make_agent();
+        open.set_active_pane(ActivePane::Prompt, true);
+        open_at_picker(&mut open);
+        let _ = paste_cmd_v(&mut open, Some(&path_str));
+
+        assert_eq!(open.prompt.images.len(), closed.prompt.images.len());
+        assert_eq!(open.prompt.images.len(), 1);
+        assert_eq!(open.prompt.text(), closed.prompt.text());
+        assert!(open.prompt.text().contains("[Image #"));
+        assert!(
+            !open.prompt.text().contains(&path_str),
+            "the path must become a chip, not stay in the @ query: {:?}",
+            open.prompt.text()
+        );
+    }
+    #[test]
+    fn paste_key_file_path_while_at_picker_is_open_matches_picker_closed() {
+        let dir = tempfile::tempdir().unwrap();
+        let txt = dir.path().join("notes.txt");
+        std::fs::write(&txt, b"hello").unwrap();
+        let url = format!("file://{}", txt.display());
+
+        let mut closed = make_agent();
+        closed.set_active_pane(ActivePane::Prompt, true);
+        closed.prompt.set_text("@src");
+        closed.prompt.set_cursor("@src".len());
+        let _ = paste_cmd_v(&mut closed, Some(&url));
+
+        let mut open = make_agent();
+        open.set_active_pane(ActivePane::Prompt, true);
+        open_at_picker(&mut open);
+        let _ = paste_cmd_v(&mut open, Some(&url));
+
+        assert!(open.prompt.images.is_empty());
+        assert_eq!(open.prompt.text(), closed.prompt.text());
+        let canon = dunce::canonicalize(&txt).unwrap();
+        let want = format!("{} ", canon.display());
+        assert!(
+            open.prompt.text().contains(&want),
+            "decoded path must be inserted; got {:?}",
+            open.prompt.text()
+        );
+        assert!(
+            !open.prompt.text().contains("file://"),
+            "the file URL must not stay in the @ query: {:?}",
+            open.prompt.text()
+        );
+    }
     #[test]
     fn paste_key_image_path_detected_as_image() {
         let mut agent = make_agent();
