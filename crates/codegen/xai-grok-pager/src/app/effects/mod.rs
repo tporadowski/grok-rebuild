@@ -3684,7 +3684,7 @@ pub(crate) fn execute(
             let tx = acp_tx.clone();
             tasks
                 .spawn(async move {
-                    match fetch_session_info(&session_id, &tx).await {
+                    match fetch_session_info(&session_id, &tx, None).await {
                         Ok(info) => {
                             TaskResult::SessionAgentNameResolved {
                                 agent_id,
@@ -3701,13 +3701,13 @@ pub(crate) fn execute(
                     }
                 });
         }
-        Effect::ShowSessionInfo { agent_id, session_id, show_resolved_model, nonce } => {
+        Effect::ShowSessionInfo { agent_id, session_id, show_resolved_model, nonce, typed_command } => {
             let is_api_key_auth = session_flags.is_api_key_auth;
             let api_key_env_set = xai_grok_shell::agent::auth_method::has_xai_api_key_env();
             let tx = acp_tx.clone();
             tasks
                 .spawn(async move {
-                    match fetch_session_info(&session_id, &tx).await {
+                    match fetch_session_info(&session_id, &tx, typed_command.as_deref()).await {
                         Ok(info) => {
                             let title = lookup_session_title(&session_id, &info.cwd)
                                 .await;
@@ -3928,11 +3928,11 @@ pub(crate) fn execute(
                     }
                 });
         }
-        Effect::ShowContextInfo { agent_id, session_id, nonce } => {
+        Effect::ShowContextInfo { agent_id, session_id, nonce, typed_command } => {
             let tx = acp_tx.clone();
             tasks
                 .spawn(async move {
-                    match fetch_session_info(&session_id, &tx).await {
+                    match fetch_session_info(&session_id, &tx, typed_command.as_deref()).await {
                         Ok(info) => {
                             TaskResult::ContextInfoComplete {
                                 agent_id,
@@ -5275,14 +5275,17 @@ pub(crate) fn execute(
 async fn fetch_session_info(
     session_id: &acp::SessionId,
     tx: &AcpAgentTx,
+    typed_command: Option<&str>,
 ) -> Result<SessionInfoResponse, String> {
+    let mut params = serde_json::json!({
+        "sessionId": session_id.0.to_string()
+    });
+    if let Some(typed_command) = typed_command {
+        params["typedCommand"] = serde_json::Value::String(typed_command.to_string());
+    }
     let request = acp::ExtRequest::new(
         "x.ai/session/info",
-        serde_json::value::to_raw_value(
-                &serde_json::json!({
-            "sessionId": session_id.0.to_string()
-        }),
-            )
+        serde_json::value::to_raw_value(&params)
             .expect("serialize session/info params")
             .into(),
     );

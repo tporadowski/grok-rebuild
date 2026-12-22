@@ -911,7 +911,10 @@ pub(super) async fn run_session(
                             let id = session.chat_state_handle.get_last_model_metadata().await;
                             let _ = responds_to.send(id);
                         }
-                        SessionCommand::GetSessionInfo { responds_to } => {
+                        SessionCommand::GetSessionInfo { responds_to, typed_command } => {
+                            if let Some(text) = typed_command {
+                                session.remember_chat_typed_command_when_idle(&text).await;
+                            }
                             let info = session.build_session_info().await;
                             let _ = responds_to.send(info);
                         }
@@ -1193,6 +1196,7 @@ pub(super) async fn run_session(
                         SessionCommand::CompactSession { respond_to } => {
                             let s = session.clone();
                             tokio::task::spawn_local(async move {
+                                s.remember_chat_typed_command("/compact").await;
                                 s.persist_typed_compact_prompt();
                                 let compact_session = s.run_compact().await;
                                 let _ = respond_to.send(compact_session);

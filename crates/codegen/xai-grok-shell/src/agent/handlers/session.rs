@@ -56,6 +56,9 @@ async fn handle_roster_list(
 #[serde(rename_all = "camelCase")]
 struct SessionInfoRequest {
     session_id: Option<String>,
+    /// Set when the user typed `/session-info` or `/context` in a chat session.
+    #[serde(default)]
+    typed_command: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -92,9 +95,10 @@ async fn handle_session_info(
     };
 
     let (tx, rx) = tokio::sync::oneshot::channel();
-    let _ = session
-        .cmd_tx
-        .send(SessionCommand::GetSessionInfo { responds_to: tx });
+    let _ = session.cmd_tx.send(SessionCommand::GetSessionInfo {
+        responds_to: tx,
+        typed_command: req.typed_command,
+    });
     let info = rx.await.ok();
 
     // Construct display data for `/session-info`.

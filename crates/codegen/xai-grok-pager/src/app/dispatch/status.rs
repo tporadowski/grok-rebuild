@@ -38,11 +38,56 @@ pub(super) fn usage_modal_state_mut(
     }
 }
 
+std::thread_local! {
+    static TYPED_CHAT_HISTORY_COMMAND: std::cell::Cell<Option<String>> = const { std::cell::Cell::new(None) };
+}
+
+/// The typed `/session-info`, `/context`, or `/compact` line, or nothing.
+pub(super) fn typed_chat_history_command(text: &str) -> Option<&str> {
+    let trimmed = text.trim();
+    let token = trimmed.split_whitespace().next()?;
+    let name = token.strip_prefix('/')?;
+    if name.eq_ignore_ascii_case("session-info")
+        || name.eq_ignore_ascii_case("context")
+        || name.eq_ignore_ascii_case("compact")
+    {
+        Some(trimmed)
+    } else {
+        None
+    }
+}
+
+pub(super) fn arm_typed_chat_history_command(text: String) {
+    TYPED_CHAT_HISTORY_COMMAND.with(|cell| cell.set(Some(text)));
+}
+
+fn take_typed_chat_history_command() -> Option<String> {
+    TYPED_CHAT_HISTORY_COMMAND.with(|cell| cell.take())
+}
+
+fn typed_command_named(taken: &Option<String>, name: &str) -> Option<String> {
+    taken.as_ref().and_then(|text| {
+        let token = text.split_whitespace().next()?;
+        let command = token.strip_prefix('/')?;
+        command
+            .eq_ignore_ascii_case(name)
+            .then(|| text.clone())
+    })
+}
+
 /// Open (or re-tab) the usage/session-info modal and fire the fetch effects that populate it.
 /// Full-TUI only; minimal mode keeps scrollback blocks.
 pub(super) fn open_usage_info_modal(
     app: &mut AppView,
     tab: crate::views::usage_modal::UsageInfoTab,
+) -> Vec<Effect> {
+    open_usage_info_modal_with(app, tab, None)
+}
+
+fn open_usage_info_modal_with(
+    app: &mut AppView,
+    tab: crate::views::usage_modal::UsageInfoTab,
+    typed_command: Option<String>,
 ) -> Vec<Effect> {
     use crate::views::modal::ActiveModal;
     use crate::views::usage_modal::{UsageInfoContext, UsageInfoModalState};
@@ -64,7 +109,30 @@ pub(super) fn open_usage_info_modal(
 
     if let Some(state) = usage_modal_state_mut(agent) {
         state.set_tab(tab);
-        return vec![];
+        // The open modal already has a fetch in flight. A second one would
+        // replace it, so this request only carries the typed command. Nonce 0
+        // does not settle that modal.
+        let mut effects = Vec::new();
+        if let Some(session_id) = session_id {
+            if let Some(text) = typed_command_named(&typed_command, "context") {
+                effects.push(Effect::ShowContextInfo {
+                    agent_id: id,
+                    session_id: session_id.clone(),
+                    nonce: 0,
+                    typed_command: Some(text),
+                });
+            }
+            if let Some(text) = typed_command_named(&typed_command, "session-info") {
+                effects.push(Effect::ShowSessionInfo {
+                    agent_id: id,
+                    session_id,
+                    show_resolved_model,
+                    nonce: 0,
+                    typed_command: Some(text),
+                });
+            }
+        }
+        return effects;
     }
 
     let billing_reachable = usage_visible && !agent.chat_kind && redirect_url.is_none();
@@ -87,12 +155,14 @@ pub(super) fn open_usage_info_modal(
             agent_id: id,
             session_id: session_id.clone(),
             nonce,
+            typed_command: typed_command_named(&typed_command, "context"),
         });
         effects.push(Effect::ShowSessionInfo {
             agent_id: id,
             session_id: session_id.clone(),
             show_resolved_model,
             nonce,
+            typed_command: typed_command_named(&typed_command, "session-info"),
         });
         effects.push(Effect::FetchSessionUsage {
             agent_id: id,
@@ -154,8 +224,13 @@ fn open_dashboard_usage_modal(
 
 /// `/session-info`: open the usage modal on its "Session info" tab, or fetch-and-show in scrollback in minimal mode.
 pub(super) fn dispatch_show_session_info(app: &mut AppView) -> Vec<Effect> {
+    let typed = take_typed_chat_history_command();
     if !app.screen_mode.is_minimal() {
-        return open_usage_info_modal(app, crate::views::usage_modal::UsageInfoTab::SessionInfo);
+        return open_usage_info_modal_with(
+            app,
+            crate::views::usage_modal::UsageInfoTab::SessionInfo,
+            typed,
+        );
     }
     let ActiveView::Agent(id) = app.active_view else {
         return vec![];
@@ -173,6 +248,7 @@ pub(super) fn dispatch_show_session_info(app: &mut AppView) -> Vec<Effect> {
         session_id,
         show_resolved_model: app.show_resolved_model,
         nonce: Default::default(),
+        typed_command: typed_command_named(&typed, "session-info"),
     }]
 }
 
@@ -315,8 +391,13 @@ pub(super) fn scrub_error_for_toast(error: &str) -> String {
 
 /// `/context` and the context-bar click: open the usage modal on its "Context usage" tab, or fetch-and-show in scrollback in minimal mode.
 pub(super) fn dispatch_show_context_info(app: &mut AppView) -> Vec<Effect> {
+    let typed = take_typed_chat_history_command();
     if !app.screen_mode.is_minimal() {
-        return open_usage_info_modal(app, crate::views::usage_modal::UsageInfoTab::ContextUsage);
+        return open_usage_info_modal_with(
+            app,
+            crate::views::usage_modal::UsageInfoTab::ContextUsage,
+            typed,
+        );
     }
     let ActiveView::Agent(id) = app.active_view else {
         return vec![];
@@ -332,6 +413,7 @@ pub(super) fn dispatch_show_context_info(app: &mut AppView) -> Vec<Effect> {
         agent_id: id,
         session_id,
         nonce: Default::default(),
+        typed_command: typed_command_named(&typed, "context"),
     }]
 }
 

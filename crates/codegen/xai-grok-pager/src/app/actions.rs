@@ -2023,6 +2023,8 @@ pub enum Effect {
         show_resolved_model: bool,
         /// Usage-modal fetch generation; echoed back on the task result.
         nonce: u64,
+        /// The typed `/session-info` line, when this fetch came from that command in a chat.
+        typed_command: Option<String>,
     },
     /// Fetch and display detailed context usage via x.ai/session/info.
     ShowContextInfo {
@@ -2030,6 +2032,8 @@ pub enum Effect {
         session_id: acp::SessionId,
         /// Usage-modal fetch generation; echoed back on the task result.
         nonce: u64,
+        /// The typed `/context` line, when this fetch came from that command in a chat.
+        typed_command: Option<String>,
     },
     /// Fetch current bundle cache status via `x.ai/bundle/status`.
     FetchBundleStatus,

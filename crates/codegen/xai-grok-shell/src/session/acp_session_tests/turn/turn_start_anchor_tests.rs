@@ -54,6 +54,95 @@ fn host_turn_stamps_fresh_turn_start() {
 }
 
 #[test]
+fn chat_session_history_includes_typed_info_commands() {
+    block_on_session(|| {
+        current_thread_local(async {
+            let (gateway_tx, _gateway_rx) =
+                mpsc::unbounded_channel::<xai_acp_lib::AcpClientMessage>();
+            let (persistence_tx, persistence_rx) = mpsc::unbounded_channel::<PersistenceMsg>();
+            drain_persistence(persistence_rx);
+            let mut actor =
+                create_test_actor(0, 256_000, 85, gateway_tx, persistence_tx).await;
+            actor.is_chat_kind = false;
+            let actor = Arc::new(actor);
+            actor.remember_chat_typed_command("/session-info").await;
+            let before = actor.chat_state_handle.get_conversation().await;
+            assert!(
+                before
+                    .iter()
+                    .all(|item| !item.text_content().contains("/session-info")),
+                "a Build session must leave the typed command out of history"
+            );
+
+            let (gateway_tx, _gateway_rx) =
+                mpsc::unbounded_channel::<xai_acp_lib::AcpClientMessage>();
+            let (persistence_tx, persistence_rx) = mpsc::unbounded_channel::<PersistenceMsg>();
+            drain_persistence(persistence_rx);
+            let mut actor =
+                create_test_actor(0, 256_000, 85, gateway_tx, persistence_tx).await;
+            actor.is_chat_kind = true;
+            let actor = Arc::new(actor);
+            Box::pin(actor.handle_prompt(
+                "p-session-info",
+                vec![acp::ContentBlock::Text(acp::TextContent::new(
+                    "/session-info",
+                ))],
+                PromptMode::Agent,
+                None,
+                None,
+                None,
+                None,
+                false,
+                false,
+                None,
+                None,
+                None,
+            ))
+            .await
+            .expect("/session-info ends the turn host-side");
+            Box::pin(actor.handle_prompt(
+                "p-context",
+                vec![acp::ContentBlock::Text(acp::TextContent::new("/context"))],
+                PromptMode::Agent,
+                None,
+                None,
+                None,
+                None,
+                false,
+                false,
+                None,
+                None,
+                None,
+            ))
+            .await
+            .expect("/context ends the turn host-side");
+            actor.remember_chat_typed_command("/compact").await;
+            actor
+                .remember_chat_typed_command("/context-window")
+                .await;
+            actor.remember_chat_typed_command("/status").await;
+
+            let texts: Vec<String> = actor
+                .chat_state_handle
+                .get_conversation()
+                .await
+                .iter()
+                .map(|item| item.text_content())
+                .filter(|text| text.starts_with('/'))
+                .collect();
+            assert_eq!(
+                texts,
+                vec![
+                    "/session-info".to_string(),
+                    "/context".to_string(),
+                    "/compact".to_string(),
+                ]
+            );
+        });
+    });
+}
+
+#[test]
 fn typed_compact_persists_a_host_turn_prompt() {
     block_on_session(|| {
         current_thread_local(async {

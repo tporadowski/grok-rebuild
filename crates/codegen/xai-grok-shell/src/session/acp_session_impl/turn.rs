@@ -19,6 +19,21 @@ const STRUCTURED_OUTPUT_MAX_RETRIES: u32 = 3;
 /// Turn-freeze usage drain: bounds a wedged foreground child at turn end; folds normally land in one or two polls because they run before worktree dispose.
 /// The child completion path's bounded parent awaits are sized to fit inside this (compile-time asserted at `PARENT_ACK_TIMEOUT`).
 pub(crate) const SUBAGENT_USAGE_DRAIN: std::time::Duration = std::time::Duration::from_secs(120);
+
+/// Typed `/session-info`, `/context`, or `/compact`, trimmed. Other slash names stay out.
+pub(crate) fn typed_chat_history_command(text: &str) -> Option<&str> {
+    let trimmed = text.trim();
+    let token = trimmed.split_whitespace().next()?;
+    let name = token.strip_prefix('/')?;
+    if name.eq_ignore_ascii_case("session-info")
+        || name.eq_ignore_ascii_case("context")
+        || name.eq_ignore_ascii_case("compact")
+    {
+        Some(trimmed)
+    } else {
+        None
+    }
+}
 /// What a `StructuredOutput` tool call means for the turn (see
 /// `handle_structured_output_tool_call`).
 enum StructuredOutputStep {
@@ -452,6 +467,37 @@ impl SessionActor {
     pub(crate) fn persist_typed_compact_prompt(&self) {
         self.persist_host_turn_user_echo("/compact", "compact");
     }
+    /// Grok Build 2.0 keeps a typed `/session-info`, `/context`, or `/compact`
+    /// in the conversation and in the session's prompt history.
+    /// A Build session leaves both alone. A command typed while another turn
+    /// is running stays out of the conversation; placing it then is `v108-x28`.
+    pub(crate) async fn remember_chat_typed_command(&self, text: &str) {
+        self.remember_chat_typed_command_inner(text, true).await;
+    }
+    pub(crate) async fn remember_chat_typed_command_when_idle(&self, text: &str) {
+        let idle = self.state.lock().await.running_task.is_none();
+        self.remember_chat_typed_command_inner(text, idle).await;
+    }
+    async fn remember_chat_typed_command_inner(&self, text: &str, include_conversation: bool) {
+        let Some(text) = typed_chat_history_command(text) else {
+            return;
+        };
+        if !self.is_chat_kind {
+            return;
+        }
+        if include_conversation {
+            self.chat_state_handle
+                .push_user_message(crate::sampling::ConversationItem::user(text.to_string()));
+        }
+        let entry = crate::session::prompt_history::PromptEntry {
+            timestamp: chrono::Utc::now(),
+            session_id: self.session_info.id.to_string(),
+            prompt: text.to_string(),
+            is_bash: false,
+        };
+        crate::session::prompt_history::append_prompt_async(self.session_info.cwd.clone(), entry)
+            .await;
+    }
     #[cfg(test)]
     pub(super) async fn handle_prompt(
         self: &Arc<Self>,
@@ -771,6 +817,14 @@ impl SessionActor {
                     _ => {
                         if policy.authority.is_human_intent() {
                             self.persist_host_turn_user_echo(&original_prompt_text, prompt_id);
+                            if matches!(
+                                action,
+                                BuiltinAction::Compact
+                                    | BuiltinAction::ContextInfo
+                                    | BuiltinAction::SessionInfo
+                            ) {
+                                self.remember_chat_typed_command(&original_prompt_text).await;
+                            }
                         }
                         return self.execute_builtin_slash_command(action).await;
                     }

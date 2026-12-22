@@ -6361,7 +6361,7 @@ fn casual_commenting_keeps_its_parked_draft_when_a_card_closes() {
 }
 
 mod prompt_history_recording_tests {
-    use super::{test_agent, test_app_with_agent};
+    use super::{test_agent, test_agent_mut, test_app_with_agent};
     use crate::app::actions::Action;
     use crate::app::agent::AgentId;
     use crate::app::dispatch::router::dispatch;
@@ -6380,6 +6380,74 @@ mod prompt_history_recording_tests {
         );
 
         assert_eq!(history(&app), ["/rename payment retries"]);
+    }
+
+    fn user_rows(app: &crate::app::app_view::AppView) -> Vec<String> {
+        let agent = test_agent(app, AgentId(0));
+        (0..agent.scrollback.len())
+            .filter_map(|index| {
+                let entry = agent.scrollback.entry(index)?;
+                match &entry.block {
+                    crate::scrollback::block::RenderBlock::UserPrompt(block) => {
+                        Some(block.text.clone())
+                    }
+                    _ => None,
+                }
+            })
+            .collect()
+    }
+
+    /// A Grok Build 2.0 chat shows the typed command and asks the shell to keep it.
+    #[test]
+    fn chat_history_keeps_typed_session_info_and_context() {
+        use crate::app::actions::Effect;
+
+        let mut app = test_app_with_agent();
+        test_agent_mut(&mut app, AgentId(0)).chat_kind = true;
+
+        let info = dispatch(Action::SendPrompt("/session-info".into()), &mut app);
+        assert!(
+            info.iter().any(|effect| matches!(
+                effect,
+                Effect::ShowSessionInfo {
+                    typed_command: Some(text),
+                    ..
+                } if text == "/session-info"
+            )),
+            "typed /session-info must ride on the session-info fetch, got {info:?}"
+        );
+        let context = dispatch(Action::SendPrompt("/context".into()), &mut app);
+        assert!(
+            context.iter().any(|effect| matches!(
+                effect,
+                Effect::ShowContextInfo {
+                    typed_command: Some(text),
+                    ..
+                } if text == "/context"
+            )),
+            "typed /context must ride on the context fetch, got {context:?}"
+        );
+        assert_eq!(user_rows(&app), ["/session-info", "/context"]);
+    }
+
+    /// A Build session keeps the modal and does not add a history row.
+    #[test]
+    fn build_session_does_not_record_typed_session_info_as_history() {
+        use crate::app::actions::Effect;
+
+        let mut app = test_app_with_agent();
+        let effects = dispatch(Action::SendPrompt("/session-info".into()), &mut app);
+        assert!(
+            effects.iter().any(|effect| matches!(
+                effect,
+                Effect::ShowSessionInfo {
+                    typed_command: None,
+                    ..
+                }
+            )),
+            "a Build fetch must not claim a typed chat command, got {effects:?}"
+        );
+        assert!(user_rows(&app).is_empty());
     }
 
     /// The shell returns prompts it was sent, including ones the local list already holds.

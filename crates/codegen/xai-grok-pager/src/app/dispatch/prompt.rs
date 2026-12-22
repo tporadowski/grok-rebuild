@@ -1177,6 +1177,21 @@ pub(super) fn dispatch_send_prompt_submission(
                     }
                     _ => {}
                 }
+                let chat_history_command = if agent.chat_kind {
+                    super::status::typed_chat_history_command(trimmed)
+                } else {
+                    None
+                };
+                let paint_chat_command = matches!(
+                    (&action, chat_history_command),
+                    (Action::ShowSessionInfo, Some(_)) | (Action::ShowContextInfo, Some(_))
+                );
+                if let Some(text) = chat_history_command.filter(|_| paint_chat_command) {
+                    agent.scrollback.push_block(RenderBlock::UserPrompt(
+                        crate::scrollback::blocks::UserPromptBlock::skill(text.to_string()),
+                    ));
+                    super::status::arm_typed_chat_history_command(text.to_string());
+                }
                 if consume_input {
                     agent.prompt.set_text("");
                 }

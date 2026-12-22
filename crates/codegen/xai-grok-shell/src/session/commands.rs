@@ -506,8 +506,11 @@ pub enum SessionCommand {
         responds_to: oneshot::Sender<xai_chat_state::ModelMetadata>,
     },
     /// Snapshot for `/session-info`.
+    /// `typed_command` is set when the user typed `/session-info` or `/context`
+    /// in a Grok Build 2.0 chat, so that text can join session history.
     GetSessionInfo {
         responds_to: oneshot::Sender<SessionInfoData>,
+        typed_command: Option<String>,
     },
     CompactSession {
         respond_to: oneshot::Sender<acp::Result<()>>,
