@@ -2337,7 +2337,7 @@ async fn async_main(mut args: PagerArgs) -> Result<()> {
             std::process::exit(1);
         }
     };
-    if args.trust {
+    if args.trust_requested() {
         use xai_grok_workspace::folder_trust::{grant_folder_trust, report_cli_trust_grant};
         match std::env::current_dir() {
             Ok(cwd) => report_cli_trust_grant(&grant_folder_trust(&cwd)),
@@ -2467,7 +2467,7 @@ async fn async_main(mut args: PagerArgs) -> Result<()> {
                 return run_agent_command(
                     agent_args,
                     args.permission_mode_flag.clone(),
-                    args.trust,
+                    args.trust_requested(),
                     args.no_auto_update,
                     args.disable_web_search,
                     &update_config,
@@ -2721,7 +2721,7 @@ async fn async_main(mut args: PagerArgs) -> Result<()> {
                 resume_title_pinned: args.resume_target_pinned,
                 cwd: args.cwd,
                 yolo: launch_yolo.yolo,
-                trust: args.trust,
+                trust: args.trust_requested(),
                 output_format: args.output_format,
                 include_partial_messages: args.include_partial_messages,
                 show_thinking: args.show_thinking,

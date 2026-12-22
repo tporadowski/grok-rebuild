@@ -586,8 +586,18 @@ pub struct PagerArgs {
     )]
     pub yolo: bool,
     /// Trust this folder and persist the decision to the trust store.
-    #[arg(long = "trust", alias = "trust-folder", hide = true)]
-    pub trust: bool,
+    /// `grok --trust` trusts the folder. `grok --trust mcp` is the same grant,
+    /// quoted by the MCP doctor's untrusted-folder hint.
+    #[arg(
+        long = "trust",
+        alias = "trust-folder",
+        hide = true,
+        num_args = 0..=1,
+        default_missing_value = "folder",
+        value_name = "KIND",
+        value_parser = ["folder", "mcp"]
+    )]
+    pub trust: Option<String>,
     /// Permission allow rule (compat aliases: --allowedTools, --allowed-tools).
     #[arg(
         long = "allow",
@@ -1310,6 +1320,10 @@ fn strip_cur_dir(path: PathBuf) -> PathBuf {
         .collect()
 }
 impl PagerArgs {
+    /// `--trust` or `--trust mcp` asked to save folder trust.
+    pub fn trust_requested(&self) -> bool {
+        self.trust.is_some()
+    }
     /// `--tools` occurrences joined for [`crate::headless::parse_comma_list`].
     pub fn joined_cli_tools(&self) -> Option<String> {
         join_repeated_csv(&self.cli_tools)
@@ -3006,12 +3020,14 @@ mod tests {
     #[test]
     fn trust_flag_parses_on_pager_and_alias() {
         let bare = PagerArgs::try_parse_from(["grok"]).expect("bare grok parses");
-        assert!(!bare.trust);
+        assert!(bare.trust.is_none());
         let long = PagerArgs::try_parse_from(["grok", "--trust"]).expect("--trust parses");
-        assert!(long.trust);
+        assert_eq!(long.trust.as_deref(), Some("folder"));
         let alias =
             PagerArgs::try_parse_from(["grok", "--trust-folder"]).expect("--trust-folder parses");
-        assert!(alias.trust);
+        assert_eq!(alias.trust.as_deref(), Some("folder"));
+        let mcp = PagerArgs::try_parse_from(["grok", "--trust", "mcp"]).expect("--trust mcp");
+        assert_eq!(mcp.trust.as_deref(), Some("mcp"));
     }
     #[test]
     fn reasoning_effort_and_effort_alias_parse_same_field() {

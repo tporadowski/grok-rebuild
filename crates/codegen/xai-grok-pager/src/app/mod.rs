@@ -910,7 +910,7 @@ pub async fn run(
     if session_startup::chat_mode_conflicts_with_leader(args.chat(), use_leader) {
         anyhow::bail!("{}", session_startup::CHAT_MODE_LEADER_CONFLICT);
     }
-    if args.trust {
+    if args.trust_requested() {
         use xai_grok_workspace::folder_trust::{grant_folder_trust, report_cli_trust_grant};
         match std::env::current_dir() {
             Ok(cwd) => report_cli_trust_grant(&grant_folder_trust(&cwd)),

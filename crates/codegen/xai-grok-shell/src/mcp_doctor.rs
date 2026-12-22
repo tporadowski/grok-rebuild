@@ -469,7 +469,7 @@ fn skip_verdict_checks(
             Check::fail(
                 label,
                 detail,
-                "re-run with `grok --trust` to allow repo-local servers",
+                "re-run with `grok --trust mcp` to allow repo-local servers",
             )
         } else {
             Check::fail_no_hint(label, detail)
@@ -961,7 +961,7 @@ mod tests {
         };
         assert_eq!(
             first.hint.as_deref(),
-            Some("re-run with `grok --trust` to allow repo-local servers")
+            Some("re-run with `grok --trust mcp` to allow repo-local servers")
         );
         assert!(second.hint.is_none(), "re-enable hint is a dead end");
 
