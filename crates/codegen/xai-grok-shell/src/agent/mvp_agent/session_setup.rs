@@ -1105,6 +1105,7 @@ impl MvpAgent {
             workflow_runs: persisted_workflow_runs,
             unrecognized_effort_notice,
         } = persistence_info;
+        let restored_modes = restored_plan_session_modes(persisted_plan_mode.as_ref());
         let persisted_base_url = self
             .resolve_sampling_config_for_model(&summary.current_model_id, origin_client.clone())
             .base_url;
@@ -1428,6 +1429,7 @@ impl MvpAgent {
         let response = acp::LoadSessionResponse::new()
             .models(Some(model_state))
             .config_options(Some(config_options))
+            .modes(restored_modes)
             .meta(response_meta.as_object().cloned());
         if let Some(handle) = self.resident_handle(&session_id) {
             let _ = handle.cmd_tx.send(SessionCommand::AdvertiseCommands {
@@ -2174,6 +2176,28 @@ impl MvpAgent {
         Ok(acp::CloseSessionResponse::new().meta(meta))
     }
 }
+/// Plan mode the source session had already selected.
+/// `/fork` and `--fork-session` load this session. The response carries the mode
+/// so the new view opens in plan instead of the default agent mode.
+/// Ask and agent stay unset: the copied transcript's last mode update still applies.
+fn restored_plan_session_modes(
+    snapshot: Option<&crate::session::plan_mode::PlanModeSnapshot>,
+) -> Option<acp::SessionModeState> {
+    use crate::session::plan_mode::PlanModeState;
+    let current = match snapshot?.state {
+        PlanModeState::Active | PlanModeState::Pending => "plan",
+        PlanModeState::Inactive | PlanModeState::ExitPending => return None,
+    };
+    Some(acp::SessionModeState::new(
+        current,
+        vec![
+            acp::SessionMode::new("default", "Agent"),
+            acp::SessionMode::new("ask", "Ask"),
+            acp::SessionMode::new("plan", "Plan"),
+        ],
+    ))
+}
+
 /// Reshape a resume into the load request that backs it.
 /// Policy is not encoded here: it rides on [`AttachOperation::Resume`].
 /// A client thus cannot spoof it, and a reader does not have to trace a `_meta` key to find it.
@@ -2189,6 +2213,33 @@ pub(super) fn load_request_for_resume(args: acp::ResumeSessionRequest) -> acp::L
         .mcp_servers(mcp_servers)
         .meta(meta.unwrap_or_default())
 }
+#[cfg(test)]
+mod restored_plan_mode_tests {
+    use super::restored_plan_session_modes;
+    use crate::session::plan_mode::{PlanModeSnapshot, PlanModeState};
+
+    fn snapshot(state: PlanModeState) -> PlanModeSnapshot {
+        PlanModeSnapshot {
+            state,
+            was_previously_active: false,
+            reminder_count: 0,
+            pending_exit_reminder: false,
+            awaiting_plan_approval: false,
+        }
+    }
+
+    #[test]
+    fn a_fork_load_opens_in_plan_when_the_source_selected_it() {
+        for state in [PlanModeState::Pending, PlanModeState::Active] {
+            let modes = restored_plan_session_modes(Some(&snapshot(state)))
+                .expect("plan mode is published");
+            assert_eq!(modes.current_mode_id.0.as_ref(), "plan");
+        }
+        assert!(restored_plan_session_modes(Some(&snapshot(PlanModeState::Inactive))).is_none());
+        assert!(restored_plan_session_modes(None).is_none());
+    }
+}
+
 #[cfg(test)]
 mod session_kind_claim_tests {
     use super::parse_client_session_kind;

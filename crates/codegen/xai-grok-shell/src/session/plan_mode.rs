@@ -87,18 +87,13 @@ impl PlanModeTracker {
         }
     }
     /// `session_dir` is used to recompute `plan_file_path`.
-    /// Transient states depend on in-flight client/turn interactions that don't survive a restart, so they are collapsed:
-    /// `Pending` becomes `Inactive`, and `ExitPending` becomes `Inactive` with the exit reminder set.
+    /// `Pending` is the mode the user already selected, before the first plan prompt.
+    /// A fork or resume keeps it, so the new session opens in plan mode.
+    /// `ExitPending` still collapses: the turn that was leaving plan is gone, and the exit reminder remains.
     pub(crate) fn from_snapshot(session_dir: PathBuf, mut snapshot: PlanModeSnapshot) -> Self {
-        match snapshot.state {
-            PlanModeState::Pending => {
-                snapshot.state = PlanModeState::Inactive;
-            }
-            PlanModeState::ExitPending => {
-                snapshot.state = PlanModeState::Inactive;
-                snapshot.pending_exit_reminder = true;
-            }
-            _ => {}
+        if snapshot.state == PlanModeState::ExitPending {
+            snapshot.state = PlanModeState::Inactive;
+            snapshot.pending_exit_reminder = true;
         }
         Self {
             state: snapshot.state,
@@ -137,10 +132,9 @@ impl PlanModeTracker {
     /// A restored tracker is the only thing that knows a resumed session is still planning.
     /// Seeding a mirror `Agent` under a restored `Active` makes the first prompt resolve `Agent` and reconcile the plan mode away.
     pub(crate) fn session_prompt_mode(&self) -> PromptMode {
-        if self.is_active() {
-            PromptMode::Plan
-        } else {
-            PromptMode::Agent
+        match self.state {
+            PlanModeState::Active | PlanModeState::Pending => PromptMode::Plan,
+            PlanModeState::Inactive | PlanModeState::ExitPending => PromptMode::Agent,
         }
     }
     pub fn plan_file_path(&self) -> &Path {
@@ -967,13 +961,14 @@ mod tests {
         );
     }
     #[test]
-    fn snapshot_pending_collapses_to_inactive() {
+    fn snapshot_pending_stays_plan_mode() {
         let mut t = test_tracker();
         t.enter_pending();
         let snap = t.snapshot();
         assert_eq!(snap.state, PlanModeState::Pending);
         let restored = PlanModeTracker::from_snapshot(PathBuf::from("/tmp/test-session"), snap);
-        assert_eq!(restored.state(), PlanModeState::Inactive);
+        assert_eq!(restored.state(), PlanModeState::Pending);
+        assert_eq!(restored.session_prompt_mode(), PromptMode::Plan);
     }
     #[test]
     fn snapshot_exit_pending_collapses_to_inactive_with_reminder() {
