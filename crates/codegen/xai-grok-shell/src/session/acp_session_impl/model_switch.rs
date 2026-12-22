@@ -76,6 +76,11 @@ impl SessionActor {
                 "supports_backend_search": sampling_config.supports_backend_search,
             })),
         );
+        let previous_model = self
+            .chat_state_handle
+            .get_sampling_config()
+            .await
+            .map(|cfg| cfg.model);
         self.chat_state_handle
             .update_sampling_config(xai_grok_sampling_types::SamplingConfig {
                 base_url: sampling_config.base_url.clone(),
@@ -169,6 +174,9 @@ impl SessionActor {
                 )),
             });
         self.emit_status_snapshot_detached();
+        if previous_model.as_deref() != Some(sampling_config.model.as_str()) {
+            self.strip_protected_reasoning().await;
+        }
         let turn_in_flight = self.state.lock().await.running_task.is_some();
         if turn_in_flight && is_family_switch {
             tracing::warn!("Family-switch compact skipped: turn in flight");
@@ -559,6 +567,14 @@ impl SessionActor {
             );
         }
     }
+    /// Drop sealed reasoning from the previous model. The next model cannot decrypt it, and sending it fails the switch.
+    async fn strip_protected_reasoning(&self) {
+        let mut conversation = self.chat_state_handle.get_conversation().await;
+        if !strip_protected_reasoning(&mut conversation) {
+            return;
+        }
+        self.chat_state_handle.replace_conversation(conversation);
+    }
     /// Whether the conversation has anything a family switch must compact away.
     async fn history_has_model_minted_items(&self) -> bool {
         self.chat_state_handle
@@ -582,5 +598,56 @@ impl SessionActor {
             self.compaction.prefire.finish();
         }
         self.compaction.prefire.clear();
+    }
+}
+
+/// Clear `encrypted_content` left by the previous model. Visible reasoning text stays.
+fn strip_protected_reasoning(items: &mut [xai_grok_sampling_types::ConversationItem]) -> bool {
+    let mut changed = false;
+    for item in items.iter_mut() {
+        let xai_grok_sampling_types::ConversationItem::Reasoning(reasoning) = item else {
+            continue;
+        };
+        if reasoning.encrypted_content.take().is_some() {
+            changed = true;
+        }
+    }
+    changed
+}
+
+#[cfg(test)]
+mod tests {
+    use super::strip_protected_reasoning;
+    use xai_grok_sampling_types::ConversationItem;
+    use xai_grok_sampling_types::rs::ReasoningItem;
+
+    fn sealed(text: Option<&str>) -> ConversationItem {
+        ConversationItem::Reasoning(ReasoningItem {
+            id: "rs_1".to_string(),
+            summary: vec![],
+            content: text.map(|text| {
+                vec![xai_grok_sampling_types::rs::ReasoningTextContent {
+                    text: text.to_string(),
+                }]
+            }),
+            encrypted_content: Some("sealed".to_string()),
+            status: None,
+        })
+    }
+
+    #[test]
+    fn model_switch_drops_protected_reasoning() {
+        let mut items = vec![
+            ConversationItem::user("hello"),
+            sealed(Some("thought")),
+            ConversationItem::assistant("done"),
+        ];
+        assert!(strip_protected_reasoning(&mut items));
+        let ConversationItem::Reasoning(reasoning) = &items[1] else {
+            panic!("reasoning stays in place");
+        };
+        assert!(reasoning.encrypted_content.is_none());
+        assert!(reasoning.content.is_some());
+        assert!(!strip_protected_reasoning(&mut items));
     }
 }
