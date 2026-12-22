@@ -3035,6 +3035,32 @@ fn make_session_info(
         },
     }
 }
+fn format_session_info(
+    info: &xai_grok_shell::session::SessionInfoResponse,
+    title: Option<&str>,
+    show_resolved_model: bool,
+    is_api_key_auth: bool,
+    api_key_env_set: bool,
+) -> String {
+    super::format_session_info(
+        info,
+        title,
+        show_resolved_model,
+        is_api_key_auth,
+        api_key_env_set,
+        None,
+    )
+}
+
+#[test]
+fn format_session_info_names_the_session_team() {
+    let info = make_session_info("auto", None, 1000, 10000);
+    let text = super::format_session_info(&info, None, false, false, false, Some("Acme Corp"));
+    assert!(text.contains("Team: Acme Corp"), "{text}");
+    let personal = format_session_info(&info, None, false, false, false);
+    assert!(!personal.contains("Team:"), "{personal}");
+}
+
 #[test]
 fn format_session_info_session_auth_ignores_api_key_env() {
     let info = make_session_info("auto", None, 1000, 10000);

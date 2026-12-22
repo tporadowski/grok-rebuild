@@ -2025,6 +2025,8 @@ pub enum Effect {
         nonce: u64,
         /// The typed `/session-info` line, when this fetch came from that command in a chat.
         typed_command: Option<String>,
+        /// Team name on the account that owns this session, when the session is on a team.
+        team_name: Option<String>,
     },
     /// Fetch and display detailed context usage via x.ai/session/info.
     ShowContextInfo {

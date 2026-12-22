@@ -111,6 +111,7 @@ fn open_usage_info_modal_with(
     let redirect_url = app.usage_billing_redirect_url.clone();
     let tier = app.subscription_tier.clone();
     let show_resolved_model = app.show_resolved_model;
+    let team_name = app.team_name.clone();
     let Some(agent) = app.agents.get_mut(&id) else {
         return vec![];
     };
@@ -138,6 +139,7 @@ fn open_usage_info_modal_with(
                     show_resolved_model,
                     nonce: 0,
                     typed_command: Some(text),
+                    team_name: team_name.clone(),
                 });
             }
         }
@@ -172,6 +174,7 @@ fn open_usage_info_modal_with(
             show_resolved_model,
             nonce,
             typed_command: typed_command_named(&typed_command, "session-info"),
+            team_name: team_name.clone(),
         });
         effects.push(Effect::FetchSessionUsage {
             agent_id: id,
@@ -244,7 +247,9 @@ pub(super) fn dispatch_show_session_info(app: &mut AppView) -> Vec<Effect> {
     let ActiveView::Agent(id) = app.active_view else {
         return vec![];
     };
-    let Some(agent) = app.agents.get_mut(&id) else {
+    let team_name = app.team_name.clone();
+    let show_resolved_model = app.show_resolved_model;
+    let Some(agent) = app.agents.get(&id) else {
         return vec![];
     };
     let Some(session_id) = agent.session.session_id.clone() else {
@@ -255,9 +260,10 @@ pub(super) fn dispatch_show_session_info(app: &mut AppView) -> Vec<Effect> {
     vec![Effect::ShowSessionInfo {
         agent_id: id,
         session_id,
-        show_resolved_model: app.show_resolved_model,
+        show_resolved_model,
         nonce: Default::default(),
         typed_command: typed_command_named(&typed, "session-info"),
+        team_name,
     }]
 }
 

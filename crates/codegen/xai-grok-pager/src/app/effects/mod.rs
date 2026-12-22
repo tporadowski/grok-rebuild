@@ -3702,7 +3702,14 @@ pub(crate) fn execute(
                     }
                 });
         }
-        Effect::ShowSessionInfo { agent_id, session_id, show_resolved_model, nonce, typed_command } => {
+        Effect::ShowSessionInfo {
+            agent_id,
+            session_id,
+            show_resolved_model,
+            nonce,
+            typed_command,
+            team_name,
+        } => {
             let is_api_key_auth = session_flags.is_api_key_auth;
             let api_key_env_set = xai_grok_shell::agent::auth_method::has_xai_api_key_env();
             let tx = acp_tx.clone();
@@ -3718,11 +3725,13 @@ pub(crate) fn execute(
                                 show_resolved_model,
                                 is_api_key_auth,
                                 api_key_env_set,
+                                team_name.as_deref(),
                             );
                             let fields = session_info_fields(
                                 &info,
                                 title.as_deref(),
                                 show_resolved_model,
+                                team_name.as_deref(),
                             );
                             TaskResult::SessionInfoComplete {
                                 agent_id,
@@ -5424,6 +5433,7 @@ fn session_info_fields(
     info: &SessionInfoResponse,
     title: Option<&str>,
     show_resolved_model: bool,
+    team_name: Option<&str>,
 ) -> Vec<SessionInfoField> {
     let mut fields = Vec::new();
     let mut push = |label: &'static str, value: String, compact: bool| {
@@ -5447,6 +5457,9 @@ fn session_info_fields(
         push("Conversation ID", id.to_string(), false);
     }
     push("Working directory", info.cwd.to_string(), false);
+    if let Some(team) = team_name.map(str::trim).filter(|team| !team.is_empty()) {
+        push("Team", team.to_string(), false);
+    }
     let model = info.data.model.as_deref().unwrap_or("unknown");
     let model_display = xai_grok_shell::session::model_display_name(
         info.data.model_display_name.as_deref(),
@@ -5484,10 +5497,11 @@ fn format_session_info(
     show_resolved_model: bool,
     is_api_key_auth: bool,
     api_key_env_set: bool,
+    team_name: Option<&str>,
 ) -> String {
     let auth_lines = format_auth_lines(is_api_key_auth, api_key_env_set);
     let mut out = String::new();
-    for field in session_info_fields(info, title, show_resolved_model) {
+    for field in session_info_fields(info, title, show_resolved_model, team_name) {
         out.push_str("  ");
         out.push_str(field.label);
         out.push_str(": ");
