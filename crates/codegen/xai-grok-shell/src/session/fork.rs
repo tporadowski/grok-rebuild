@@ -551,6 +551,114 @@ mod tests {
         );
     }
 
+    /// `x.ai/session/import` stores the transcript in `updates.jsonl` and drops `chat_history.jsonl`.
+    /// A full fork of that session still keeps a host-turn `/compact`.
+    #[tokio::test]
+    async fn fork_of_an_imported_chat_keeps_a_typed_compact() {
+        use crate::session::persistence::default_model_id;
+        use crate::session::storage::{
+            SessionUpdate, StorageAdapter, is_host_turn_chunk, prepare_replay_lines,
+        };
+
+        let root = tempfile::TempDir::new().unwrap();
+        let adapter = JsonlStorageAdapter::with_root(root.path().to_path_buf());
+        let source_id = "11111111-1111-4111-8111-111111111106";
+        let source = Info {
+            id: acp::SessionId::new(source_id),
+            cwd: "/imported".to_string(),
+        };
+        adapter
+            .init_session(&source, default_model_id())
+            .await
+            .unwrap();
+
+        let host = SessionUpdate::Acp(Box::new(acp::SessionNotification::new(
+            source.id.clone(),
+            acp::SessionUpdate::UserMessageChunk(
+                acp::ContentChunk::new(acp::ContentBlock::Text(acp::TextContent::new(
+                    "/compact".to_string(),
+                )))
+                .meta(serde_json::json!({ "hostTurn": true }).as_object().cloned()),
+            ),
+        )));
+        adapter.append_update(&source, &host).await.unwrap();
+
+        let updates_path = adapter
+            .updates_file_path(&source)
+            .expect("the imported transcript is updates.jsonl");
+        let session_dir = updates_path
+            .parent()
+            .expect("updates live in the session dir");
+        let chat_path = session_dir.join(crate::session::storage::CHAT_HISTORY_FILE);
+        // Import deletes the chat cache. The typed compact lives only in the transcript.
+        let _ = std::fs::remove_file(&chat_path);
+        assert!(
+            !chat_path.exists(),
+            "an imported chat has no chat_history.jsonl"
+        );
+
+        let forked_id = "22222222-2222-4222-8222-222222222106";
+        let response = fork_session_in(
+            ForkSessionRequest {
+                source_session_id: source.id.to_string(),
+                source_cwd: source.cwd.clone(),
+                new_cwd: source.cwd.clone(),
+                new_session_id: Some(forked_id.to_string()),
+                ..Default::default()
+            },
+            "agent",
+            None,
+            root.path(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(response.new_session_id, forked_id);
+        assert_eq!(
+            response.chat_messages_copied, 0,
+            "the dropped chat cache copies as empty"
+        );
+        assert!(
+            response.updates_copied >= 1,
+            "the transcript copy includes the typed compact, got {}",
+            response.updates_copied
+        );
+
+        let target = Info {
+            id: acp::SessionId::new(response.new_session_id),
+            cwd: source.cwd.clone(),
+        };
+        let loaded = adapter.load_session(&target).await.unwrap();
+        let copied = loaded.updates.iter().find(|update| {
+            let SessionUpdate::Acp(notification) = update else {
+                return false;
+            };
+            let acp::SessionUpdate::UserMessageChunk(chunk) = &notification.update else {
+                return false;
+            };
+            let acp::ContentBlock::Text(text) = &chunk.content else {
+                return false;
+            };
+            text.text == "/compact" && is_host_turn_chunk(chunk)
+        });
+        let Some(SessionUpdate::Acp(notification)) = copied else {
+            panic!("fork of an imported chat must keep the typed /compact host-turn echo");
+        };
+        assert_eq!(notification.session_id.to_string(), forked_id);
+
+        let path = adapter
+            .updates_file_path(&target)
+            .expect("fork writes updates.jsonl");
+        let contents = std::fs::read_to_string(path).unwrap();
+        let replay = prepare_replay_lines(&contents, None);
+        assert!(
+            replay
+                .lines
+                .iter()
+                .any(|line| line.contains("/compact\"") && line.contains("hostTurn")),
+            "reload of the fork must keep the compact typed on the imported chat"
+        );
+    }
+
     #[tokio::test]
     async fn worktree_fork_keeps_the_title_captured_before_the_source_is_renamed() {
         use crate::session::persistence::default_model_id;
