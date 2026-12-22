@@ -388,6 +388,62 @@ async fn checkout_session_commit_already_at_target_sets_checked_out_true() {
     );
 }
 #[tokio::test]
+async fn checkout_saved_session_head_keeps_the_branch_switched_while_idle() {
+    if bazel_skip("checkout_saved_session_head_keeps_the_branch_switched_while_idle") {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let first = init_repo_with_commit(tmp.path()).await;
+    std::fs::write(tmp.path().join("README.md"), "second\n").unwrap();
+    git_cli(tmp.path(), &["add", "."]).await.unwrap();
+    git_cli(tmp.path(), &["commit", "-q", "-m", "second"])
+        .await
+        .unwrap();
+    git_cli(tmp.path(), &["branch", "topic", &first])
+        .await
+        .unwrap();
+    let outcome = checkout_saved_session_head(
+        tmp.path(),
+        Some(&first),
+        Some("topic"),
+        true,
+        "sess-idle-branch",
+    )
+    .await;
+    assert!(outcome.checked_out, "branch checkout should succeed");
+    let head = git_cli(tmp.path(), &["rev-parse", "HEAD"]).await.unwrap();
+    assert_eq!(head.trim(), first);
+    let branch = git_cli(tmp.path(), &["branch", "--show-current"])
+        .await
+        .unwrap();
+    assert_eq!(branch.trim(), "topic");
+}
+#[tokio::test]
+async fn checkout_saved_session_head_keeps_a_detached_commit() {
+    if bazel_skip("checkout_saved_session_head_keeps_a_detached_commit") {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let first = init_repo_with_commit(tmp.path()).await;
+    std::fs::write(tmp.path().join("README.md"), "second\n").unwrap();
+    git_cli(tmp.path(), &["add", "."]).await.unwrap();
+    git_cli(tmp.path(), &["commit", "-q", "-m", "second"])
+        .await
+        .unwrap();
+    let outcome =
+        checkout_saved_session_head(tmp.path(), Some(&first), None, true, "sess-idle-commit").await;
+    assert!(outcome.checked_out, "commit checkout should succeed");
+    let head = git_cli(tmp.path(), &["rev-parse", "HEAD"]).await.unwrap();
+    assert_eq!(head.trim(), first);
+    let branch = git_cli(tmp.path(), &["branch", "--show-current"])
+        .await
+        .unwrap();
+    assert!(
+        branch.trim().is_empty(),
+        "a saved commit with no branch stays detached, got {branch:?}"
+    );
+}
+#[tokio::test]
 async fn checkout_session_commit_invalid_sha_returns_not_checked_out() {
     if bazel_skip("checkout_session_commit_invalid_sha_returns_not_checked_out") {
         return;

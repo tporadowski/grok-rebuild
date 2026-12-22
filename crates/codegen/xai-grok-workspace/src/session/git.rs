@@ -2519,6 +2519,29 @@ pub async fn checkout_session_commit(
     );
     return_failed_checkout(git_root, outcome).await
 }
+/// Check out the head a session saved. A branch is checked out by name so the
+/// restore stays on that branch. The commit is used when no branch was saved,
+/// and when that branch can no longer be checked out.
+pub async fn checkout_saved_session_head(
+    git_root: &Path,
+    commit: Option<&str>,
+    branch: Option<&str>,
+    stash_if_dirty: bool,
+    session_id: &str,
+) -> CheckoutSessionOutcome {
+    let branch = branch.map(str::trim).filter(|name| !name.is_empty());
+    let commit = commit.map(str::trim).filter(|sha| !sha.is_empty());
+    if let Some(branch) = branch {
+        let outcome = checkout_session_commit(git_root, branch, stash_if_dirty, session_id).await;
+        if outcome.checked_out || commit.is_none() {
+            return outcome;
+        }
+    }
+    match commit {
+        Some(commit) => checkout_session_commit(git_root, commit, stash_if_dirty, session_id).await,
+        None => CheckoutSessionOutcome::default(),
+    }
+}
 #[derive(Debug)]
 pub(crate) enum AsyncFetchOutcome {
     Completed(anyhow::Result<crate::restore_fetch::FetchCommitOutcome>),

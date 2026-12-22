@@ -70,16 +70,19 @@ async fn create_worktree_for_resume(
 pub(crate) async fn checkout_persisted_head_in_worktree(
     worktree_path: &str,
     head_commit: Option<&str>,
+    head_branch: Option<&str>,
     session_id: &str,
 ) -> xai_grok_workspace::session::git::CheckoutSessionOutcome {
-    let sha = match head_commit {
-        Some(s) if !s.is_empty() => s,
-        _ => return xai_grok_workspace::session::git::CheckoutSessionOutcome::default(),
-    };
+    let commit = head_commit.filter(|sha| !sha.is_empty());
+    let branch = head_branch.filter(|name| !name.is_empty());
+    if commit.is_none() && branch.is_none() {
+        return xai_grok_workspace::session::git::CheckoutSessionOutcome::default();
+    }
     let _checkout = region!("worktree.checkout", Parent::Inherit);
-    xai_grok_workspace::session::git::checkout_session_commit(
+    xai_grok_workspace::session::git::checkout_saved_session_head(
         Path::new(worktree_path),
-        sha,
+        commit,
+        branch,
         true,
         session_id,
     )
@@ -365,21 +368,22 @@ async fn resume_local_session_in_worktree(
                 cwd: resolved_source_cwd.to_owned(),
             };
             let summary_path = crate::session::persistence::session_dir(&info).join("summary.json");
-            let head_commit = std::fs::read_to_string(&summary_path)
-                .ok()
-                .and_then(|raw| {
-                    serde_json::from_str::<crate::session::persistence::Summary>(&raw).ok()
-                })
-                .and_then(|s| s.head_commit);
+            let saved = std::fs::read_to_string(&summary_path).ok().and_then(|raw| {
+                serde_json::from_str::<crate::session::persistence::Summary>(&raw).ok()
+            });
+            let head_commit = saved.as_ref().and_then(|s| s.head_commit.clone());
+            let head_branch = saved.as_ref().and_then(|s| s.head_branch.clone());
             tracing::info!(
                 target: WORKTREE_LOG,
                 head_commit = ?head_commit,
+                head_branch = ?head_branch,
                 summary_path = %summary_path.display(),
                 "RESTORE_CODE_DEBUG: loaded head_commit from summary"
             );
             let outcome = checkout_persisted_head_in_worktree(
                 &wt_resp.worktree_path,
                 head_commit.as_deref(),
+                head_branch.as_deref(),
                 resolved_session_id,
             )
             .await;
@@ -1167,19 +1171,59 @@ mod tests {
         assert_eq!(git_head_sha(&wt_path), second_sha);
         let wt_str = wt_path.to_string_lossy().to_string();
         let result =
-            checkout_persisted_head_in_worktree(&wt_str, Some(&first_sha), "sess-ck").await;
+            checkout_persisted_head_in_worktree(&wt_str, Some(&first_sha), None, "sess-ck").await;
         assert!(result.checked_out, "should have performed checkout");
         assert_eq!(git_head_sha(&wt_path), first_sha);
     }
     #[tokio::test]
+    async fn checkout_persisted_head_keeps_the_branch_switched_while_idle() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let repo_path = tmp.path().join("repo");
+        std::fs::create_dir(&repo_path).unwrap();
+        init_git_repo(&repo_path);
+        std::fs::write(repo_path.join("a.txt"), "first").unwrap();
+        git_commit_all(&repo_path, "first commit");
+        let first_sha = git_head_sha(&repo_path);
+        std::fs::write(repo_path.join("b.txt"), "second").unwrap();
+        git_commit_all(&repo_path, "second commit");
+        std::process::Command::new("git")
+            .current_dir(&repo_path)
+            .args(["branch", "topic", &first_sha])
+            .status()
+            .unwrap();
+        let wt_path = tmp.path().join("wt");
+        std::process::Command::new("git")
+            .current_dir(&repo_path)
+            .args(["worktree", "add", "--detach", wt_path.to_str().unwrap()])
+            .status()
+            .unwrap();
+        let wt_str = wt_path.to_string_lossy().to_string();
+        let outcome = checkout_persisted_head_in_worktree(
+            &wt_str,
+            Some(&first_sha),
+            Some("topic"),
+            "sess-idle-branch",
+        )
+        .await;
+        assert!(outcome.checked_out, "branch checkout should succeed");
+        assert_eq!(git_head_sha(&wt_path), first_sha);
+        let branch = std::process::Command::new("git")
+            .current_dir(&wt_path)
+            .args(["branch", "--show-current"])
+            .output()
+            .unwrap();
+        assert_eq!(String::from_utf8_lossy(&branch.stdout).trim(), "topic");
+    }
+    #[tokio::test]
     async fn checkout_persisted_head_noop_when_none() {
-        let outcome = checkout_persisted_head_in_worktree("/tmp/irrelevant", None, "sess").await;
+        let outcome =
+            checkout_persisted_head_in_worktree("/tmp/irrelevant", None, None, "sess").await;
         assert!(!outcome.checked_out, "None head_commit should be a no-op",);
     }
     #[tokio::test]
     async fn checkout_persisted_head_noop_on_empty_string() {
         let outcome =
-            checkout_persisted_head_in_worktree("/tmp/irrelevant", Some(""), "sess").await;
+            checkout_persisted_head_in_worktree("/tmp/irrelevant", Some(""), None, "sess").await;
         assert!(
             !outcome.checked_out,
             "empty string head_commit should be a no-op",
@@ -1207,7 +1251,8 @@ mod tests {
         std::fs::write(wt_path.join("untracked.txt"), "new").unwrap();
         let wt_str = wt_path.to_string_lossy().to_string();
         let outcome =
-            checkout_persisted_head_in_worktree(&wt_str, Some(&first_sha), "sess-dirty-wt").await;
+            checkout_persisted_head_in_worktree(&wt_str, Some(&first_sha), None, "sess-dirty-wt")
+                .await;
         assert!(outcome.checked_out);
         assert!(
             outcome.stash_ref.is_some(),
