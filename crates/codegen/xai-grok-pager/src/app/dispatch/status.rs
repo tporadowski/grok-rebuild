@@ -376,8 +376,31 @@ pub(super) fn set_coding_data_sharing(
 
 /// The toast for a setting that could not be written to `config.toml`.
 pub(super) fn toast_persist_failure(app: &mut AppView, key: &str, error: &str) {
-    let scrubbed = scrub_error_for_toast(error);
-    app.show_toast(&format!("\u{2717} Could not save {key}: {scrubbed}"));
+    app.show_toast(&persist_failure_toast(
+        key,
+        error,
+        xai_grok_sandbox::requested_profile_blocks_user_config_write(),
+        xai_grok_sandbox::requested_confinement_profile(),
+    ));
+}
+
+/// A sandbox that cannot write `config.toml` names that profile. Other failures keep the write error.
+pub(super) fn persist_failure_toast(
+    key: &str,
+    error: &str,
+    sandbox_blocks_write: bool,
+    profile: Option<&str>,
+) -> String {
+    if sandbox_blocks_write {
+        let profile = profile.unwrap_or("sandbox");
+        return format!(
+            "\u{2717} Could not save {key}: the {profile} sandbox profile blocks writing settings."
+        );
+    }
+    format!(
+        "\u{2717} Could not save {key}: {}",
+        scrub_error_for_toast(error)
+    )
 }
 
 /// Scrub an untrusted error string for toast display.
@@ -861,4 +884,30 @@ pub(super) fn dispatch_show_release_notes(
         }
     }
     vec![]
+}
+
+#[cfg(test)]
+mod persist_failure_tests {
+    use super::persist_failure_toast;
+
+    #[test]
+    fn a_blocking_sandbox_profile_is_named_instead_of_the_os_error() {
+        let toast = persist_failure_toast(
+            "show_tips",
+            "Permission denied (os error 13)",
+            true,
+            Some("strict"),
+        );
+        assert_eq!(
+            toast,
+            "\u{2717} Could not save show_tips: the strict sandbox profile blocks writing settings."
+        );
+        assert!(!toast.contains("Permission denied"));
+    }
+
+    #[test]
+    fn other_write_failures_keep_the_error() {
+        let toast = persist_failure_toast("show_tips", "disk full", false, None);
+        assert_eq!(toast, "\u{2717} Could not save show_tips: disk full");
+    }
 }
