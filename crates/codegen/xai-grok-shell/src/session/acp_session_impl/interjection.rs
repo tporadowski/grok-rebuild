@@ -326,7 +326,11 @@ impl SessionActor {
         // Queue (default) must not re-parse config on every tool, model, or turn-end drain
         // `follow_up_steer_enabled` is mtime-keyed on config.toml, so a live pager settings write is visible without restarting the shell agent
         // The pager is a separate process; an unchanged mtime is a cheap stat
-        if crate::util::config::follow_up_steer_enabled().await {
+        // Grok Build 2.0 chat turns take every follow-up into the running turn.
+        // The queue setting still holds them back in a Build session.
+        let deliver_into_running_turn =
+            self.is_chat_kind || crate::util::config::follow_up_steer_enabled().await;
+        if deliver_into_running_turn {
             let has_held = {
                 let state = self.state.lock().await;
                 let running = state.running_prompt_id();

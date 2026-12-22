@@ -1855,6 +1855,54 @@ async fn drain_at_safe_point_with_steer_off_does_not_promote_held_row() {
         .await;
 }
 
+/// Grok Build 2.0 chat delivers every follow-up into the running turn, even when Steer is off.
+#[tokio::test]
+#[serial_test::serial(follow_up_steer_cache)]
+async fn chat_turn_delivers_each_follow_up_while_steer_is_off() {
+    let local = tokio::task::LocalSet::new();
+    local
+        .run_until(async {
+            crate::util::config::set_follow_up_steer_cache(false);
+            let (gateway_tx, _gateway_rx) = tokio::sync::mpsc::unbounded_channel();
+            let (persistence_tx, _persistence_rx) = tokio::sync::mpsc::unbounded_channel();
+            let mut actor =
+                create_test_actor(0, 256_000, 85, gateway_tx, persistence_tx).await;
+            actor.is_chat_kind = true;
+            {
+                let mut state = actor.state.lock().await;
+                state.pending_inputs.push_back(user_item("running", "A"));
+                state.pending_inputs.push_back(user_item("first", "A"));
+                state.pending_inputs.push_back(user_item("second", "A"));
+                state.running_task = Some(running_task_stub("running"));
+            }
+
+            assert!(
+                actor.drain_interjections_at_safe_point().await,
+                "each chat follow-up must join the running turn"
+            );
+            let state = actor.state.lock().await;
+            let order: Vec<&str> = state
+                .pending_inputs
+                .iter()
+                .map(|i| i.prompt_id.as_str())
+                .collect();
+            assert_eq!(order, vec!["running"]);
+            drop(state);
+            let conversation = actor.chat_state_handle.get_conversation().await;
+            let texts: Vec<String> = conversation
+                .iter()
+                .map(|item| item.text_content())
+                .filter(|text| text.contains("text for "))
+                .collect();
+            assert!(
+                texts.iter().any(|text| text.contains("text for first"))
+                    && texts.iter().any(|text| text.contains("text for second")),
+                "both messages must arrive, got {texts:?}"
+            );
+        })
+        .await;
+}
+
 /// Product gate: with Steer on, a held plain row promotes and drains into a synthetic interjection user item.
 #[tokio::test]
 #[serial_test::serial(follow_up_steer_cache)]
