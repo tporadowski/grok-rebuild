@@ -602,8 +602,12 @@ impl AuthManager {
         };
         auth_store.remove(scope);
         if auth_store.is_empty() {
-            let _ = std::fs::remove_file(&self.path);
-            Ok(ScopeRemoval::FileDeleted)
+            crate::storage::delete_auth_file_or_clear(&self.path)?;
+            if self.path.is_file() {
+                Ok(ScopeRemoval::EntryRemoved)
+            } else {
+                Ok(ScopeRemoval::FileDeleted)
+            }
         } else {
             write_auth_json(&self.path, &auth_store)?;
             Ok(ScopeRemoval::EntryRemoved)

@@ -191,6 +191,29 @@ pub fn read_auth_json_or_empty_recovering_corrupt(auth_file: &Path) -> std::io::
 /// Persist `auth.json`, preferring a crash-safe atomic write but falling back to a non-atomic in-place write when the disk is full. The atomic path (a temp file, then a rename) needs free space of at least the file size.
 /// The old file and the full temp copy coexist until the rename. When that happens we retry with an in-place truncate-and-rewrite, which only needs the blocks the old file freed.
 /// The in-place path is non-atomic, with two accepted trade-offs: A failed in-place write restores the prior bytes best-effort, so on-disk state ends up no worse than before the attempt.
+/// Remove the login file. When the directory cannot be written, rewrite it empty so
+/// the next start is signed out. Unlink needs the parent directory; strict and minimal
+/// grant the file and not that directory.
+fn remove_auth_file(auth_file: &Path) -> std::io::Result<()> {
+    std::fs::remove_file(auth_file)
+}
+
+pub(crate) fn delete_auth_file_or_clear(auth_file: &Path) -> std::io::Result<()> {
+    delete_auth_file_or_clear_with(auth_file, remove_auth_file)
+}
+
+fn delete_auth_file_or_clear_with(
+    auth_file: &Path,
+    remove: fn(&Path) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    match remove(auth_file) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(_) if auth_file.is_file() => write_auth_json(auth_file, &AuthStore::new()),
+        Err(error) => Err(error),
+    }
+}
+
 pub(super) fn write_auth_json(auth_file: &Path, auth_store: &AuthStore) -> std::io::Result<()> {
     write_auth_json_as(Distribution::current(), auth_file, auth_store)
 }
@@ -539,6 +562,24 @@ mod write_fallback_tests {
             read_key(&path).as_deref(),
             Some("secret-key"),
             "disk-full atomic write must fall back to a successful in-place write"
+        );
+    }
+
+    #[test]
+    fn clearing_a_login_rewrites_the_file_when_unlink_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("auth.json");
+        write_auth_json_in_place(&path, &sample_store()).unwrap();
+        delete_auth_file_or_clear_with(&path, |path| {
+            Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                path.display().to_string(),
+            ))
+        })
+        .unwrap();
+        assert!(
+            read_auth_json(&path).unwrap().is_empty(),
+            "a refused unlink still leaves a signed-out file"
         );
     }
 
