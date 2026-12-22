@@ -1,5 +1,24 @@
 # Changelog
 
+# 1.0.107 — 2026-12-07
+
+## Bug Fixes
+
+- **A refused SuperGrok sign-in** drops that saved login and keeps a fallback note on screen.
+- **`/logout`** ends a browser sign-in on the server, not only the login stored on this computer.
+- **SuperGrok sign-in** on Windows works with non-ASCII profile paths.
+- **In Grok Build 2.0**, `/logout` ends your session on the server.
+- **Pasting** an image or file path while the @ file picker is open works as it does with the picker closed.
+- **`grok update`** prints clearer next steps when npm credentials are rejected by the registry.
+- **In Grok Build 2.0**, the session list and search show a renamed session under its new title at once.
+- **In Grok Build 2.0**, Send Now while a `/goal` is still starting adds your text to that goal instead of cancelling it.
+- **In Grok Build 2.0**, restoring a session's code keeps a commit or branch you switched to while the session was idle.
+- **`/logout`** shows a warning when no server sign-out is sent.
+- **Pasted images** close the @ picker, and a file pick started during a paste's clipboard check is ignored.
+- **In Grok Build 2.0**, resuming a session by title finds it under the new name right after you rename it.
+- **In Grok Build 2.0**, a session started in Grok restores its last saved commit when you load it with code restore.
+
+
 # 1.0.106 — 2026-12-06
 
 ## Features
