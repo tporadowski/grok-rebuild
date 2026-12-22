@@ -189,6 +189,93 @@ async fn slash_after_rewind_to_start_replays_after_the_marker() {
     actor.stop().await;
 }
 
+fn compaction_checkpoint(info: &Info) -> SessionUpdate {
+    SessionUpdate::Xai(Box::new(
+        crate::extensions::notification::SessionNotification {
+            session_id: info.id.clone(),
+            update: crate::extensions::notification::SessionUpdate::CompactionCheckpoint(
+                Box::new(crate::extensions::notification::CompactionCheckpointInfo {
+                    checkpoint_id: "cp".into(),
+                    prompt_index_at_compaction: 1,
+                    checkpoint_file: "compaction_checkpoints/cp.json".into(),
+                    auto_continue: None,
+                    schema_version: 1,
+                    created_at: "2026-01-01T00:00:00Z".into(),
+                }),
+            ),
+            meta: None,
+        },
+    ))
+}
+
+async fn transcript_after(info: Info, updates: Vec<SessionUpdate>) -> String {
+    let dir = tempfile::tempdir().unwrap();
+    let storage = Arc::new(JsonlStorageAdapter::with_explicit_session_dir(
+        dir.path().to_path_buf(),
+    ));
+    storage
+        .init_session(&info, default_model_id())
+        .await
+        .unwrap();
+    let actor = test_actor(info, storage);
+    for update in updates {
+        actor.handle.tx.send(PersistenceMsg::Update(update)).unwrap();
+    }
+    let (respond_to, response) = tokio::sync::oneshot::channel();
+    actor
+        .handle
+        .tx
+        .send(PersistenceMsg::FlushAndAck { respond_to })
+        .unwrap();
+    response.await.unwrap().unwrap();
+    let text = std::fs::read_to_string(dir.path().join("updates.jsonl")).unwrap();
+    actor.stop().await;
+    text
+}
+
+fn line_pos(text: &str, needle: &str) -> usize {
+    text.lines()
+        .position(|line| line.contains(needle))
+        .unwrap_or_else(|| panic!("{needle} missing\n{text}"))
+}
+
+/// A built-in and a compaction sent after one prompt stay in send order.
+/// The command is still in the merge buffer when the checkpoint is written.
+#[tokio::test]
+async fn builtin_and_compaction_after_one_prompt_keep_send_order() {
+    let info = Info {
+        id: acp::SessionId::new("compact-order"),
+        cwd: "/test".into(),
+    };
+    let builtin_first = transcript_after(
+        info.clone(),
+        vec![
+            user_prompt(&info, "ask", 0),
+            host_slash(&info, "/session-info"),
+            compaction_checkpoint(&info),
+        ],
+    )
+    .await;
+    let prompt = line_pos(&builtin_first, "ask");
+    let command = line_pos(&builtin_first, "/session-info");
+    let checkpoint = line_pos(&builtin_first, "compaction_checkpoint");
+    assert!(prompt < command && command < checkpoint, "{builtin_first}");
+
+    let compact_first = transcript_after(
+        info.clone(),
+        vec![
+            user_prompt(&info, "ask", 0),
+            compaction_checkpoint(&info),
+            host_slash(&info, "/session-info"),
+        ],
+    )
+    .await;
+    let prompt = line_pos(&compact_first, "ask");
+    let checkpoint = line_pos(&compact_first, "compaction_checkpoint");
+    let command = line_pos(&compact_first, "/session-info");
+    assert!(prompt < checkpoint && checkpoint < command, "{compact_first}");
+}
+
 #[tokio::test]
 async fn writeback_backfill_is_fresh_only_and_acp_only() {
     let info = Info {

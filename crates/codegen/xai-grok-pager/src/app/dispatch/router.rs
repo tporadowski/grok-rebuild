@@ -160,10 +160,37 @@ pub(in crate::app::dispatch) fn confirmed_quit(app: &mut AppView) -> Vec<Effect>
 /// toast cannot bury them and one submission yields one message.
 pub(crate) fn dispatch(action: Action, app: &mut AppView) -> Vec<Effect> {
     app.dispatch_depth = app.dispatch_depth.saturating_add(1);
-    let effects = dispatch_inner(action, app);
+    let mut effects = dispatch_inner(action, app);
     app.dispatch_depth = app.dispatch_depth.saturating_sub(1);
     if app.dispatch_depth == 0 {
         flush_image_notices(app);
+        effects.extend(flush_deferred_slash_replays(app));
+    }
+    effects
+}
+
+/// Built-ins held behind a compaction run once that command has drained, in send order.
+fn flush_deferred_slash_replays(app: &mut AppView) -> Vec<Effect> {
+    let mut effects = Vec::new();
+    for _ in 0..32 {
+        let pending = queue::take_deferred_slashes();
+        if pending.is_empty() {
+            break;
+        }
+        for (agent_id, text) in pending {
+            let previous = app.active_view;
+            app.active_view = ActiveView::Agent(agent_id);
+            super::prompt::force_queued_builtin(true);
+            effects.extend(dispatch(Action::SendPrompt(text), app));
+            super::prompt::force_queued_builtin(false);
+            app.active_view = previous;
+            let Some(agent) = app.agents.get_mut(&agent_id) else {
+                continue;
+            };
+            let drain = queue::drain_agent_queue(agent, &mut app.pending_image_notices);
+            queue::note_peek_page_flip(app, agent_id, drain.page_flip_entry);
+            effects.extend(drain.effects);
+        }
     }
     effects
 }

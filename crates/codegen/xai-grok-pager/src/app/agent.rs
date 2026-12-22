@@ -67,6 +67,9 @@ pub struct QueuedPrompt {
     /// Prompt a subscription-upgrade recheck placed back on the queue.
     /// The queue pane's `[cancel]` button drops the unsent Retrying line with this row.
     pub upgrade_retry: bool,
+    /// A pager built-in held so it stays behind a compaction already in this queue.
+    /// Drain replays the text instead of treating every command row as `/compact`.
+    pub deferred_builtin: bool,
 }
 impl QueuedPrompt {
     /// Base row with every optional field at its default.
@@ -84,6 +87,7 @@ impl QueuedPrompt {
             chip_elements: Vec::new(),
             combined_texts: Vec::new(),
             upgrade_retry: false,
+            deferred_builtin: false,
         }
     }
     /// Whether the wire payload is exactly the display text.
@@ -1023,6 +1027,14 @@ impl AgentSession {
     /// Push a slash command onto the back of the queue. Returns the assigned ID.
     pub fn enqueue_command(&mut self, text: String) -> u64 {
         self.enqueue_entry(text, QueueEntryKind::Command)
+    }
+    /// Hold a pager built-in behind whatever command is already queued.
+    pub fn enqueue_deferred_builtin(&mut self, text: String) -> u64 {
+        let id = self.enqueue_entry(text, QueueEntryKind::Command);
+        if let Some(entry) = self.pending_prompts.back_mut() {
+            entry.deferred_builtin = true;
+        }
+        id
     }
     /// Push a direct bash command onto the back of the queue. Returns the assigned ID.
     pub fn enqueue_bash_command(&mut self, text: String) -> u64 {

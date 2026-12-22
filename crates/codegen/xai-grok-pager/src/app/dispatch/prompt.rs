@@ -26,6 +26,32 @@ use crate::scrollback::block::RenderBlock;
 use crate::scrollback::blocks::{MemoryCommandKind, SessionEvent};
 use crate::slash::command::DoctorRequest;
 use agent_client_protocol as acp;
+
+std::thread_local! {
+    static FORCE_QUEUED_BUILTIN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+pub(crate) fn force_queued_builtin(force: bool) {
+    FORCE_QUEUED_BUILTIN.with(|cell| cell.set(force));
+}
+
+fn forcing_queued_builtin() -> bool {
+    FORCE_QUEUED_BUILTIN.with(|cell| cell.get())
+}
+
+/// A compaction already owns the queue, so a built-in typed after it has to wait.
+fn compaction_owns_the_queue(agent: &crate::app::agent_view::AgentView) -> bool {
+    agent
+        .session
+        .state
+        .command_in_flight()
+        .is_some_and(|command| command.is_compact())
+        || agent
+            .session
+            .pending_prompts
+            .iter()
+            .any(|row| row.kind == crate::app::agent::QueueEntryKind::Command)
+}
 use xai_grok_telemetry::session_ctx::log_event;
 
 /// Shared by every submit guard that refuses while the session reconnects.
@@ -1195,6 +1221,25 @@ pub(super) fn dispatch_send_prompt_submission(
                         *images = std::mem::take(&mut submitted_images);
                     }
                     _ => {}
+                }
+                if agent.chat_kind
+                    && !forcing_queued_builtin()
+                    && compaction_owns_the_queue(agent)
+                    && !matches!(
+                        action,
+                        Action::Quit
+                            | Action::QuitConfirmed
+                            | Action::QuitForUpdate
+                            | Action::ExitSession
+                            | Action::ExitSessionConfirmed
+                    )
+                {
+                    agent.session.enqueue_deferred_builtin(trimmed.to_string());
+                    if consume_input {
+                        agent.prompt.set_text("");
+                        agent.note_draft_consumed();
+                    }
+                    return effects;
                 }
                 let chat_history_command = if agent.chat_kind {
                     super::status::typed_chat_history_command(trimmed)

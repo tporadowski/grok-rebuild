@@ -38,6 +38,19 @@ fn combine_queued_prompts_enabled() -> bool {
     crate::appearance::cache::load_combine_queued_prompts()
 }
 
+std::thread_local! {
+    static DEFERRED_SLASHES: std::cell::RefCell<Vec<(AgentId, String)>> =
+        std::cell::RefCell::new(Vec::new());
+}
+
+pub(crate) fn take_deferred_slashes() -> Vec<(AgentId, String)> {
+    DEFERRED_SLASHES.with(|cell| std::mem::take(&mut *cell.borrow_mut()))
+}
+
+fn stash_deferred_slash(agent_id: AgentId, text: String) {
+    DEFERRED_SLASHES.with(|cell| cell.borrow_mut().push((agent_id, text)));
+}
+
 /// We must also not be mid-edit, mid-model-switch, or mid-replay.
 /// **Server-busy (`is_turn_running() || !shared_queue.is_empty()`):** the immediate-send path is for prompts that must queue server-side rather than start a turn locally.
 /// **FIFO guard (`pending_prompts.is_empty()`):** a prompt may only jump onto the server queue when the local drip-feed queue is empty.
@@ -323,6 +336,10 @@ fn release_queued_prompt_from(app: &mut AppView, agent_id: Option<AgentId>) -> V
 }
 
 /// `notices` is `AppView::pending_image_notices`: a queued image that cannot be read is reported there.
+pub(crate) fn drain_agent_queue(agent: &mut AgentView, notices: &mut Vec<String>) -> QueueDrain {
+    maybe_drain_queue(agent, notices)
+}
+
 pub(super) fn maybe_drain_queue(agent: &mut AgentView, notices: &mut Vec<String>) -> QueueDrain {
     use crate::app::agent::QueueEntryKind;
     use crate::unified_log as ulog;
@@ -630,6 +647,13 @@ pub(super) fn maybe_drain_queue(agent: &mut AgentView, notices: &mut Vec<String>
             }
         }
         QueueEntryKind::Command => {
+            if queued.deferred_builtin {
+                stash_deferred_slash(agent.session.id, queued.text);
+                return QueueDrain {
+                    effects: Vec::new(),
+                    page_flip_entry: None,
+                };
+            }
             let token = crate::slash::parse_invocation(&queued.text).map_or("", |inv| inv.token);
             let (command, started, effect) = match token {
                 "flush" => (

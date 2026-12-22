@@ -6430,6 +6430,104 @@ mod prompt_history_recording_tests {
         assert_eq!(user_rows(&app), ["/session-info", "/context"]);
     }
 
+    /// A built-in typed while compaction is waiting stays behind that compaction.
+    #[test]
+    fn chat_builtin_stays_behind_a_compaction_sent_first() {
+        use crate::app::actions::{Effect, TaskResult};
+        use crate::app::agent::AgentState;
+
+        let mut app = test_app_with_agent();
+        let id = AgentId(0);
+        test_agent_mut(&mut app, id).chat_kind = true;
+        dispatch(Action::SendPrompt("ask".into()), &mut app);
+        assert!(test_agent(&app, id).session.state.is_turn_running());
+
+        let compact = dispatch(Action::SendPrompt("/compact".into()), &mut app);
+        assert!(
+            compact
+                .iter()
+                .all(|effect| !matches!(effect, Effect::Compact { .. })),
+            "compaction waits for the prompt, got {compact:?}"
+        );
+        let info = dispatch(Action::SendPrompt("/session-info".into()), &mut app);
+        assert!(
+            info.iter()
+                .all(|effect| !matches!(effect, Effect::ShowSessionInfo { .. })),
+            "the built-in waits behind compaction, got {info:?}"
+        );
+        let queued: Vec<&str> = test_agent(&app, id)
+            .session
+            .pending_prompts
+            .iter()
+            .map(|row| row.text.as_str())
+            .collect();
+        assert_eq!(queued, vec!["/compact", "/session-info"]);
+        assert!(test_agent(&app, id).session.pending_prompts[1].deferred_builtin);
+
+        test_agent_mut(&mut app, id).session.state = AgentState::Idle;
+        let started = dispatch(Action::DrainQueue, &mut app);
+        assert!(
+            started.iter().any(|effect| matches!(effect, Effect::Compact { .. })),
+            "compaction still runs before the built-in, got {started:?}"
+        );
+        assert!(
+            started
+                .iter()
+                .all(|effect| !matches!(effect, Effect::ShowSessionInfo { .. }))
+        );
+        let finished = dispatch(
+            Action::TaskComplete(TaskResult::CompactComplete {
+                agent_id: id,
+                result: Ok(()),
+            }),
+            &mut app,
+        );
+        assert!(
+            finished.iter().any(|effect| matches!(
+                effect,
+                Effect::ShowSessionInfo { typed_command: Some(text), .. } if text == "/session-info"
+            )),
+            "the built-in runs after compaction, got {finished:?}"
+        );
+        assert_eq!(
+            user_rows(&app),
+            ["ask", "/compact", "/session-info"]
+        );
+    }
+
+    /// The same pair in the other order still runs the built-in first.
+    #[test]
+    fn chat_builtin_sent_before_compaction_runs_first() {
+        use crate::app::actions::Effect;
+
+        let mut app = test_app_with_agent();
+        let id = AgentId(0);
+        test_agent_mut(&mut app, id).chat_kind = true;
+        dispatch(Action::SendPrompt("ask".into()), &mut app);
+        let info = dispatch(Action::SendPrompt("/session-info".into()), &mut app);
+        assert!(
+            info.iter().any(|effect| matches!(
+                effect,
+                Effect::ShowSessionInfo { typed_command: Some(text), .. } if text == "/session-info"
+            )),
+            "a built-in with nothing queued still runs, got {info:?}"
+        );
+        let compact = dispatch(Action::SendPrompt("/compact".into()), &mut app);
+        assert!(
+            compact
+                .iter()
+                .all(|effect| !matches!(effect, Effect::Compact { .. })),
+            "compaction stays behind the running prompt, got {compact:?}"
+        );
+        let queued: Vec<&str> = test_agent(&app, id)
+            .session
+            .pending_prompts
+            .iter()
+            .map(|row| row.text.as_str())
+            .collect();
+        assert_eq!(queued, vec!["/compact"]);
+    }
+
     /// A Build session keeps the modal and does not add a history row.
     #[test]
     fn build_session_does_not_record_typed_session_info_as_history() {
