@@ -44,6 +44,8 @@ pub(super) fn render_welcome_short(
                 paint_trust(area, buf, &theme, params)
             } else if params.session_picker.is_some() || params.session_picker_loading {
                 paint_short_picker(area, buf, &theme, params, picker)
+            } else if params.awaiting_account_card {
+                paint_waiting_account(area, buf, &theme, params)
             } else {
                 paint_home(area, buf, &theme, params, prompt)
             }
@@ -499,6 +501,25 @@ fn paint_gate(
     paint_status(buf, status, &status_text, theme);
     WelcomeRenderResult {
         menu_rects: paint_action_row(action, buf, theme, &items, params.selected, true),
+        ..Default::default()
+    }
+}
+
+fn paint_waiting_account(
+    area: Rect,
+    buf: &mut Buffer,
+    theme: &Theme,
+    params: &WelcomeRenderParams<'_>,
+) -> WelcomeRenderResult {
+    let rows = session_menu_rows(
+        params.has_claude_import,
+        crate::app::app_view::worktree_options_hidden(),
+        true,
+        quit_key(),
+    );
+    WelcomeRenderResult {
+        menu_rects: paint_action_row(area, buf, theme, &rows, params.selected, true),
+        changelog_action_present: true,
         ..Default::default()
     }
 }

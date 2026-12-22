@@ -374,6 +374,7 @@ pub enum TrustState {
 pub(crate) struct WelcomeClickFrame {
     auth: WelcomeAuthKind,
     has_access: bool,
+    awaiting_account_card: bool,
     zdr_blocked: bool,
     trust_pending: bool,
     /// Version of a pending consent notice. `None` when consent is done.
@@ -1105,6 +1106,8 @@ pub struct AppView {
     pub consent_state: crate::app::consent::ConsentState,
     /// Scopes the consent answer, the only identity the pager has for it.
     pub account_email: Option<String>,
+    /// Eager sign-in missed the startup budget. The welcome prompt stays off until that account arrives, so it does not flash before the account card.
+    pub awaiting_account_card: bool,
     /// Login button label from `AuthMethod.name` (e.g., "grok.com", "Acme Corp").
     pub login_label: Option<String>,
     /// The auth method ID to use for login.
@@ -1366,6 +1369,7 @@ impl AppView {
                 AuthState::Authenticating { mode, .. } => WelcomeAuthKind::Authenticating(*mode),
             },
             has_access: self.has_access(),
+            awaiting_account_card: self.awaiting_account_card,
             zdr_blocked: self.is_zdr_blocked(),
             trust_pending: matches!(self.trust_state, TrustState::Pending { .. }),
             consent_version: match &self.consent_state {
@@ -1484,6 +1488,7 @@ impl AppView {
         matches!(self.auth_state, AuthState::Done)
             && matches!(self.trust_state, TrustState::Done)
             && matches!(self.consent_state, ConsentState::Done)
+            && !self.awaiting_account_card
     }
     /// Every startup screen that consumes raw keystrokes must be resolved so the composer is the active consumer.
     /// When this is false at launch the captured prompt is dropped rather than replayed (see `event_loop::run`).
@@ -1491,6 +1496,7 @@ impl AppView {
     pub fn ready_for_startup_typeahead(&self) -> bool {
         matches!(self.auth_state, AuthState::Done)
             && self.has_access()
+            && !self.awaiting_account_card
             && !self.is_zdr_blocked()
             && matches!(self.trust_state, TrustState::Done)
             && matches!(self.consent_state, ConsentState::Done)
@@ -1798,6 +1804,7 @@ impl AppView {
             trust_state: TrustState::Done,
             consent_state: crate::app::consent::ConsentState::Done,
             account_email: None,
+            awaiting_account_card: false,
             login_label: None,
             login_method_id: None,
             auth_start_mode: AuthMode::Pending,
@@ -5160,6 +5167,7 @@ impl AppView {
                                 selected: self.welcome_menu_index,
                                 team_name: self.team_name.as_deref(),
                                 has_access,
+                                awaiting_account_card: self.awaiting_account_card,
                                 has_claude_import: self.has_claude_import,
                                 mouse_pos: self.last_mouse_pos,
                                 is_zdr_blocked: zdr_blocked_for_draw,

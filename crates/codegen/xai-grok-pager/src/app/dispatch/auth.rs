@@ -327,10 +327,13 @@ pub(super) fn handle_late_sign_in_meta(
     app: &mut AppView,
     meta: serde_json::Value,
 ) -> Vec<Effect> {
+    app.awaiting_account_card = false;
     let Ok(auth_meta) = serde_json::from_value::<xai_grok_login::AuthMeta>(meta) else {
+        app.welcome_prompt_focused = !app.is_access_blocked();
         return vec![];
     };
     app.apply_auth_meta(&auth_meta);
+    app.welcome_prompt_focused = !app.is_access_blocked();
     let mut effects = Vec::new();
     if app.needs_team_capability_hydration() {
         effects.push(Effect::HydrateTeamCapability {

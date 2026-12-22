@@ -875,6 +875,8 @@ fn auth_complete_preserves_show_resolved_model_when_absent() {
 #[test]
 fn slow_sign_in_applies_account_tier_and_gate_after_the_first_frame() {
     let mut app = test_app();
+    app.awaiting_account_card = true;
+    app.welcome_prompt_focused = false;
     assert!(app.account_email.is_none());
     assert!(app.subscription_tier.is_none());
     assert!(app.has_access());
@@ -901,4 +903,6 @@ fn slow_sign_in_applies_account_tier_and_gate_after_the_first_frame() {
     let gate = app.gate.as_ref().expect("access gate");
     assert_eq!(gate.message, "Subscribe to continue");
     assert!(!app.has_access());
+    assert!(!app.awaiting_account_card);
+    assert!(!app.welcome_prompt_focused);
 }

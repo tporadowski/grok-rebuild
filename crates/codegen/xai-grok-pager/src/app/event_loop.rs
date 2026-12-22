@@ -1666,6 +1666,10 @@ pub(crate) async fn run(
     app.scroll_config = crate::input::mouse::ScrollConfig::from_settings();
     crate::terminal::xtversion::probe_at_startup();
     let (input_tx, mut input_rx) = tokio::sync::mpsc::unbounded_channel::<TimedInputEvent>();
+    app.awaiting_account_card = connection.late_auth_meta.is_some();
+    if app.awaiting_account_card {
+        app.welcome_prompt_focused = false;
+    }
     seed_trust_state(&mut app, remote_settings.as_ref());
     seed_consent_state_from_gate(
         &mut app,

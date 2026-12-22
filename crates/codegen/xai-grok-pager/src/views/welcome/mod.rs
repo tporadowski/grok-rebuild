@@ -727,6 +727,8 @@ pub struct WelcomeRenderParams<'a> {
     pub selected: Option<usize>,
     pub team_name: Option<&'a str>,
     pub has_access: bool,
+    /// Sign-in that missed the startup budget. The prompt stays off until that account arrives.
+    pub awaiting_account_card: bool,
     pub has_claude_import: bool,
     pub mouse_pos: Option<(u16, u16)>,
     pub is_zdr_blocked: bool,
@@ -2030,9 +2032,11 @@ fn render_welcome_done(
             let width = content_area.width.saturating_sub(notice_inset * 2);
             crate::views::model_notice_banner::height(notice, width)
         });
-    // The picker and the access gate paint no composer
-    // The model notice paints in the top rows of the prompt slot
-    if !show_picker && p.has_access {
+    // The picker, the access gate, and the wait for a late account card paint no composer.
+    // The model notice paints in the top rows of the prompt slot.
+    if !show_picker && p.awaiting_account_card {
+        layout_input.prompt_height = Some(0);
+    } else if !show_picker && p.has_access {
         layout_input.prompt_height = Some(
             prompt::desired_prompt_height(
                 prompt,
@@ -2210,6 +2214,8 @@ fn render_welcome_done(
     let mut privacy_banner_policy_rect: Option<Rect> = None;
     let mut ctrl_u_offer: Option<WelcomeCtrlUOffer> = None;
     let (cursor_pos, post_flush_escapes) = if show_picker {
+        (None, None)
+    } else if p.awaiting_account_card {
         (None, None)
     } else if !p.has_access {
         // Show CTA message and version instead of the prompt.
@@ -2481,7 +2487,7 @@ fn render_welcome_done(
         cursor_pos,
         post_flush_escapes,
         menu_rects,
-        prompt_rect: if show_picker || !p.has_access {
+        prompt_rect: if show_picker || !p.has_access || p.awaiting_account_card {
             None
         } else {
             Some(layout.prompt)
@@ -3177,6 +3183,7 @@ mod tests {
             selected: None,
             team_name: None,
             has_access: true,
+            awaiting_account_card: false,
             has_claude_import: false,
             mouse_pos: None,
             is_zdr_blocked: false,
@@ -3215,6 +3222,38 @@ mod tests {
             workspace_mode_ack_pending: false,
             open_sessions: crate::views::session_picker::OpenSessionRows::none(),
         }
+    }
+
+    #[test]
+    fn waiting_for_the_account_card_hides_the_prompt() {
+        let auth = AuthState::Done;
+        let trust = TrustState::Done;
+        let mut params = render_params(&auth, &trust, None);
+        let shown = render_done_text(&params);
+        assert!(
+            shown.contains("test"),
+            "the prompt names the model before the wait"
+        );
+        params.awaiting_account_card = true;
+        let waiting = render_done_text(&params);
+        assert!(
+            !waiting.contains("test"),
+            "the prompt stays off until the account card arrives: {waiting}"
+        );
+        assert!(
+            !waiting.contains("Type a message"),
+            "the composer placeholder stays off: {waiting}"
+        );
+        let short = Rect::new(0, 0, 80, 2);
+        let mut buf = Buffer::empty(short);
+        let mut prompt = PromptWidget::new();
+        let mut picker = PickerState::default();
+        render_welcome(short, &mut buf, &params, &mut prompt, &mut picker);
+        let short_text = buffer_text(&buf);
+        assert!(
+            !short_text.contains("Type a message"),
+            "a two-row welcome also keeps the prompt off: {short_text}"
+        );
     }
 
     fn render_done_text(params: &WelcomeRenderParams<'_>) -> String {

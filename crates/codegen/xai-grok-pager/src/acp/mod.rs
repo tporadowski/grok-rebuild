@@ -701,7 +701,7 @@ async fn eager_auth_or_login_fallback(
 }
 /// [`eager_auth_or_login_fallback`] bounded by `STARTUP_AUTH_REFRESH_TIMEOUT`, so a hung agent cannot gate the first draw.
 /// On timeout the inputs pass through unchanged. The same attempt keeps running, and its meta is
-/// delivered on the oneshot so the account, tier, and access gate still apply after the first frame.
+/// delivered on the oneshot. The welcome prompt stays off until that account arrives, so it does not flash before the account card.
 async fn bounded_eager_auth(
     tx: &AcpAgentTx,
     auth_methods: &[acp::AuthMethod],
