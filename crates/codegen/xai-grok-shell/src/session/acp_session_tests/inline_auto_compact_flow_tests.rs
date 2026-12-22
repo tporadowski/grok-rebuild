@@ -1244,3 +1244,70 @@ async fn compaction_at_tokens_fixed_and_disabled() {
         })
         .await;
 }
+/// A long turn on a third-party model compacts from that model's window before the window is full.
+/// The xAI `x-compaction-at` header stays off. Tool-result growth is what crosses the threshold.
+#[tokio::test(flavor = "current_thread")]
+async fn third_party_long_turn_compacts_before_its_context_window_fills() {
+    let local = tokio::task::LocalSet::new();
+    local
+        .run_until(async {
+            let (gateway_tx, _gateway_rx) =
+                mpsc::unbounded_channel::<xai_acp_lib::AcpClientMessage>();
+            let (persistence_tx, _persistence_rx) = mpsc::unbounded_channel::<PersistenceMsg>();
+            let actor = create_test_actor(6_000, 8_000, 85, gateway_tx, persistence_tx).await;
+            let mut cfg = actor
+                .chat_state_handle
+                .get_sampling_config()
+                .await
+                .expect("sampling config");
+            cfg.base_url = "https://third-party.example/v1".to_string();
+            cfg.model = "vendor-model".to_string();
+            cfg.api_backend = xai_grok_sampling_types::ApiBackend::ChatCompletions;
+            actor.chat_state_handle.update_sampling_config(cfg);
+            let installed = actor
+                .chat_state_handle
+                .get_sampling_config()
+                .await
+                .expect("updated sampling config");
+            assert_eq!(installed.base_url, "https://third-party.example/v1");
+            assert_eq!(installed.model, "vendor-model");
+            assert_eq!(
+                installed.api_backend,
+                xai_grok_sampling_types::ApiBackend::ChatCompletions
+            );
+            assert!(
+                !crate::util::is_xai_api_url(&installed.base_url),
+                "the fixture endpoint is not an xAI host"
+            );
+            assert!(actor.compaction_at_tokens.get().is_none());
+            assert!(
+                actor
+                    .reconstruct_full_config()
+                    .await
+                    .extra_headers
+                    .get("x-compaction-at")
+                    .is_none(),
+                "a third-party model does not send x-compaction-at"
+            );
+            assert!(
+                actor.check_auto_compact_needed().await.is_none(),
+                "usage still under the third-party window's threshold"
+            );
+            let added = xai_token_estimation::estimate_chars(1_000) as usize;
+            actor.chat_state_handle.push_tool_result(
+                xai_grok_sampling_types::ConversationItem::tool_result("call-1", "x".repeat(added)),
+            );
+            let trigger = actor
+                .check_auto_compact_needed()
+                .await
+                .expect("compact before the third-party window fills");
+            assert_eq!(trigger.context_window, 8_000);
+            assert_eq!(trigger.tokens_used, 7_000);
+            assert!(trigger.tokens_used < trigger.context_window);
+            assert!(
+                actor.check_preflight_overflow().await.is_none(),
+                "the estimate has not passed the window"
+            );
+        })
+        .await;
+}
