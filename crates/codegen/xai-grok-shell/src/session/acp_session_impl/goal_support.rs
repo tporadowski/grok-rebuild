@@ -1197,7 +1197,8 @@ impl SessionActor {
 
     pub(super) async fn maybe_run_goal_planner(&self, objective: &str) {
         let objective = objective.to_owned();
-        let mut steering = Vec::new();
+        // Send Now that arrived before `create_goal` is already in `pending_steering`.
+        let mut steering = self.goal_tracker.lock().take_pending_steering();
         let run_goal_id = self
             .goal_tracker
             .lock()

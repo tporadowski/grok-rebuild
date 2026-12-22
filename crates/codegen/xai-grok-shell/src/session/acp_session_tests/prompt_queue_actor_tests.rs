@@ -2441,6 +2441,93 @@ async fn queue_input_send_now_during_goal_turn_merges_as_interjections_fifo() {
         .await;
 }
 
+/// Send Now while `/goal` is still starting joins that goal instead of cancelling the turn.
+#[tokio::test]
+async fn send_now_during_goal_start_joins_instead_of_cancelling() {
+    let local = tokio::task::LocalSet::new();
+    local
+        .run_until(async {
+            let (actor, _rx) = build_actor().await;
+            {
+                let mut state = actor.state.lock().await;
+                state.pending_inputs.push_back(user_item("running", "A"));
+                state.running_task = Some(running_task_stub("running"));
+                state.front_message_committed = true;
+            }
+            *actor
+                .current_prompt_id
+                .lock()
+                .expect("current_prompt_id mutex poisoned") = Some("running".into());
+            actor.goal_tracker.lock().begin_goal_start();
+
+            let cancel = queue_text_send_now(&actor, "join-goal").await;
+            assert!(
+                !cancel,
+                "a starting goal accepts Send Now instead of cancelling"
+            );
+            {
+                let state = actor.state.lock().await;
+                let order: Vec<&str> = state
+                    .pending_inputs
+                    .iter()
+                    .map(|item| item.prompt_id.as_str())
+                    .collect();
+                assert_eq!(order, vec!["running"], "the text is not its own queued turn");
+            }
+            let interjections: Vec<String> = actor
+                .pending_interjections
+                .drain_all()
+                .into_iter()
+                .map(|entry| entry.text)
+                .collect();
+            assert_eq!(interjections, vec!["join-goal"]);
+            assert_eq!(
+                actor.goal_tracker.lock().take_pending_steering(),
+                vec!["join-goal".to_string()]
+            );
+
+            let bash_meta = serde_json::to_value(
+                crate::extensions::prompt_meta::PromptBlockMeta::bash("ls"),
+            )
+            .unwrap()
+            .as_object()
+            .cloned();
+            let (respond_to, _bash_rx) = oneshot::channel();
+            let cancel = actor
+                .queue_input(QueueInputRequest {
+                    send_now: true,
+                    ..queue_input_request(
+                        vec![acp::ContentBlock::Text(
+                            acp::TextContent::new("ls".to_string()).meta(bash_meta),
+                        )],
+                        "bash-now",
+                        respond_to,
+                    )
+                })
+                .await;
+            assert!(!cancel, "bash during goal start does not cancel");
+            {
+                let state = actor.state.lock().await;
+                assert!(
+                    state
+                        .pending_inputs
+                        .iter()
+                        .any(|item| item.prompt_id == "bash-now"),
+                    "bash stays queued"
+                );
+            }
+            assert!(
+                actor.goal_tracker.lock().take_pending_steering().is_empty(),
+                "bash is not planner steering"
+            );
+
+            actor.goal_tracker.lock().end_goal_start();
+            let cancel = queue_text_send_now(&actor, "after-start").await;
+            assert!(cancel, "the start latch does not stick after setup ends");
+        })
+        .await;
+}
+
 #[tokio::test]
 async fn queue_input_auto_send_now_only_inside_wait_window() {
     let local = tokio::task::LocalSet::new();

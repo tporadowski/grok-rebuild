@@ -69,6 +69,17 @@ pub(crate) enum GapsUpdate<'a> {
     Preserve,
 }
 
+/// Clears the goal-start latch when `setup_goal` returns, including a pause during planning.
+struct GoalStartGuard {
+    tracker: std::sync::Arc<parking_lot::Mutex<crate::session::goal_tracker::GoalTracker>>,
+}
+
+impl Drop for GoalStartGuard {
+    fn drop(&mut self) {
+        self.tracker.lock().end_goal_start();
+    }
+}
+
 impl SessionActor {
     async fn evaluate_goal_round(
         &self,
@@ -789,6 +800,11 @@ impl SessionActor {
         objective: &str,
         token_budget: Option<i64>,
     ) -> GoalSetupOutcome {
+        // Latched before the awaits so Send Now joins this goal instead of cancelling it.
+        self.goal_tracker.lock().begin_goal_start();
+        let _goal_start = GoalStartGuard {
+            tracker: std::sync::Arc::clone(&self.goal_tracker),
+        };
         let goal_id = uuid::Uuid::new_v4().to_string();
         let created_at = chrono::Utc::now().to_rfc3339();
         let token_baseline = self.chat_state_handle.get_total_tokens().await as i64;

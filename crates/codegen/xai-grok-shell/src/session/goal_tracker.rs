@@ -577,7 +577,11 @@ pub struct GoalTracker {
     planner_run: Option<GoalPlannerRunState>,
     /// Send Now text that arrived after [`Self::take_planner_run`] and before planning commits.
     /// The next attempt folds it into the objective. It is not planner steering once the latch clears.
+    /// Also holds Send Now text from before [`Self::create_goal`], while a `/goal` is still
+    /// starting.
     pending_steering: Vec<String>,
+    /// Set for the whole of `setup_goal`, including the token and git reads before `create_goal`.
+    start_in_flight: bool,
 }
 
 #[derive(Debug)]
@@ -594,6 +598,7 @@ impl GoalTracker {
             active_since: None,
             planner_run: None,
             pending_steering: Vec::new(),
+            start_in_flight: false,
         }
     }
 
@@ -655,6 +660,7 @@ impl GoalTracker {
             active_since,
             planner_run: None,
             pending_steering: Vec::new(),
+            start_in_flight: false,
         }
     }
 
@@ -687,6 +693,19 @@ impl GoalTracker {
             .extend(steering.into_iter().filter(|text| !text.is_empty()));
     }
 
+    /// `/goal` is in `setup_goal`, including the reads before [`Self::create_goal`].
+    pub(crate) fn begin_goal_start(&mut self) {
+        self.start_in_flight = true;
+    }
+
+    pub(crate) fn end_goal_start(&mut self) {
+        self.start_in_flight = false;
+    }
+
+    pub(crate) fn goal_start_in_flight(&self) -> bool {
+        self.start_in_flight
+    }
+
     pub(crate) fn steer_planner(&mut self, steering: String) {
         if steering.is_empty() {
             return;
@@ -703,6 +722,12 @@ impl GoalTracker {
             .as_ref()
             .is_some_and(|goal| goal.planning_in_flight)
         {
+            self.pending_steering.push(steering);
+            return;
+        }
+        // No goal yet. `maybe_run_goal_planner` folds this into the objective once it exists.
+        // An active goal with no live run stays an interjection only (D-444).
+        if self.start_in_flight && !self.is_active() {
             self.pending_steering.push(steering);
         }
     }

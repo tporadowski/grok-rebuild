@@ -312,8 +312,14 @@ impl SessionActor {
         // Auto send-now fires only when the turn is blocked in a wait and the held queue is empty
         let running_front_id = state.running_prompt_id().map(str::to_string);
         let turn_running = running_front_id.is_some();
-        let goal_active = self.goal_tracker.lock().status()
-            == Some(crate::session::goal_tracker::GoalStatus::Active);
+        let (goal_active, goal_start_in_flight) = {
+            let tracker = self.goal_tracker.lock();
+            (
+                tracker.status() == Some(crate::session::goal_tracker::GoalStatus::Active),
+                tracker.goal_start_in_flight(),
+            )
+        };
+        let joins_goal = goal_active || goal_start_in_flight;
         let blocked_in_wait = self.tool_context.blocking_wait_depth.depth() > 0;
         // Drain-policy rows are held work: visible user/protected rows and queue-hidden human fallbacks (interjection fallback)
         // Runtime wakes (CancelWithProducer / DropEphemeral) do not block auto-send-now
@@ -325,10 +331,10 @@ impl SessionActor {
         let send_now = item.is_queue_editable() && (send_now || auto_send_now);
         let front_awaiting_commit_now = Self::front_awaiting_commit(&state);
         let cancel_running_turn =
-            send_now && Self::send_now_cancels_running_turn(&state, goal_active);
+            send_now && Self::send_now_cancels_running_turn(&state, joins_goal);
         let merge_into_goal = send_now
             && turn_running
-            && goal_active
+            && joins_goal
             && Self::extract_bash_command(&item.prompt_blocks).is_none();
         if merge_into_goal {
             // The accept-time bump is already behind the prompt-history await.
@@ -371,6 +377,7 @@ impl SessionActor {
                     "cancels_turn": cancel_running_turn,
                     "blocked_in_wait": blocked_in_wait,
                     "goal_active": goal_active,
+                    "goal_start_in_flight": goal_start_in_flight,
                     "merged_as_interjection": merge_into_goal,
                     "front_awaiting_commit": front_awaiting_commit_now,
                 })),
@@ -576,8 +583,10 @@ impl SessionActor {
         insert_at
     }
 
-    fn send_now_cancels_running_turn(state: &State, goal_active: bool) -> bool {
-        state.running_prompt_id().is_some() && !goal_active && !Self::front_awaiting_commit(state)
+    /// A committed running turn cancels unless the text is joining a goal.
+    /// `joins_goal` is an active goal or a `/goal` that is still starting.
+    fn send_now_cancels_running_turn(state: &State, joins_goal: bool) -> bool {
+        state.running_prompt_id().is_some() && !joins_goal && !Self::front_awaiting_commit(state)
     }
 
     /// True when the next drainable user row (FIFO, non-synthetic, not the running front) is free of a live edit hold.
@@ -811,10 +820,16 @@ impl SessionActor {
         let mut state = self.state.lock().await;
         let running_front_id = state.running_prompt_id().map(str::to_string);
         let turn_running = running_front_id.is_some();
-        let goal_active = self.goal_tracker.lock().status()
-            == Some(crate::session::goal_tracker::GoalStatus::Active);
+        let (goal_active, goal_start_in_flight) = {
+            let tracker = self.goal_tracker.lock();
+            (
+                tracker.status() == Some(crate::session::goal_tracker::GoalStatus::Active),
+                tracker.goal_start_in_flight(),
+            )
+        };
+        let joins_goal = goal_active || goal_start_in_flight;
         // Sampled early; the insert below never displaces the front.
-        let cancel_decision = Self::send_now_cancels_running_turn(&state, goal_active);
+        let cancel_decision = Self::send_now_cancels_running_turn(&state, joins_goal);
         let front_awaiting_commit_now = Self::front_awaiting_commit(&state);
         let row_matches =
             |item: &InputItem| item.editable_queue_meta_matches(id, expected_version, owner);
@@ -835,7 +850,7 @@ impl SessionActor {
                 Self::apply_queued_prompt_edit(&mut item, new_text.to_string(), owner);
             }
             let merge_into_goal = turn_running
-                && goal_active
+                && joins_goal
                 && Self::extract_bash_command(&item.prompt_blocks).is_none();
             if merge_into_goal {
                 // Queued Send Now does not pass through `queue_input`, so this is its recap-epoch bump.
@@ -864,6 +879,7 @@ impl SessionActor {
                     "from_queue_row": true,
                     "cancels_turn": cancel_running_turn,
                     "goal_active": goal_active,
+                    "goal_start_in_flight": goal_start_in_flight,
                     "merged_as_interjection": merge_into_goal,
                     "front_awaiting_commit": front_awaiting_commit_now,
                 })),

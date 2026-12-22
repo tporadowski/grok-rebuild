@@ -36,6 +36,38 @@ fn steering_after_the_round_is_kept_until_planning_commits() {
     assert!(tracker.take_pending_steering().is_empty());
 }
 
+#[test]
+fn steering_during_goal_start_is_kept_until_the_goal_exists() {
+    let mut tracker = make_tracker();
+    tracker.begin_goal_start();
+    tracker.steer_planner("join the goal".into());
+    assert_eq!(
+        tracker.pending_steering,
+        vec!["join the goal".to_string()],
+        "Send Now before create_goal waits for the planner objective"
+    );
+
+    activate_tracker(&mut tracker);
+    assert!(tracker.is_active());
+    assert!(tracker.goal_start_in_flight());
+    assert_eq!(
+        tracker.pending_steering,
+        vec!["join the goal".to_string()],
+        "create_goal keeps steering that arrived while the goal was starting"
+    );
+
+    tracker.steer_planner("after active".into());
+    assert_eq!(
+        tracker.pending_steering,
+        vec!["join the goal".to_string()],
+        "an active goal drops late steering until the planner round is live"
+    );
+
+    tracker.end_goal_start();
+    tracker.steer_planner("after latch".into());
+    assert_eq!(tracker.pending_steering, vec!["join the goal".to_string()]);
+}
+
 fn activate_tracker(t: &mut GoalTracker) {
     t.create_goal(
         "goal-1".into(),
