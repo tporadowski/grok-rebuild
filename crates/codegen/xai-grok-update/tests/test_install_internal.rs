@@ -103,11 +103,13 @@ async fn install_internal_pinned_version_writes_binary_and_symlink() {
         format!("grok-0.1.181-{platform}").as_str()
     );
 
-    // `grok` and `agent` move together; see `swap_managed_bin_links`
-    let agent_link = home.join("bin").join("agent");
-    assert!(agent_link.is_symlink(), "agent symlink created");
-    let agent_target = std::fs::read_link(&agent_link).unwrap();
-    assert_eq!(agent_target, target, "agent and grok point at same target");
+    // `grok`, `agent`, and `gork` move together; see `swap_managed_bin_links`
+    for name in ["agent", "gork"] {
+        let link = home.join("bin").join(name);
+        assert!(link.is_symlink(), "{name} symlink created");
+        let alias_target = std::fs::read_link(&link).unwrap();
+        assert_eq!(alias_target, target, "{name} and grok point at same target");
+    }
 }
 
 /// Regression: pre-existing `agent` symlink from a prior install must be swapped to the new version, not left stale (the original bug).
@@ -133,18 +135,20 @@ async fn install_internal_updates_stale_agent_symlink_to_new_version() {
         .join(format!("grok-0.1.180-{platform}"));
     std::os::unix::fs::symlink(&rel_old, bin_dir.join("grok")).unwrap();
     std::os::unix::fs::symlink(&rel_old, bin_dir.join("agent")).unwrap();
+    std::os::unix::fs::symlink(&rel_old, bin_dir.join("gork")).unwrap();
 
     install_internal_from_base(Some("0.1.181"), &cfg, &server.uri())
         .await
         .unwrap();
 
-    let agent_link = bin_dir.join("agent");
-    let agent_target = std::fs::read_link(&agent_link).unwrap();
-    assert_eq!(
-        agent_target.file_name().unwrap(),
-        format!("grok-0.1.181-{platform}").as_str(),
-        "agent symlink must swap to the new version, not stay on old"
-    );
+    for name in ["agent", "gork"] {
+        let target = std::fs::read_link(bin_dir.join(name)).unwrap();
+        assert_eq!(
+            target.file_name().unwrap(),
+            format!("grok-0.1.181-{platform}").as_str(),
+            "{name} symlink must swap to the new version, not stay on old"
+        );
+    }
 }
 
 /// Rollback regression: if `agent` swap fails after `grok` succeeded, `grok` must roll back to its prior target (all-or-nothing).

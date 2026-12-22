@@ -286,7 +286,7 @@ if [ "$os" = "windows" ]; then
     mv -f "$binary_tmp" "$binary_path"
     # Symlinks require Developer Mode on Windows; copy instead.
     # If the exe is locked by a running process, rename it aside then retry.
-    for bin_name in grok.exe agent.exe; do
+    for bin_name in grok.exe agent.exe gork.exe; do
         rm -f "$BIN_DIR/$bin_name.old" 2>/dev/null || true  # stale backup from prior update
         if ! cp -f "$binary_path" "$BIN_DIR/$bin_name" 2>/dev/null; then
             mv -f "$BIN_DIR/$bin_name" "$BIN_DIR/$bin_name.old" 2>/dev/null || true
@@ -316,6 +316,8 @@ else
     fi
     ln -sf "$link_target" "$BIN_DIR/grok"
     ln -sf "$link_target" "$BIN_DIR/agent"
+    # `gork` is the same binary. Always replace it, including a previous link.
+    ln -sf "$link_target" "$BIN_DIR/gork"
     link_cursor_agent_if_free "$BIN_DIR"
 fi
 
@@ -414,6 +416,7 @@ if [ "$os" != "windows" ] && ! path_has_dir "$BIN_DIR"; then
         if path_has_dir "$candidate" && [ -d "$candidate" ] && [ -w "$candidate" ]; then
             ln -sf "$BIN_DIR/grok" "$candidate/grok"
             ln -sf "$BIN_DIR/agent" "$candidate/agent"
+            ln -sf "$BIN_DIR/gork" "$candidate/gork"
             link_cursor_agent_if_free "$candidate"
             SYMLINK_CREATED="$candidate"
             break

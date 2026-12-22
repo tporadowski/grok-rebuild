@@ -1414,7 +1414,7 @@ impl PagerArgs {
             .map(std::path::Path::new)
             .and_then(|p| p.file_name())
             .and_then(|n| n.to_str())
-            .filter(|n| *n == "grok" || *n == "agent")
+            .filter(|n| matches!(*n, "grok" | "agent" | "gork"))
             .unwrap_or("grok")
             .to_owned();
         Self::try_parse_prepared(std::iter::once(std::ffi::OsString::from(bin_name)).chain(argv))
@@ -2345,6 +2345,43 @@ mod tests {
         assert!(
             doctor.contains("Check terminal, clipboard, color, and input support"),
             "grok help doctor should show that command's summary, got {doctor}"
+        );
+    }
+    #[test]
+    fn gork_alias_parses_the_same_cli_and_names_itself() {
+        let grok = PagerArgs::try_parse_os([
+            std::ffi::OsString::from("/usr/local/bin/grok"),
+            std::ffi::OsString::from("--version"),
+        ])
+        .expect("grok --version");
+        let gork = PagerArgs::try_parse_os([
+            std::ffi::OsString::from("/home/u/.grok/bin/gork"),
+            std::ffi::OsString::from("--version"),
+        ])
+        .expect("gork --version");
+        assert!(grok.version && gork.version);
+        assert!(grok.command.is_none() && gork.command.is_none());
+
+        let err = PagerArgs::try_parse_os([
+            std::ffi::OsString::from("gork"),
+            std::ffi::OsString::from("--not-a-real-flag"),
+        ])
+        .expect_err("unknown flag");
+        let text = err.to_string();
+        assert!(
+            text.contains("Usage: gork"),
+            "gork usage must name the alias: {text}"
+        );
+
+        let other = PagerArgs::try_parse_os([
+            std::ffi::OsString::from("not-grok"),
+            std::ffi::OsString::from("--not-a-real-flag"),
+        ])
+        .expect_err("unknown flag");
+        let other_text = other.to_string();
+        assert!(
+            other_text.contains("Usage: grok"),
+            "an unrecognized argv0 still parses as grok: {other_text}"
         );
     }
     #[test]

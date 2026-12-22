@@ -475,6 +475,30 @@ async fn test_reconcile_agent_creates_missing_agent() {
 
     assert!(bin.join("agent").is_symlink());
     assert_eq!(std::fs::read_to_string(bin.join("agent")).unwrap(), "new");
+    assert!(bin.join("gork").is_symlink());
+    assert_eq!(std::fs::read_to_string(bin.join("gork")).unwrap(), "new");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn test_reconcile_gork_repoints_diverged_alias() {
+    let (_dir, bin, downloads) = managed_layout();
+    std::fs::write(downloads.join("grok-0.2.101-macos-aarch64"), "new").unwrap();
+    std::fs::write(downloads.join("grok-0.1.199-macos-aarch64"), "old").unwrap();
+    let current = "../downloads/grok-0.2.101-macos-aarch64";
+    std::os::unix::fs::symlink(current, bin.join("grok")).unwrap();
+    std::os::unix::fs::symlink(current, bin.join("agent")).unwrap();
+    std::os::unix::fs::symlink("../downloads/grok-0.1.199-macos-aarch64", bin.join("gork"))
+        .unwrap();
+
+    reconcile_agent_to_grok(&bin).await;
+
+    assert_eq!(
+        std::fs::read_link(bin.join("gork")).unwrap(),
+        std::path::PathBuf::from(current),
+    );
+    assert_eq!(std::fs::read_to_string(bin.join("gork")).unwrap(), "new");
+    assert_eq!(std::fs::read_to_string(bin.join("agent")).unwrap(), "new");
 }
 
 #[cfg(unix)]

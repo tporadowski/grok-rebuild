@@ -56,6 +56,10 @@ Never decompile the official `grok` binary and never paste recovered pseudocode 
 
 Append new entries as `D-019`, `D-020`, and so on. Do not renumber.
 
+### D-459 — `gork` runs the same CLI as `grok`
+
+`v106-f01`. The installers lay down `gork` beside `grok` and `agent`: a symlink to the same download on Unix (`install.sh`, `install-enterprise.sh`, including a PATH directory), and a copy named `gork.exe` on Windows (`install.sh`'s Windows branch, `install.ps1`, `install-enterprise.ps1`). `swap_managed_bin_links` moves `gork` with those two, and a managed install repoints a missing or stale `gork` at `grok`. `cursor-agent` stays the free-name link (D-387). `PagerArgs::try_parse_os` keeps argv0 `gork`, so usage names that alias. Any other argv0 still parses as `grok`. Windows was not run on this host. The next pending row is `v106-x08`.
+
 ### D-458 — Package version 1.0.105
 
 The package version and the embedded changelog now include 1.0.105. `/release-notes` still prepends CDN `# ` sections whose headings are absent from that file. Every 1.0.105 row is terminal. The next pending row is `v106-f01`.
@@ -2091,7 +2095,7 @@ Refresh these numbers at the end of a session.
 | Wave | Name | Pending | Skipped | Done | Already | Deferred |
 |---|---|---:|---:|---:|---:|---:|
 | W1 | Breaking changes | 0 | 0 | 6 | 0 | 2 |
-| W2 | CLI surface | 36 | 0 | 41 | 10 | 19 |
+| W2 | CLI surface | 35 | 0 | 42 | 10 | 19 |
 | W3 | Permissions, sandbox, and config | 31 | 0 | 34 | 14 | 13 |
 | W6 | Memory | 0 | 0 | 6 | 1 | 0 |
 | W4 | Hooks | 6 | 0 | 29 | 10 | 3 |
@@ -2108,9 +2112,9 @@ Refresh these numbers at the end of a session.
 | W15 | Performance | 6 | 0 | 25 | 6 | 5 |
 | W16 | Fork regression | 0 | 0 | 9 | 0 | 0 |
 
-Catalog rows: 1287. Pending: 172. Skipped: 10. Done: 851. Already: 140. Deferred: 114.
+Catalog rows: 1287. Pending: 171. Skipped: 10. Done: 852. Already: 140. Deferred: 114.
 
-**Next:** `v106-f01`.
+**Next:** `v106-x08`.
 
 ## Waves
 
@@ -2120,7 +2124,7 @@ Pending: 0. Done: 6. Deferred: 2 (`v108-b01`; `v51-b01`, D-020). Look first: Sha
 
 ### W2 — CLI surface
 
-Pending: 36. Done: 41 (`v104-x09`, D-447; `v104-x04`, D-444; `v104-f01`, D-443; `v103-x12`; `v103-x10`; `v103-x03`; `v102-x14`, D-432; `v102-x11`, D-430; `v102-x07`, D-428; `v102-x03`, D-425; `v102-x02`, D-424; `v101-x04`, D-416; `v101-x02`, D-415; `v101-x01`, D-414; `v100-x02`, D-403; `v99-f07`, D-387; `v99-f05`, D-386; `v99-f03`, D-384; `v92-f01`; `v91-f04`; `v91-f03`; `v89-f02`). Already: 10 (`v104-x11`, D-449; `v104-x10`, D-448; `v103-x09`, D-438; `v103-x07`, D-437; `v102-x08`, D-429; `v100-x06`, D-406; `v100-x05`, D-405; `v100-x03`, D-404; `v99-f08`, D-388; `v89-x07`, D-335). Deferred: 19 (`v104-x08`, D-446; `v104-x06`, D-445; `v103-x11`, D-439; `v103-x05`, D-436; `v103-x04`, D-435; `v102-x12`, D-431; `v102-x06`, D-427; `v102-x04`, D-426; `v101-x08`, D-417; `v99-f04`, D-385; `v99-x08`; `v99-x14`; `v109-f05`; `v110-f02`; `v111-f02`; `v111-x15`; `v112-x06`; `v112-x15`; `v86-x21`, D-265). Look first: Clap structs in `crates/codegen/xai-grok-pager-bin/src/main.rs`. `grok -p --resume` with another flag names that flag (`v86-x32`, D-266). Cursor worker already exists: `xai-grok-shell/src/agent/cursor_worker_config.rs` and the leader's `CursorWorkerStartArgs`. `grok usage` today prints session tokens. A plan-limit query that needs a background service not present in this tree is deferred, not invented. Bundled MinGit selects schannel in its system gitconfig when a child is given that git, and when the installer publishes the tree. A global or repo backend still wins. Windows was not run (`v83-x03`, D-239).
+Pending: 35. Done: 42 (`v106-f01`, D-459; `v104-x09`, D-447; `v104-x04`, D-444; `v104-f01`, D-443; `v103-x12`; `v103-x10`; `v103-x03`; `v102-x14`, D-432; `v102-x11`, D-430; `v102-x07`, D-428; `v102-x03`, D-425; `v102-x02`, D-424; `v101-x04`, D-416; `v101-x02`, D-415; `v101-x01`, D-414; `v100-x02`, D-403; `v99-f07`, D-387; `v99-f05`, D-386; `v99-f03`, D-384; `v92-f01`; `v91-f04`; `v91-f03`; `v89-f02`). Already: 10 (`v104-x11`, D-449; `v104-x10`, D-448; `v103-x09`, D-438; `v103-x07`, D-437; `v102-x08`, D-429; `v100-x06`, D-406; `v100-x05`, D-405; `v100-x03`, D-404; `v99-f08`, D-388; `v89-x07`, D-335). Deferred: 19 (`v104-x08`, D-446; `v104-x06`, D-445; `v103-x11`, D-439; `v103-x05`, D-436; `v103-x04`, D-435; `v102-x12`, D-431; `v102-x06`, D-427; `v102-x04`, D-426; `v101-x08`, D-417; `v99-f04`, D-385; `v99-x08`; `v99-x14`; `v109-f05`; `v110-f02`; `v111-f02`; `v111-x15`; `v112-x06`; `v112-x15`; `v86-x21`, D-265). Look first: Clap structs in `crates/codegen/xai-grok-pager-bin/src/main.rs`. `grok -p --resume` with another flag names that flag (`v86-x32`, D-266). Cursor worker already exists: `xai-grok-shell/src/agent/cursor_worker_config.rs` and the leader's `CursorWorkerStartArgs`. `grok usage` today prints session tokens. A plan-limit query that needs a background service not present in this tree is deferred, not invented. Bundled MinGit selects schannel in its system gitconfig when a child is given that git, and when the installer publishes the tree. A global or repo backend still wins. Windows was not run (`v83-x03`, D-239).
 
 ### W3 — Permissions, sandbox, and config
 
@@ -3083,7 +3087,7 @@ id | status | wave | kind | flag | covered | note
 - v104-x09 | done | W2 | Bug Fixes |  |  | **A typed `/compact` in Grok Build 2.0** shows as a prompt row again when the session is reloaded.
 - v104-x10 | already | W2 | Bug Fixes |  |  | **A `/compact` typed right after `/rewind` in Grok Build 2.0** still shows that prompt row after a reload.
 - v104-x11 | already | W2 | Bug Fixes |  |  | **A full session copy in Grok Build 2.0** (`--fork-session`, or a `/btw` opened as its own session) keeps a typed `/compact` prompt row.
-- v106-f01 | pending | W2 | Features |  |  | **`gork`** is a command alias that runs the same Grok CLI.
+- v106-f01 | done | W2 | Features |  |  | **`gork`** is a command alias that runs the same Grok CLI.
 - v106-x08 | pending | W2 | Bug Fixes |  |  | **In Grok Build 2.0**, a session fork keeps a `/compact` typed on an imported chat.
 - v106-x10 | pending | W2 | Bug Fixes |  |  | **In Grok Build 2.0**, a slash command sent right after a `!` shell command no longer appears before that command when you reload the session.
 - v106-x11 | pending | W2 | Bug Fixes |  |  | **In Grok Build 2.0**, `/loop` runs when you are signed in with an xAI API key or another model endpoint.

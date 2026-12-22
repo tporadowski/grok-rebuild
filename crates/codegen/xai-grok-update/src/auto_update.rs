@@ -2007,7 +2007,7 @@ async fn activate_verified_download(download: &VerifiedDownload) -> Result<()> {
     let bin_dir = grok_home.join("bin");
     tokio::fs::create_dir_all(&bin_dir).await?;
 
-    // Atomic swap of ~/.grok/bin/{grok,agent} -> downloaded binary.
+    // Atomic swap of ~/.grok/bin/{grok,agent,gork} -> downloaded binary.
     let link_path = swap_managed_bin_links(&download.binary_path, &bin_dir).await?;
 
     remove_stale_pager(&bin_dir).await;
@@ -2095,20 +2095,24 @@ pub(crate) fn relative_symlink_target(
     target.to_path_buf()
 }
 
-/// The bootstrap installers (`install.sh`, `install.ps1`, `install-enterprise.sh`) maintain `grok` and `agent` in
-/// lockstep, and so must the updater. Otherwise `grok update` leaves `agent` pinned at the previous version. Any earlier
-/// successful swaps are rolled back if a later one fails, including *removing* a link that didn't exist before.
+/// The bootstrap installers (`install.sh`, `install.ps1`, `install-enterprise.sh`) maintain `grok`, `agent`, and
+/// `gork` in lockstep, and so must the updater. Otherwise `grok update` leaves an alias pinned at the previous
+/// version. Any earlier successful swaps are rolled back if a later one fails, including *removing* a link that
+/// didn't exist before.
 async fn swap_managed_bin_links(
     binary_path: &std::path::Path,
     bin_dir: &std::path::Path,
 ) -> Result<std::path::PathBuf> {
-    let grok_name = if cfg!(windows) { "grok.exe" } else { "grok" };
-    let agent_name = if cfg!(windows) { "agent.exe" } else { "agent" };
-    let grok_link = bin_dir.join(grok_name);
-    let pairs = [
-        (binary_path.to_path_buf(), grok_link.clone()),
-        (binary_path.to_path_buf(), bin_dir.join(agent_name)),
-    ];
+    let names: &[&str] = if cfg!(windows) {
+        &["grok.exe", "agent.exe", "gork.exe"]
+    } else {
+        &["grok", "agent", "gork"]
+    };
+    let grok_link = bin_dir.join(names[0]);
+    let pairs: Vec<_> = names
+        .iter()
+        .map(|name| (binary_path.to_path_buf(), bin_dir.join(name)))
+        .collect();
     replace_managed_bins(&pairs).await?;
     Ok(grok_link)
 }
@@ -2486,14 +2490,17 @@ async fn heal_managed_install(installer: &str) {
         reconcile_agent_to_grok(&bin_dir).await;
 
         #[cfg(windows)]
-        reconcile_agent_exe_to_grok(&bin_dir).await;
+        {
+            reconcile_exe_copy_to_grok(&bin_dir, "agent.exe").await;
+            reconcile_exe_copy_to_grok(&bin_dir, "gork.exe").await;
+        }
     }
 }
 
 #[cfg(unix)]
-async fn reconcile_agent_to_grok(bin_dir: &std::path::Path) {
+async fn reconcile_alias_to_grok(bin_dir: &std::path::Path, alias: &str) {
     let grok_link = bin_dir.join("grok");
-    let agent_link = bin_dir.join("agent");
+    let alias_link = bin_dir.join(alias);
 
     let Ok(grok_target) = tokio::fs::read_link(&grok_link).await else {
         return;
@@ -2501,39 +2508,47 @@ async fn reconcile_agent_to_grok(bin_dir: &std::path::Path) {
     if tokio::fs::metadata(&grok_link).await.is_err() {
         return;
     }
-    if let Ok(agent_target) = tokio::fs::read_link(&agent_link).await
-        && agent_target == grok_target
+    if let Ok(alias_target) = tokio::fs::read_link(&alias_link).await
+        && alias_target == grok_target
     {
         return;
     }
-    match atomic_symlink_swap(&grok_target, &agent_link).await {
+    match atomic_symlink_swap(&grok_target, &alias_link).await {
         Ok(()) => tracing::info!(
+            alias,
             grok_target = %grok_target.display(),
-            "reconciled agent bin symlink to grok target"
+            "reconciled alias bin symlink to grok target"
         ),
-        Err(e) => tracing::warn!("failed to reconcile agent bin symlink: {e:#}"),
+        Err(e) => tracing::warn!("failed to reconcile {alias} bin symlink: {e:#}"),
     }
 }
 
+/// Repoint `agent` and `gork` at the live `grok` symlink, creating either when it is missing.
+#[cfg(unix)]
+async fn reconcile_agent_to_grok(bin_dir: &std::path::Path) {
+    reconcile_alias_to_grok(bin_dir, "agent").await;
+    reconcile_alias_to_grok(bin_dir, "gork").await;
+}
+
 #[cfg(windows)]
-async fn reconcile_agent_exe_to_grok(bin_dir: &std::path::Path) {
+async fn reconcile_exe_copy_to_grok(bin_dir: &std::path::Path, alias_exe: &str) {
     let grok_exe = bin_dir.join("grok.exe");
-    let agent_exe = bin_dir.join("agent.exe");
+    let alias_path = bin_dir.join(alias_exe);
 
     if tokio::fs::metadata(&grok_exe).await.is_err() {
         return;
     }
-    match agent_exe_differs(&grok_exe, &agent_exe).await {
+    match agent_exe_differs(&grok_exe, &alias_path).await {
         Ok(true) => {}
         Ok(false) => return,
         Err(e) => {
-            tracing::debug!("agent.exe reconcile: compare failed: {e:#}");
+            tracing::debug!("{alias_exe} reconcile: compare failed: {e:#}");
             return;
         }
     }
-    match windows_replace_exe(&grok_exe, &agent_exe).await {
-        Ok(()) => tracing::info!("reconciled agent.exe to grok.exe"),
-        Err(e) => tracing::warn!("failed to reconcile agent.exe to grok.exe: {e:#}"),
+    match windows_replace_exe(&grok_exe, &alias_path).await {
+        Ok(()) => tracing::info!("reconciled {alias_exe} to grok.exe"),
+        Err(e) => tracing::warn!("failed to reconcile {alias_exe} to grok.exe: {e:#}"),
     }
 }
 
@@ -2650,7 +2665,7 @@ async fn install_gh_release(target: Option<&str>) -> Result<()> {
         tokio::fs::set_permissions(&binary_path, std::fs::Permissions::from_mode(0o755)).await?;
     }
 
-    // Atomic swap of ~/.grok/bin/{grok,agent} -> downloaded binary.
+    // Atomic swap of ~/.grok/bin/{grok,agent,gork} -> downloaded binary.
     swap_managed_bin_links(&binary_path, &bin_dir).await?;
 
     // Update grok-latest -> versioned binary so any existing symlinks that route
@@ -2665,11 +2680,11 @@ async fn install_gh_release(target: Option<&str>) -> Result<()> {
         }
     }
 
-    // Also update /usr/local/bin/{grok,agent} if either points directly into
+    // Also update /usr/local/bin/{grok,agent,gork} if one points directly into
     // ~/.grok/downloads/ (legacy layout — skips the grok-latest indirection).
     // Permission errors are ignored
     #[cfg(unix)]
-    for name in ["grok", "agent"] {
+    for name in ["grok", "agent", "gork"] {
         let system_link = std::path::PathBuf::from(format!("/usr/local/bin/{name}"));
         if let Ok(existing_target) = tokio::fs::read_link(&system_link).await {
             let target_str = existing_target.to_string_lossy();

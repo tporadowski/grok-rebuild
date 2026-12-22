@@ -357,7 +357,7 @@ if (-not $downloaded) {
 
 # --- Install binary (locked-file safe) ---
 
-foreach ($binName in @('grok.exe', 'agent.exe')) {
+foreach ($binName in @('grok.exe', 'agent.exe', 'gork.exe')) {
     try {
         Install-Exe $binaryPath (Join-Path $BinDir $binName)
     } catch {
