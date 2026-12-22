@@ -56,6 +56,10 @@ Never decompile the official `grok` binary and never paste recovered pseudocode 
 
 Append new entries as `D-019`, `D-020`, and so on. Do not renumber.
 
+### D-468 — Resume by title reads the renamed title
+
+`v107-x12`. `/rename` writes `generated_title` before it returns (`update_session_title` in `crates/codegen/xai-grok-shell/src/extensions/session_admin.rs`, `SummaryPatch.generated_title` in `crates/codegen/xai-grok-shell/src/session/storage/summary_write.rs`). `display_title()` prefers that field (`crates/codegen/xai-grok-shell/src/session/persistence.rs`). `grok --resume <title>` and `/resume <title>` match it: `select_by_title` in `crates/codegen/xai-grok-pager/src/app/session_title_resolve.rs`, the session-list query in `merge` (`crates/codegen/xai-grok-shell/src/session/merge.rs`), and `unique_exact_resume` on that list's summary. A rename that has returned is visible to the next resume. The session list and search display staying on the old title is `v107-x07`. The next pending row is `v107-x13`.
+
 ### D-467 — Package version 1.0.106
 
 The package version and the embedded changelog now include 1.0.106. `/release-notes` still prepends CDN `# ` sections whose headings are absent from that file. Every 1.0.106 row is terminal. The next pending row is `v107-x09`.
@@ -2129,7 +2133,7 @@ Refresh these numbers at the end of a session.
 | Wave | Name | Pending | Skipped | Done | Already | Deferred |
 |---|---|---:|---:|---:|---:|---:|
 | W1 | Breaking changes | 0 | 0 | 6 | 0 | 2 |
-| W2 | CLI surface | 29 | 0 | 43 | 15 | 19 |
+| W2 | CLI surface | 28 | 0 | 43 | 16 | 19 |
 | W3 | Permissions, sandbox, and config | 30 | 0 | 35 | 14 | 13 |
 | W6 | Memory | 0 | 0 | 6 | 1 | 0 |
 | W4 | Hooks | 6 | 0 | 29 | 10 | 3 |
@@ -2146,9 +2150,9 @@ Refresh these numbers at the end of a session.
 | W15 | Performance | 5 | 0 | 25 | 7 | 5 |
 | W16 | Fork regression | 0 | 0 | 9 | 0 | 0 |
 
-Catalog rows: 1287. Pending: 156. Skipped: 10. Done: 860. Already: 147. Deferred: 114.
+Catalog rows: 1287. Pending: 155. Skipped: 10. Done: 860. Already: 148. Deferred: 114.
 
-**Next:** `v107-x12`.
+**Next:** `v107-x13`.
 
 ## Waves
 
@@ -2158,7 +2162,7 @@ Pending: 0. Done: 6. Deferred: 2 (`v108-b01`; `v51-b01`, D-020). Look first: Sha
 
 ### W2 — CLI surface
 
-Pending: 29. Done: 43 (`v107-x09`; `v106-f01`, D-459; `v104-x09`, D-447; `v104-x04`, D-444; `v104-f01`, D-443; `v103-x12`; `v103-x10`; `v103-x03`; `v102-x14`, D-432; `v102-x11`, D-430; `v102-x07`, D-428; `v102-x03`, D-425; `v102-x02`, D-424; `v101-x04`, D-416; `v101-x02`, D-415; `v101-x01`, D-414; `v100-x02`, D-403; `v99-f07`, D-387; `v99-f05`, D-386; `v99-f03`, D-384; `v92-f01`; `v91-f04`; `v91-f03`; `v89-f02`). Already: 15 (`v106-x13`, D-464; `v106-x12`, D-463; `v106-x11`, D-462; `v106-x10`, D-461; `v106-x08`, D-460; `v104-x11`, D-449; `v104-x10`, D-448; `v103-x09`, D-438; `v103-x07`, D-437; `v102-x08`, D-429; `v100-x06`, D-406; `v100-x05`, D-405; `v100-x03`, D-404; `v99-f08`, D-388; `v89-x07`, D-335). Deferred: 19 (`v104-x08`, D-446; `v104-x06`, D-445; `v103-x11`, D-439; `v103-x05`, D-436; `v103-x04`, D-435; `v102-x12`, D-431; `v102-x06`, D-427; `v102-x04`, D-426; `v101-x08`, D-417; `v99-f04`, D-385; `v99-x08`; `v99-x14`; `v109-f05`; `v110-f02`; `v111-f02`; `v111-x15`; `v112-x06`; `v112-x15`; `v86-x21`, D-265). Look first: Clap structs in `crates/codegen/xai-grok-pager-bin/src/main.rs`. `grok -p --resume` with another flag names that flag (`v86-x32`, D-266). Cursor worker already exists: `xai-grok-shell/src/agent/cursor_worker_config.rs` and the leader's `CursorWorkerStartArgs`. `grok usage` today prints session tokens. A plan-limit query that needs a background service not present in this tree is deferred, not invented. Bundled MinGit selects schannel in its system gitconfig when a child is given that git, and when the installer publishes the tree. A global or repo backend still wins. Windows was not run (`v83-x03`, D-239).
+Pending: 28. Done: 43 (`v107-x09`; `v106-f01`, D-459; `v104-x09`, D-447; `v104-x04`, D-444; `v104-f01`, D-443; `v103-x12`; `v103-x10`; `v103-x03`; `v102-x14`, D-432; `v102-x11`, D-430; `v102-x07`, D-428; `v102-x03`, D-425; `v102-x02`, D-424; `v101-x04`, D-416; `v101-x02`, D-415; `v101-x01`, D-414; `v100-x02`, D-403; `v99-f07`, D-387; `v99-f05`, D-386; `v99-f03`, D-384; `v92-f01`; `v91-f04`; `v91-f03`; `v89-f02`). Already: 16 (`v107-x12`, D-468; `v106-x13`, D-464; `v106-x12`, D-463; `v106-x11`, D-462; `v106-x10`, D-461; `v106-x08`, D-460; `v104-x11`, D-449; `v104-x10`, D-448; `v103-x09`, D-438; `v103-x07`, D-437; `v102-x08`, D-429; `v100-x06`, D-406; `v100-x05`, D-405; `v100-x03`, D-404; `v99-f08`, D-388; `v89-x07`, D-335). Deferred: 19 (`v104-x08`, D-446; `v104-x06`, D-445; `v103-x11`, D-439; `v103-x05`, D-436; `v103-x04`, D-435; `v102-x12`, D-431; `v102-x06`, D-427; `v102-x04`, D-426; `v101-x08`, D-417; `v99-f04`, D-385; `v99-x08`; `v99-x14`; `v109-f05`; `v110-f02`; `v111-f02`; `v111-x15`; `v112-x06`; `v112-x15`; `v86-x21`, D-265). Look first: Clap structs in `crates/codegen/xai-grok-pager-bin/src/main.rs`. `grok -p --resume` with another flag names that flag (`v86-x32`, D-266). Cursor worker already exists: `xai-grok-shell/src/agent/cursor_worker_config.rs` and the leader's `CursorWorkerStartArgs`. `grok usage` today prints session tokens. A plan-limit query that needs a background service not present in this tree is deferred, not invented. Bundled MinGit selects schannel in its system gitconfig when a child is given that git, and when the installer publishes the tree. A global or repo backend still wins. Windows was not run (`v83-x03`, D-239).
 
 ### W3 — Permissions, sandbox, and config
 
@@ -3128,7 +3132,7 @@ id | status | wave | kind | flag | covered | note
 - v106-x12 | already | W2 | Bug Fixes |  |  | **In Grok Build 2.0**, a request retries over HTTP/1.1 when a proxy does not negotiate HTTP/2, instead of failing with a protocol error.
 - v106-x13 | already | W2 | Bug Fixes |  |  | **In Grok Build 2.0**, long turns on third-party models compact before the context window fills, so the turn can continue.
 - v107-x09 | done | W2 | Bug Fixes |  |  | **In Grok Build 2.0**, restoring a session's code keeps a commit or branch you switched to while the session was idle.
-- v107-x12 | pending | W2 | Bug Fixes |  |  | **In Grok Build 2.0**, resuming a session by title finds it under the new name right after you rename it.
+- v107-x12 | already | W2 | Bug Fixes |  |  | **In Grok Build 2.0**, resuming a session by title finds it under the new name right after you rename it.
 - v107-x13 | pending | W2 | Bug Fixes |  |  | **In Grok Build 2.0**, a session started in Grok restores its last saved commit when you load it with code restore.
 - v108-x10 | pending | W2 | Bug Fixes |  |  | **In Grok Build 2.0**, a forked session restores code from the source session's saved commit right away.
 - v108-x11 | pending | W2 | Bug Fixes |  |  | **In Grok Build 2.0**, code restore follows a commit or branch you switched to during a turn.
