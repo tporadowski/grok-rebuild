@@ -1,5 +1,13 @@
 # Changelog
 
+# 1.0.105 — 2026-12-05
+
+## Bug Fixes
+
+- **Clicking** beside text on the question card or dashboard peek no longer copies stray characters.
+- **Long session loads** no longer drop earlier turns after 30 seconds.
+
+
 # 1.0.104 — 2026-12-04
 
 ## Features
