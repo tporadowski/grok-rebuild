@@ -38,6 +38,10 @@ pub struct MarketplaceRelativePath(String);
 
 impl MarketplaceRelativePath {
     pub fn parse(input: &str) -> Result<Self, MarketplacePathError> {
+        // `.` and `./` name the marketplace root, so the install is the whole repository.
+        if input == "." || input == "./" {
+            return Ok(Self(".".to_string()));
+        }
         let stripped = input.strip_prefix("./").unwrap_or(input);
         if stripped.is_empty() {
             return Err(MarketplacePathError::Empty);
@@ -224,6 +228,20 @@ mod tests {
             MarketplaceRelativePath::parse("").unwrap_err(),
             MarketplacePathError::Empty
         );
+    }
+
+    #[test]
+    fn marketplace_root_path_is_the_repository() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("marker.txt"), "root").unwrap();
+        let root = dunce::canonicalize(dir.path()).unwrap();
+        for input in [".", "./"] {
+            let path = MarketplaceRelativePath::parse(input).unwrap();
+            assert_eq!(path.as_str(), ".");
+            let joined = path.join_under(dir.path()).unwrap();
+            assert_eq!(dunce::canonicalize(&joined).unwrap(), root);
+        }
+        assert!(MarketplaceRelativePath::parse("./.").is_err());
     }
 
     #[test]
