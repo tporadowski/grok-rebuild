@@ -105,6 +105,8 @@ pub(crate) enum ExtEvent {
         objective: String,
     },
     MonitorEvent,
+    /// Linux sandbox blocked the browser. `notice` is the sign-in sentence plus the URL.
+    McpSignInLink { notice: String },
     Lifecycle(Lifecycle),
     Stream(Box<StreamEvent>),
 }
@@ -121,6 +123,7 @@ pub(crate) fn handle_ext_notification(
         "x.ai/task_backgrounded" => decode_task_backgrounded(method, params),
         "x.ai/task_completed" => decode_task_completed(method, params),
         "x.ai/monitor_event" => ExtEvent::MonitorEvent,
+        "x.ai/mcp/sign_in_link" => decode_mcp_sign_in_link(params),
         "x.ai/leader/version_mismatch" => {
             match crate::acp::version_mismatch_banner(params) {
                 Some(banner) => tracing::warn!(%banner, "x.ai/leader/version_mismatch"),
@@ -131,6 +134,23 @@ pub(crate) fn handle_ext_notification(
             ExtEvent::None
         }
         _ => ExtEvent::None,
+    }
+}
+
+fn decode_mcp_sign_in_link(params: &str) -> ExtEvent {
+    let Ok(payload) =
+        serde_json::from_str::<xai_grok_shell::extensions::mcp::McpSignInLinkPayload>(params)
+    else {
+        return ExtEvent::None;
+    };
+    if payload.url.is_empty() {
+        return ExtEvent::None;
+    }
+    ExtEvent::McpSignInLink {
+        notice: xai_grok_shell::extensions::mcp::mcp_sign_in_link_notice(
+            &payload.server,
+            &payload.url,
+        ),
     }
 }
 

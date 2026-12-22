@@ -2466,6 +2466,7 @@ fn track_background_lifecycle(
         }
         ExtEvent::GoalUpdated { .. }
         | ExtEvent::MonitorEvent
+        | ExtEvent::McpSignInLink { .. }
         | ExtEvent::None
         | ExtEvent::Lifecycle(_)
         | ExtEvent::Stream(_) => {}
@@ -2647,6 +2648,9 @@ fn handle_headless_acp_message(
             match event {
                 ExtEvent::Lifecycle(l) => emitter.on_lifecycle(l),
                 ExtEvent::Stream(event) => emitter.reduce_and_emit(*event),
+                ExtEvent::McpSignInLink { notice } => {
+                    eprint_line(&notice);
+                }
                 ExtEvent::GoalUpdated {
                     goal_id,
                     status,

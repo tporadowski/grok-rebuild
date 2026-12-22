@@ -468,6 +468,42 @@
         );
     }
 
+    #[test]
+    fn sign_in_link_is_shown_on_the_mcp_panel_and_in_scrollback() {
+        let mut app = make_app_with_agent("sess-1");
+        {
+            let agent = app.agents.get_mut(&AgentId(0)).unwrap();
+            agent.extensions_modal = Some(make_mcps_modal_with_servers(vec![]));
+            let modal = agent.extensions_modal.as_mut().unwrap();
+            modal.pending_action = Some("Authenticating\u{2026}".into());
+            modal.pending_entry_index = Some(0);
+        }
+        let notif = acp_fixtures::ext_notification(
+            "x.ai/mcp/sign_in_link",
+            &serde_json::json!({
+                "sessionId": "sess-1",
+                "server": "linear",
+                "url": "https://auth.example/mcp?state=1",
+            }),
+        );
+        assert!(handle_ext_notification(&notif, &mut app));
+        let agent = test_agent(&app, AgentId(0));
+        let notes: Vec<String> = (0..agent.scrollback.len())
+            .filter_map(|i| agent.scrollback.get(i))
+            .filter_map(|entry| entry.block.searchable_text())
+            .collect();
+        assert!(
+            notes.iter().any(|note| note.contains("https://auth.example/mcp?state=1")),
+            "scrollback must show the sign-in link: {notes:?}"
+        );
+        let modal = agent.extensions_modal.as_ref().expect("modal stays open");
+        assert!(modal.pending_action.is_none());
+        let wait = modal
+            .active_managed_connectors_wait()
+            .expect("sign-in panel");
+        assert_eq!(wait.url.as_ref(), "https://auth.example/mcp?state=1");
+    }
+
     /// `servers_updated` has NO `sessionId` on the wire.
     /// The handler must broadcast to every agent with an open modal, NOT fall through to `active_view`.
     #[test]

@@ -62,7 +62,8 @@ use interactions::{handle_exit_plan_mode, handle_mcp_elicit};
 use mcp::*;
 use mcp::{
     handle_mcp_elicit_complete, handle_mcp_init_progress, handle_mcp_server_status,
-    handle_mcp_servers_updated, handle_mcp_tools_changed, push_server_status_enabled,
+    handle_mcp_servers_updated, handle_mcp_sign_in_link, handle_mcp_tools_changed,
+    push_server_status_enabled,
 };
 pub(crate) use permissions::drop_auto_recap_omitting_goal_steer;
 #[cfg(test)]
@@ -698,6 +699,7 @@ fn handle_ext_notification(notif: &acp::ExtNotification, app: &mut AppView) -> b
         "x.ai/mcp/server_status" if push_server_status_enabled() => {
             handle_mcp_server_status(notif, app)
         }
+        "x.ai/mcp/sign_in_link" => handle_mcp_sign_in_link(notif, app),
         "x.ai/mcp/elicit_complete" => handle_mcp_elicit_complete(notif, app),
         "x.ai/mcp/servers_updated" => handle_mcp_servers_updated(notif, app),
         _ => false,

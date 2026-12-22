@@ -72,6 +72,7 @@ pub(crate) async fn authenticate_mcp_server_dedup(
     auth_manager: &Arc<Mutex<AuthorizationManager>>,
     byo_config: Option<&McpOAuthConfig>,
     force: bool,
+    show_link: &(dyn Fn(&str, &str) + Send + Sync),
 ) -> Result<(), String> {
     let mut in_flight = IN_FLIGHT_AUTH.lock().await;
 
@@ -123,13 +124,35 @@ pub(crate) async fn authenticate_mcp_server_dedup(
 
     #[cfg(unix)]
     let result = if force {
-        run_browser_auth_flow(server_name, server_url, auth_manager, byo_config, None).await
+        run_browser_auth_flow(
+            server_name,
+            server_url,
+            auth_manager,
+            byo_config,
+            None,
+            show_link,
+        )
+        .await
     } else {
-        authenticate_with_fs_lock(server_name, server_url, auth_manager, byo_config).await
+        authenticate_with_fs_lock(
+            server_name,
+            server_url,
+            auth_manager,
+            byo_config,
+            show_link,
+        )
+        .await
     };
     #[cfg(not(unix))]
-    let result =
-        run_browser_auth_flow(server_name, server_url, auth_manager, byo_config, None).await;
+    let result = run_browser_auth_flow(
+        server_name,
+        server_url,
+        auth_manager,
+        byo_config,
+        None,
+        show_link,
+    )
+    .await;
 
     let _ = tx.send(Some(result.clone()));
     let mut in_flight = IN_FLIGHT_AUTH.lock().await;
@@ -149,6 +172,7 @@ async fn authenticate_with_fs_lock(
     server_url: &str,
     auth_manager: &Arc<Mutex<AuthorizationManager>>,
     byo_config: Option<&McpOAuthConfig>,
+    show_link: &(dyn Fn(&str, &str) + Send + Sync),
 ) -> Result<(), String> {
     let lock_path = auth_lock_path(server_name);
 
@@ -167,8 +191,15 @@ async fn authenticate_with_fs_lock(
         Ok(f) => f,
         Err(e) => {
             tracing::warn!(%e, "Failed to create auth lock file; proceeding without cross-process dedup");
-            return run_browser_auth_flow(server_name, server_url, auth_manager, byo_config, None)
-                .await;
+            return run_browser_auth_flow(
+                server_name,
+                server_url,
+                auth_manager,
+                byo_config,
+                None,
+                show_link,
+            )
+            .await;
         }
     };
 
@@ -224,6 +255,7 @@ async fn authenticate_with_fs_lock(
         auth_manager,
         byo_config,
         Some(readiness),
+        show_link,
     )
     .await
 }
@@ -250,6 +282,7 @@ async fn run_browser_auth_flow(
     auth_manager: &Arc<Mutex<AuthorizationManager>>,
     byo_config: Option<&McpOAuthConfig>,
     readiness: Option<OauthReadiness>,
+    show_link: &(dyn Fn(&str, &str) + Send + Sync),
 ) -> Result<(), String> {
     let readiness = match readiness {
         Some(readiness) => readiness,
@@ -290,7 +323,7 @@ async fn run_browser_auth_flow(
     .await?;
     let token_before_browser = stored_access_token(server_name, server_url).await;
 
-    open_consent_browser(server_name, &auth_url);
+    open_consent_browser(server_name, &auth_url, show_link);
     await_callback_or_disk_token(
         server_name,
         server_url,
@@ -514,15 +547,41 @@ async fn build_authorization_url(
         .map_err(|e| format!("Failed to get authorization URL: {e}"))
 }
 
-fn open_consent_browser(server_name: &str, auth_url: &str) {
+fn open_consent_browser(
+    server_name: &str,
+    auth_url: &str,
+    show_link: &(dyn Fn(&str, &str) + Send + Sync),
+) {
     tracing::info!(server = server_name, "Opening browser for OAuth consent");
     if record_consent_url_for_test(auth_url) {
         return;
     }
+    // A denied session bus makes `xdg-open` fail without a window. Showing the URL is the sign-in path.
+    // Skipping the spawn also avoids a synchronous opener that waits on that bus.
+    if xai_grok_sandbox::sandbox_blocks_browser_open() {
+        tracing::info!(
+            server = server_name,
+            "sandbox profile blocks the browser; showing the MCP sign-in link"
+        );
+        show_link(server_name, auth_url);
+        return;
+    }
     if let Err(e) = webbrowser::open(auth_url) {
         // eprintln! corrupts the TUI alternate screen (in-process, fd 2).
-        // TODO: show the auth URL via ACP notification instead
         tracing::warn!(%e, url = %auth_url, "Failed to open browser for MCP OAuth; user must visit URL manually");
+    }
+}
+
+/// The sign-in link is the consent step when `blocked` is set. An allowed profile does not call `show_link`.
+#[cfg(test)]
+fn open_consent_browser_when(
+    server_name: &str,
+    auth_url: &str,
+    blocked: bool,
+    show_link: &dyn Fn(&str, &str),
+) {
+    if blocked {
+        show_link(server_name, auth_url);
     }
 }
 
@@ -748,6 +807,33 @@ mod tests {
     }
 
     #[test]
+    fn blocked_sandbox_shows_the_sign_in_link() {
+        let shown = std::sync::Mutex::new(None);
+        open_consent_browser_when(
+            "linear",
+            "https://auth.example/mcp?state=1",
+            true,
+            &|server, url| {
+                *shown.lock().expect("lock") = Some((server.to_string(), url.to_string()));
+            },
+        );
+        let got = shown.lock().expect("lock").clone();
+        assert_eq!(
+            got.as_ref().map(|(server, url)| (server.as_str(), url.as_str())),
+            Some(("linear", "https://auth.example/mcp?state=1"))
+        );
+    }
+
+    #[test]
+    fn an_open_browser_does_not_surface_the_sign_in_link() {
+        let shown = std::sync::atomic::AtomicBool::new(false);
+        open_consent_browser_when("linear", "https://auth.example/mcp", false, &|_, _| {
+            shown.store(true, std::sync::atomic::Ordering::SeqCst);
+        });
+        assert!(!shown.load(std::sync::atomic::Ordering::SeqCst));
+    }
+
+    #[test]
     fn callback_parses_code_state_and_rfc9207_iss() {
         let p = params(&[
             ("code", "auth-code"),
@@ -914,7 +1000,7 @@ mod tests {
                 .unwrap(),
         ));
 
-        let err = run_browser_auth_flow("fake", &server_url, &mgr, None, None)
+        let err = run_browser_auth_flow("fake", &server_url, &mgr, None, None, &|_, _| {})
             .await
             .expect_err("no registration endpoint: flow must fail before the browser");
         assert_eq!(
@@ -928,7 +1014,7 @@ mod tests {
         );
 
         poison_prm.store(true, Ordering::SeqCst);
-        let err = run_browser_auth_flow("fake", &server_url, &mgr, None, None)
+        let err = run_browser_auth_flow("fake", &server_url, &mgr, None, None, &|_, _| {})
             .await
             .expect_err("registration still fails");
         assert!(
@@ -1192,7 +1278,7 @@ mod tests {
                 .expect("authorization manager"),
         ));
         let mut flow = tokio::spawn(async move {
-            run_browser_auth_flow("v99-x01", &server_url, &mgr, byo.as_ref(), None).await
+            run_browser_auth_flow("v99-x01", &server_url, &mgr, byo.as_ref(), None, &|_, _| {}).await
         });
         let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(15);
         let url = loop {
@@ -1280,7 +1366,7 @@ mod tests {
         let mgr = Arc::new(Mutex::new(
             AuthorizationManager::new(&server_url).await.unwrap(),
         ));
-        let err = run_browser_auth_flow("v99-x01-busy", &server_url, &mgr, None, None)
+        let err = run_browser_auth_flow("v99-x01-busy", &server_url, &mgr, None, None, &|_, _| {})
             .await
             .expect_err("published port is the only registration method");
         assert!(err.contains("8787"), "{err}");

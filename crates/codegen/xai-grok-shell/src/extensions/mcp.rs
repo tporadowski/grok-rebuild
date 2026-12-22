@@ -257,7 +257,8 @@ pub struct McpToolsChanged {
 // The canonical definitions stay in [`crate::session::mcp_dispatcher`]: their primary consumer is the dispatcher loop and its unit tests
 // This import from `session` into `extensions` inverts the typical `extensions` to `session` flow Moving the types here would require either making the dispatcher import from `extensions` (the same inversion) or duplicating the schema Leaving the re-export here keeps the single import point without duplicating definitions
 pub use crate::session::mcp_dispatcher::{
-    McpServerStatus, McpServerStatusPayload, McpServerStatusReason, SERVER_STATUS_METHOD,
+    McpServerStatus, McpServerStatusPayload, McpServerStatusReason, McpSignInLinkPayload,
+    SERVER_STATUS_METHOD, SIGN_IN_LINK_METHOD, mcp_sign_in_link_notice,
 };
 
 #[derive(Debug, Deserialize)]

@@ -473,6 +473,7 @@ pub(super) fn handle_mcp_auth_trigger_done(
     if let Some(ref mut modal) = agent.extensions_modal {
         modal.pending_action = None;
         modal.pending_entry_index = None;
+        modal.clear_managed_connectors_wait();
         match result {
             Ok(crate::app::actions::McpAuthTriggerOutcome::Authenticated) => {}
             Ok(crate::app::actions::McpAuthTriggerOutcome::SetupRequired(setup)) => {

@@ -54,8 +54,13 @@ pub enum ManagedConnectorsWaitOutcome {
 
 impl ManagedConnectorsWaitState {
     pub fn new(team_id: Option<&str>) -> Self {
+        Self::for_url(managed_connectors_url(team_id))
+    }
+
+    /// A per-server OAuth URL, shown when the sandbox profile cannot open a browser.
+    pub fn for_url(url: impl Into<Arc<str>>) -> Self {
         Self {
-            url: managed_connectors_url(team_id).into(),
+            url: url.into(),
             copy_hovered: false,
             copy_rect: None,
             url_rects: Vec::new(),

@@ -3101,6 +3101,8 @@ pub enum McpClientEvent {
     /// Per-server `(server, ConfigRemoved)` fan-out variant.
     /// The dispatched analogue of [`Self::ConfigAdded`] for the removed set of a [`Self::ConfigDiff`].
     ConfigRemoved { server: McpServerName },
+    /// The sandbox profile cannot open a browser. The session shows `url` so the user can sign in.
+    SignInLink { server: McpServerName, url: String },
 }
 
 /// Discriminant for [`McpClientEvent`], used as the second half of the coalescing key `(server, kind)`.
@@ -3116,6 +3118,7 @@ pub enum McpClientEventKind {
     Ready,
     ConfigAdded,
     ConfigRemoved,
+    SignInLink,
 }
 
 impl McpClientEvent {
@@ -3131,7 +3134,8 @@ impl McpClientEvent {
             | Self::ElicitationComplete { server, .. }
             | Self::Ready { server }
             | Self::ConfigAdded { server }
-            | Self::ConfigRemoved { server } => Some(server.as_str()),
+            | Self::ConfigRemoved { server }
+            | Self::SignInLink { server, .. } => Some(server.as_str()),
             Self::ConfigDiff { .. } => None,
         }
     }
@@ -3559,12 +3563,28 @@ impl McpClient {
                 server = self.server_name.as_str(),
                 "Falling back to browser auth"
             );
+            let link_tx = self.event_tx_clone();
+            let show_link = move |server: &str, url: &str| {
+                let Some(tx) = link_tx.as_ref() else {
+                    tracing::warn!(
+                        server,
+                        url,
+                        "sandbox blocked the browser and no session is listening for the MCP sign-in link"
+                    );
+                    return;
+                };
+                let _ = tx.send(McpClientEvent::SignInLink {
+                    server: server.to_string(),
+                    url: url.to_string(),
+                });
+            };
             if let Err(e) = crate::oauth::authenticate_mcp_server_dedup(
                 &self.server_name,
                 &config.url,
                 auth_mgr,
                 self.byo_oauth_config.as_ref(),
                 force,
+                &show_link,
             )
             .await
             {

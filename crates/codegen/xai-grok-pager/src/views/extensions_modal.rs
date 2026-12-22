@@ -2228,6 +2228,18 @@ impl ExtensionsModalState {
             && self.pending_action.is_none()
     }
 
+    /// Replace the MCP list with the OAuth URL the sandbox could not open.
+    pub fn begin_sign_in_link_wait(&mut self, url: &str) {
+        if self.active_tab != ExtensionsTab::McpServers {
+            self.switch_tab(ExtensionsTab::McpServers);
+        }
+        self.pending_action = None;
+        self.pending_entry_index = None;
+        self.modal_message = None;
+        self.managed_connectors_wait =
+            Some(crate::views::managed_connectors_wait::ManagedConnectorsWaitState::for_url(url));
+    }
+
     /// Reopening the URL while the overlay is already up keeps its state (the copied badge stays).
     pub fn begin_managed_connectors_wait(&mut self) {
         let team_id = self.session_team_id.as_deref();

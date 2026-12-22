@@ -148,6 +148,40 @@ pub fn requested_profile_blocks_user_config_write() -> bool {
     };
     profile_blocks_write(name, workspace, &paths::grok_home().join("config.toml"))
 }
+/// On Linux, `xdg-open` and `gio` open a browser through the session bus.
+/// Confining profiles other than devbox deny that bus, so the opener cannot start.
+/// `off` is not applied. A custom profile that `extends = "devbox"` keeps the bus.
+pub fn profile_blocks_browser_open(name: &str, extends_devbox: bool) -> bool {
+    if !cfg!(target_os = "linux") {
+        return false;
+    }
+    match name {
+        "off" | "none" | "devbox" => false,
+        _ if extends_devbox => false,
+        _ => true,
+    }
+}
+/// The applied sandbox profile denies the session bus a Linux browser opener needs.
+/// No applied profile does not block the opener.
+pub fn sandbox_blocks_browser_open() -> bool {
+    let Some(name) = profile_name() else {
+        return false;
+    };
+    profile_blocks_browser_open(name, applied_profile_extends_devbox(name))
+}
+fn applied_profile_extends_devbox(name: &str) -> bool {
+    if name == "devbox" {
+        return true;
+    }
+    let Some(workspace) = confinement_root() else {
+        return false;
+    };
+    profiles::load_sandbox_config(workspace)
+        .profiles
+        .get(name)
+        .and_then(|profile| profile.extends.as_deref())
+        == Some("devbox")
+}
 /// Directories named with `--add-dir`. Register these before the sandbox is applied.
 ///
 /// Profiles that can write the workspace treat them as further write roots. The read-only profile does not.
@@ -963,6 +997,28 @@ mod tests {
         assert!(super::profile_confines("read-only"));
         assert!(super::profile_confines("readonly"));
         assert!(super::profile_confines("my-custom-profile"));
+    }
+    #[test]
+    fn browser_open_is_blocked_when_linux_denies_the_session_bus() {
+        let linux = cfg!(target_os = "linux");
+        assert_eq!(
+            super::profile_blocks_browser_open("workspace", false),
+            linux
+        );
+        assert_eq!(super::profile_blocks_browser_open("strict", false), linux);
+        assert_eq!(
+            super::profile_blocks_browser_open("read-only", false),
+            linux
+        );
+        assert_eq!(
+            super::profile_blocks_browser_open("minimal", false),
+            linux
+        );
+        assert!(!super::profile_blocks_browser_open("off", false));
+        assert!(!super::profile_blocks_browser_open("none", false));
+        assert!(!super::profile_blocks_browser_open("devbox", false));
+        assert!(!super::profile_blocks_browser_open("cargo", true));
+        assert!(!super::sandbox_blocks_browser_open());
     }
     #[test]
     fn known_launch_guard_keys_on_config_not_apply_state() {

@@ -190,6 +190,29 @@ pub(super) fn handle_mcp_server_status(notif: &acp::ExtNotification, app: &mut A
     mutated && is_active
 }
 
+/// The shell could not open a browser for this server. Paint the URL on the MCP sign-in panel
+/// and keep a copy in scrollback for after the panel closes.
+pub(super) fn handle_mcp_sign_in_link(notif: &acp::ExtNotification, app: &mut AppView) -> bool {
+    use xai_grok_shell::extensions::mcp::{McpSignInLinkPayload, mcp_sign_in_link_notice};
+
+    let Ok(payload) = serde_json::from_str::<McpSignInLinkPayload>(notif.params.get()) else {
+        return false;
+    };
+    if payload.url.is_empty() {
+        return false;
+    }
+    let Some((is_active, agent)) = mcp_target_agent(app, Some(payload.session_id.as_str())) else {
+        return false;
+    };
+    agent.scrollback.push_block(crate::scrollback::block::RenderBlock::system(
+        mcp_sign_in_link_notice(&payload.server, &payload.url),
+    ));
+    if let Some(modal) = agent.extensions_modal.as_mut() {
+        modal.begin_sign_in_link_wait(&payload.url);
+    }
+    is_active
+}
+
 /// Handle `x.ai/mcp/elicit_complete`: dismiss the matched agent's URL-mode elicitation card that is still waiting on this `elicitation_id`.
 pub(super) fn handle_mcp_elicit_complete(notif: &acp::ExtNotification, app: &mut AppView) -> bool {
     let Ok(payload) = serde_json::from_str::<

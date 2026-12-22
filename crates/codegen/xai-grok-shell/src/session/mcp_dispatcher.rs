@@ -42,6 +42,23 @@ pub(crate) const COALESCE_WINDOW: Duration = Duration::from_millis(50);
 /// Method name for the ACP push.
 pub const SERVER_STATUS_METHOD: &str = "x.ai/mcp/server_status";
 
+/// The session shows this when the sandbox profile cannot open a browser for MCP sign-in.
+pub const SIGN_IN_LINK_METHOD: &str = "x.ai/mcp/sign_in_link";
+
+/// The sentence that carries the sign-in URL. The URL is on its own line so a selection can copy it.
+pub fn mcp_sign_in_link_notice(server: &str, url: &str) -> String {
+    format!("Open this URL to sign in to {server}:\n{url}")
+}
+
+/// JSON payload for [`SIGN_IN_LINK_METHOD`].
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct McpSignInLinkPayload {
+    pub session_id: String,
+    pub server: String,
+    pub url: String,
+}
+
 /// JSON payload pushed over ACP. Fields written in camelCase per ACP convention.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -159,6 +176,7 @@ pub(crate) struct CoalescedWindow {
     /// All `TransportClosed` client identities per server seen in the window.
     pub closed: HashMap<McpServerName, HashSet<u64>>,
     pub completes: Vec<(McpServerName, String)>,
+    pub sign_in_links: Vec<(McpServerName, String)>,
 }
 
 /// Coalesce the buffered events for one window flush.
@@ -209,6 +227,9 @@ fn insert_event(win: &mut CoalescedWindow, ev: McpClientEvent) {
         } => {
             win.completes.push((server, elicitation_id));
         }
+        McpClientEvent::SignInLink { server, url } => {
+            win.sign_in_links.push((server, url));
+        }
         ev => {
             if let McpClientEvent::TransportClosed { server, client_id } = &ev {
                 win.closed
@@ -236,6 +257,7 @@ fn kind_of(ev: &McpClientEvent) -> McpClientEventKind {
         McpClientEvent::Ready { .. } => McpClientEventKind::Ready,
         McpClientEvent::ConfigAdded { .. } => McpClientEventKind::ConfigAdded,
         McpClientEvent::ConfigRemoved { .. } => McpClientEventKind::ConfigRemoved,
+        McpClientEvent::SignInLink { .. } => McpClientEventKind::SignInLink,
         McpClientEvent::ConfigDiff { .. } => {
             unreachable!(
                 "ConfigDiff is fanned out into ConfigAdded/ConfigRemoved by insert_event before kind_of is called"
@@ -278,6 +300,9 @@ pub(crate) fn build_payload(
         ),
         (McpClientEventKind::ElicitationComplete, _) => {
             unreachable!("ElicitationComplete is diverted into win.completes by insert_event")
+        }
+        (McpClientEventKind::SignInLink, _) => {
+            unreachable!("SignInLink is diverted into win.sign_in_links by insert_event")
         }
         (McpClientEventKind::ResourcesChanged, _) => (
             McpServerStatus::Ready,
@@ -352,6 +377,35 @@ pub(crate) fn flush_window(
         };
         gateway
             .forward_fire_and_forget(acp::ExtNotification::new(SERVER_STATUS_METHOD, raw.into()));
+    }
+}
+
+fn flush_sign_in_links(
+    session_id: &str,
+    links: Vec<(McpServerName, String)>,
+    gateway: &xai_acp_lib::AcpAgentGatewaySender,
+) {
+    for (server, url) in links {
+        let payload = McpSignInLinkPayload {
+            session_id: session_id.to_string(),
+            server: server.clone(),
+            url,
+        };
+        match serde_json::value::to_raw_value(&payload) {
+            Ok(raw) => {
+                gateway.forward_fire_and_forget(acp::ExtNotification::new(
+                    SIGN_IN_LINK_METHOD,
+                    raw.into(),
+                ));
+            }
+            Err(e) => {
+                tracing::warn!(
+                    server = %server,
+                    error = %e,
+                    "failed to serialize mcp/sign_in_link"
+                );
+            }
+        }
     }
 }
 
@@ -508,8 +562,10 @@ pub(crate) async fn run_dispatcher(
             break;
         };
         let completes = std::mem::take(&mut win.completes);
+        let sign_in_links = std::mem::take(&mut win.sign_in_links);
         // Completes are independent fire-and-forget notifications, so they flush here regardless of whether any status entries survive below
         flush_elicitation_completes(&session_id, completes, &gateway);
+        flush_sign_in_links(&session_id, sign_in_links, &gateway);
         if win.buf.is_empty() {
             continue;
         }
@@ -677,6 +733,35 @@ mod tests {
                 ("github".to_string(), "a".to_string()),
                 ("github".to_string(), "b".to_string()),
             ]
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn sign_in_links_accumulate_in_window() {
+        let (tx, mut rx) = unbounded_channel::<McpClientEvent>();
+        tx.send(McpClientEvent::SignInLink {
+            server: "linear".to_string(),
+            url: "https://auth.example/linear".to_string(),
+        })
+        .unwrap();
+        drop(tx);
+
+        let win = collect_window(&mut rx, COALESCE_WINDOW)
+            .await
+            .expect("events arrived");
+        assert!(win.buf.is_empty());
+        assert_eq!(
+            win.sign_in_links,
+            vec![("linear".to_string(), "https://auth.example/linear".to_string())]
+        );
+    }
+
+    #[test]
+    fn sign_in_link_notice_puts_the_url_on_its_own_line() {
+        let notice = mcp_sign_in_link_notice("linear", "https://auth.example/mcp");
+        assert_eq!(
+            notice,
+            "Open this URL to sign in to linear:\nhttps://auth.example/mcp"
         );
     }
 
