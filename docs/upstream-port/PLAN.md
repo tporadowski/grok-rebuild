@@ -56,6 +56,10 @@ Never decompile the official `grok` binary and never paste recovered pseudocode 
 
 Append new entries as `D-019`, `D-020`, and so on. Do not renumber.
 
+### D-512 — A symlinked company certificate is on the strict and minimal read list
+
+`v109-x09`. `ca_paths_for_spelling` (`crates/codegen/xai-grok-sandbox/src/profiles.rs`) keeps the env path and, when a symlink is on that path, adds `canonicalize` of the file. Strict and a profile named `minimal` already read those paths (`v108-x22`, D-488). The next pending row is `v109-x13`.
+
 ### D-511 — Screen-mode fallback restart keeps the active sandbox profile
 
 `v109-x07`. The exec fallback (`build_screen_mode_relaunch_args_with_profile` in `crates/codegen/xai-grok-pager/src/app/screen_mode_relaunch.rs`) replaces a stale `--sandbox` with `configured_profile_name()` and the failed-exec hint includes that same flag. macOS was not run; the Linux unit test covers the argv. The next pending row is `v109-x09`.
@@ -2312,7 +2316,7 @@ Refresh these numbers at the end of a session.
 |---|---|---:|---:|---:|---:|---:|
 | W1 | Breaking changes | 0 | 0 | 6 | 0 | 2 |
 | W2 | CLI surface | 13 | 0 | 55 | 17 | 21 |
-| W3 | Permissions, sandbox, and config | 22 | 0 | 43 | 14 | 13 |
+| W3 | Permissions, sandbox, and config | 21 | 0 | 44 | 14 | 13 |
 | W6 | Memory | 0 | 0 | 6 | 1 | 0 |
 | W4 | Hooks | 4 | 0 | 31 | 10 | 3 |
 | W5 | Workflows and goals | 0 | 0 | 38 | 7 | 0 |
@@ -2328,9 +2332,9 @@ Refresh these numbers at the end of a session.
 | W15 | Performance | 5 | 0 | 25 | 7 | 5 |
 | W16 | Fork regression | 0 | 0 | 9 | 0 | 0 |
 
-Catalog rows: 1287. Pending: 109. Skipped: 10. Done: 902. Already: 150. Deferred: 116.
+Catalog rows: 1287. Pending: 108. Skipped: 10. Done: 903. Already: 150. Deferred: 116.
 
-**Next:** `v109-x09`.
+**Next:** `v109-x13`.
 
 ## Waves
 
@@ -2344,7 +2348,7 @@ Pending: 13. Done: 55 (`v109-x23`; `v109-x20`, D-508; `v109-x14`, D-507; `v109-x
 
 ### W3 — Permissions, sandbox, and config
 
-Pending: 22. Done: 43 (`v109-x07`, D-511; `v109-x06`; `v109-x03`, D-510; `v109-x01`; `v108-x25`, D-489; `v108-x22`, D-488; `v108-x03`, D-487; `v108-x02`, D-486; `v106-x04`; `v95-x04`; `v95-x03`; `v95-x02`; `v95-x01`; `v94-x06`; `v94-x05`; `v92-x01`; `v90-x17`; `v90-x16`; `v90-x09`; `v90-x06`; `v89-x10`; `v89-x02`; `v88-x12`, `v88-x19`, `v88-x30`, `v88-x35`, `v88-x55`, `v88-x56`). Already: 14 (`v99-x02`, D-389; `v94-f02`, D-357). Deferred: 13 (`v99-x10`; `v112-x03`; `v112-x08`; `v112-x12`; `v94-x01`, D-357; D-026, D-224, D-245). A bottom click on a question scrollbar, with the freeform row showing, stops on the last option. The click uses the same options-only total as the painted bar (`bottom_scrollbar_click_keeps_the_last_option_when_freeform_is_shown`). Look first: `xai-grok-permission-rules`, `xai-grok-workspace/src/permission`, and config types under `xai-grok-config` / `xai-grok-config-types`. Auto-review is the name this tree already uses for auto mode. Rejecting or cancelling a permission prompt leaves queued follow-ups in the queue for the next turn (`v84-x08`).
+Pending: 21. Done: 44 (`v109-x09`, D-512; `v109-x07`, D-511; `v109-x06`; `v109-x03`, D-510; `v109-x01`; `v108-x25`, D-489; `v108-x22`, D-488; `v108-x03`, D-487; `v108-x02`, D-486; `v106-x04`; `v95-x04`; `v95-x03`; `v95-x02`; `v95-x01`; `v94-x06`; `v94-x05`; `v92-x01`; `v90-x17`; `v90-x16`; `v90-x09`; `v90-x06`; `v89-x10`; `v89-x02`; `v88-x12`, `v88-x19`, `v88-x30`, `v88-x35`, `v88-x55`, `v88-x56`). Already: 14 (`v99-x02`, D-389; `v94-f02`, D-357). Deferred: 13 (`v99-x10`; `v112-x03`; `v112-x08`; `v112-x12`; `v94-x01`, D-357; D-026, D-224, D-245). A bottom click on a question scrollbar, with the freeform row showing, stops on the last option. The click uses the same options-only total as the painted bar (`bottom_scrollbar_click_keeps_the_last_option_when_freeform_is_shown`). Look first: `xai-grok-permission-rules`, `xai-grok-workspace/src/permission`, and config types under `xai-grok-config` / `xai-grok-config-types`. Auto-review is the name this tree already uses for auto mode. Rejecting or cancelling a permission prompt leaves queued follow-ups in the queue for the next turn (`v84-x08`).
 
 ### W6 — Memory
 
@@ -3207,7 +3211,7 @@ id | status | wave | kind | flag | covered | note
 - v109-x03 | done | W3 | Bug Fixes |  |  | **Commands** keep running after an in-place upgrade replaces the Grok executable, including under a sandbox profile.
 - v109-x06 | done | W3 | Bug Fixes |  |  | **Folder-trust errors** say when the sandbox profile blocked saving the answer, and suggest `grok --trust` or `--sandbox off`.
 - v109-x07 | done | W3 | Bug Fixes |  |  | **Screen mode switches** on macOS keep the active sandbox profile across the fallback restart.
-- v109-x09 | pending | W3 | Bug Fixes |  |  | **Company certificates** behind symlinks are readable under the strict and minimal sandbox profiles.
+- v109-x09 | done | W3 | Bug Fixes |  |  | **Company certificates** behind symlinks are readable under the strict and minimal sandbox profiles.
 - v109-x13 | pending | W3 | Bug Fixes |  |  | **Subfolders** of a trusted folder whose `.git` is a file are trusted under the strict sandbox profile.
 - v110-x01 | pending | W3 | Bug Fixes |  |  | Strict, read-only, and minimal sandbox profiles start when a container socket is a symlink to another runtime socket.
 - v110-x02 | pending | W3 | Bug Fixes |  |  | Git commits inside submodules work under the workspace sandbox profile.

@@ -204,13 +204,44 @@ fn custom_ca_certificate_paths_from(vars: impl IntoIterator<Item = String>) -> V
         if value.is_empty() {
             continue;
         }
-        let path = PathBuf::from(value);
-        if paths.iter().any(|existing| existing == &path) {
-            continue;
+        for path in ca_paths_for_spelling(&PathBuf::from(value)) {
+            if paths.iter().any(|existing| existing == &path) {
+                continue;
+            }
+            paths.push(path);
         }
-        paths.push(path);
     }
     paths
+}
+
+/// The env spelling, plus the canonical file when a symlink sits on that path.
+/// Strict and minimal grant the spelling they were given. Seatbelt matches that
+/// spelling before it follows the link, and the opened file is the target.
+fn ca_paths_for_spelling(path: &Path) -> Vec<PathBuf> {
+    let mut out = vec![path.to_path_buf()];
+    if !path_contains_symlink(path) {
+        return out;
+    }
+    if let Ok(resolved) = std::fs::canonicalize(path)
+        && resolved != path
+    {
+        out.push(resolved);
+    }
+    out
+}
+
+fn path_contains_symlink(path: &Path) -> bool {
+    let mut current = path.to_path_buf();
+    loop {
+        if std::fs::symlink_metadata(&current)
+            .is_ok_and(|meta| meta.file_type().is_symlink())
+        {
+            return true;
+        }
+        if !current.pop() {
+            return false;
+        }
+    }
 }
 
 /// Hook directories at `git_root` when `cwd` is a subfolder of that repository.
@@ -1423,6 +1454,53 @@ mod tests {
                 PathBuf::from("/opt/ws-fixture/node.pem"),
             ]
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlinked_company_certificate_is_listed_with_its_target() {
+        let dir = std::env::temp_dir().join(format!("grok-ca-symlink-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let real = dir.join("company.pem");
+        std::fs::write(&real, b"cert").unwrap();
+        let link = dir.join("bundle.pem");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let paths = custom_ca_certificate_paths_from([link.display().to_string()]);
+        let resolved = std::fs::canonicalize(&real).unwrap();
+        assert!(paths.iter().any(|path| path == &link), "{paths:?}");
+        assert!(paths.iter().any(|path| path == &resolved), "{paths:?}");
+        if !skip_if_host_hook_write_deny_unresolvable() {
+            let _lock = CA_ENV.lock().unwrap_or_else(|poison| poison.into_inner());
+            let _env = CaEnv::set("SSL_CERT_FILE", &link.display().to_string());
+            let strict = ProfileName::Strict
+                .resolve_profile(&dir, &SandboxConfig::default())
+                .expect("strict resolves");
+            assert!(
+                strict.read_only.iter().any(|path| path == &link),
+                "strict must list the symlink: {:?}",
+                strict.read_only
+            );
+            assert!(
+                strict.read_only.iter().any(|path| path == &resolved),
+                "strict must list the certificate behind the symlink: {:?}",
+                strict.read_only
+            );
+        }
+
+        let via_parent = dir.join("linked");
+        std::os::unix::fs::symlink(&dir, &via_parent).unwrap();
+        let nested = via_parent.join("company.pem");
+        let nested_paths = custom_ca_certificate_paths_from([nested.display().to_string()]);
+        assert!(
+            nested_paths.iter().any(|path| path == &nested),
+            "{nested_paths:?}"
+        );
+        assert!(
+            nested_paths.iter().any(|path| path == &resolved),
+            "{nested_paths:?}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
