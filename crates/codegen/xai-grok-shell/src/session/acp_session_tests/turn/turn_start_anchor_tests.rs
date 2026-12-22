@@ -143,6 +143,70 @@ fn chat_session_history_includes_typed_info_commands() {
 }
 
 #[test]
+fn chat_context_during_a_running_goal_lands_in_the_session_log() {
+    block_on_session(|| {
+        current_thread_local(async {
+            let (gateway_tx, _gateway_rx) =
+                mpsc::unbounded_channel::<xai_acp_lib::AcpClientMessage>();
+            let (persistence_tx, mut persistence_rx) = mpsc::unbounded_channel::<PersistenceMsg>();
+            let mut actor =
+                create_test_actor(0, 256_000, 85, gateway_tx, persistence_tx).await;
+            actor.is_chat_kind = true;
+            let actor = Arc::new(actor);
+            actor
+                .chat_state_handle
+                .push_user_message(crate::sampling::ConversationItem::user(
+                    "goal round".to_string(),
+                ));
+            actor.state.lock().await.running_task = Some(running_task_stub("goal-round"));
+            while persistence_rx.try_recv().is_ok() {}
+
+            actor
+                .remember_chat_typed_command_when_idle("/context")
+                .await;
+
+            let texts: Vec<String> = actor
+                .chat_state_handle
+                .get_conversation()
+                .await
+                .iter()
+                .map(|item| item.text_content())
+                .filter(|text| text.starts_with('/') || text == "goal round")
+                .collect();
+            assert_eq!(
+                texts,
+                vec!["goal round".to_string()],
+                "the running goal must not take /context into its conversation"
+            );
+            let message = persistence_rx
+                .try_recv()
+                .expect("typed /context persisted while the goal runs");
+            let PersistenceMsg::Update(crate::session::storage::SessionUpdate::Acp(
+                notification,
+            )) = message
+            else {
+                panic!("expected an ACP update, got {message:?}");
+            };
+            let acp::SessionUpdate::UserMessageChunk(chunk) = &notification.update else {
+                panic!("expected a user chunk, got {:?}", notification.update);
+            };
+            assert!(
+                crate::session::storage::is_host_turn_chunk(chunk),
+                "typed /context during a goal stays a host turn"
+            );
+            let acp::ContentBlock::Text(text) = &chunk.content else {
+                panic!("expected text, got {:?}", chunk.content);
+            };
+            assert_eq!(text.text, "/context");
+            assert!(
+                persistence_rx.try_recv().is_err(),
+                "one log line, at the moment the command was typed"
+            );
+        });
+    });
+}
+
+#[test]
 fn typed_compact_persists_a_host_turn_prompt() {
     block_on_session(|| {
         current_thread_local(async {

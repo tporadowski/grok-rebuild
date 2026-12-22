@@ -469,8 +469,10 @@ impl SessionActor {
     }
     /// Grok Build 2.0 keeps a typed `/session-info`, `/context`, or `/compact`
     /// in the conversation and in the session's prompt history.
-    /// A Build session leaves both alone. A command typed while another turn
-    /// is running stays out of the conversation; placing it then is `v108-x28`.
+    /// A Build session leaves both alone. A command typed while a goal turn is
+    /// already running is written into the session log at that moment, as a
+    /// host turn, so a later load shows it before the goal's later rounds.
+    /// It stays out of the live conversation the goal is sampling.
     pub(crate) async fn remember_chat_typed_command(&self, text: &str) {
         self.remember_chat_typed_command_inner(text, true).await;
     }
@@ -488,6 +490,8 @@ impl SessionActor {
         if include_conversation {
             self.chat_state_handle
                 .push_user_message(crate::sampling::ConversationItem::user(text.to_string()));
+        } else {
+            self.persist_host_turn_user_echo(text, "context");
         }
         let entry = crate::session::prompt_history::PromptEntry {
             timestamp: chrono::Utc::now(),
