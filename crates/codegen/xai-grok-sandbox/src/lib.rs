@@ -148,6 +148,21 @@ pub fn requested_profile_blocks_user_config_write() -> bool {
     };
     profile_blocks_write(name, workspace, &paths::grok_home().join("config.toml"))
 }
+/// The requested sandbox profile cannot write `trusted_folders.toml`.
+/// No requested profile, or a profile that grants `~/.grok`, returns false.
+pub fn requested_profile_blocks_trust_store_write() -> bool {
+    let Some(name) = requested_confinement_profile() else {
+        return false;
+    };
+    let Some(workspace) = confinement_root() else {
+        return false;
+    };
+    profile_blocks_write(
+        name,
+        workspace,
+        &paths::grok_home().join(xai_grok_config::TRUSTED_FOLDERS_FILENAME),
+    )
+}
 /// On Linux, `xdg-open` and `gio` open a browser through the session bus.
 /// Confining profiles other than devbox deny that bus, so the opener cannot start.
 /// `off` is not applied. A custom profile that `extends = "devbox"` keeps the bus.

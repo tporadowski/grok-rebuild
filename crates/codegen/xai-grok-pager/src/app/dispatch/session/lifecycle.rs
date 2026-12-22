@@ -676,6 +676,16 @@ pub(in crate::app::dispatch) enum TrustGateOutcome {
     FinishSessionLocal,
     Quit,
 }
+pub(in crate::app::dispatch) fn session_local_trust_notice(
+    sandbox_blocks: bool,
+    profile: Option<&str>,
+) -> String {
+    if sandbox_blocks {
+        return xai_grok_workspace::folder_trust::trust_persist_denied_message(true, profile);
+    }
+    "Folder trusted for this session only. Run `grok --trust` here to save it for next time."
+        .to_string()
+}
 pub(in crate::app::dispatch) fn trust_gate_outcome(
     resolution: GrantResolution,
     agent: AgentLocation,
@@ -698,9 +708,10 @@ pub(in crate::app::dispatch) fn dispatch_trust_folder(app: &mut AppView) -> Vec<
     match trust_gate_outcome(outcome.resolution(), agent_location(app)) {
         TrustGateOutcome::Finish => finish_trust(app),
         TrustGateOutcome::FinishSessionLocal => {
-            app.show_toast(
-                "Folder trusted for this session only. Run `grok --trust` here to save it for next time.",
-            );
+            app.show_toast(&session_local_trust_notice(
+                xai_grok_sandbox::requested_profile_blocks_trust_store_write(),
+                xai_grok_sandbox::requested_confinement_profile(),
+            ));
             finish_trust(app)
         }
         TrustGateOutcome::Quit => {

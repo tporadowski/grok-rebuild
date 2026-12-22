@@ -184,8 +184,11 @@ impl fmt::Display for GrantOutcome {
                 ..
             } => write!(
                 f,
-                "Couldn't save folder trust. Check that ~/.grok is writable, \
-                 then run `grok --trust` in this folder."
+                "{}",
+                trust_persist_denied_message(
+                    xai_grok_sandbox::requested_profile_blocks_trust_store_write(),
+                    xai_grok_sandbox::requested_confinement_profile(),
+                )
             ),
             Self::Refused { reason } => write!(f, "{reason}"),
             Self::Granted { .. } | Self::AlreadyDurable { .. } => {
@@ -230,6 +233,27 @@ impl GrantOutcome {
     pub fn dismisses_gate(&self) -> bool {
         matches!(self.resolution(), GrantResolution::Trusted)
     }
+}
+
+/// Text when the trust answer could not be written.
+/// A profile that cannot write the trust store names that profile and both ways out.
+/// Any other publish failure keeps the writable-home hint.
+pub fn trust_persist_denied_message(sandbox_blocks: bool, profile: Option<&str>) -> String {
+    if sandbox_blocks {
+        let blocked = match profile {
+            Some(profile) if !profile.is_empty() => {
+                format!("the {profile} sandbox profile blocked saving the answer")
+            }
+            _ => "the sandbox profile blocked saving the answer".to_string(),
+        };
+        return format!(
+            "Couldn't save folder trust: {blocked}. \
+             Run `grok --trust` in this folder, or start with `--sandbox off`."
+        );
+    }
+    "Couldn't save folder trust. Check that ~/.grok is writable, \
+     then run `grok --trust` in this folder."
+        .to_string()
 }
 
 /// Print `--trust` status. Durable and auto-trust outcomes are silent.
@@ -1238,6 +1262,42 @@ mod tests {
             reason: GrantRefuse::NoHome,
         };
         assert!(no_home.to_string().contains("no home directory"));
+    }
+
+    #[test]
+    fn a_blocking_sandbox_profile_is_named_when_the_trust_answer_cannot_be_saved() {
+        let named = trust_persist_denied_message(true, Some("strict"));
+        assert!(
+            named.contains("the strict sandbox profile blocked saving the answer"),
+            "{named}"
+        );
+        assert!(named.contains("`grok --trust`"), "{named}");
+        assert!(named.contains("`--sandbox off`"), "{named}");
+        let fallback = trust_persist_denied_message(true, None);
+        assert!(
+            fallback.contains("the sandbox profile blocked saving the answer"),
+            "{fallback}"
+        );
+        assert!(
+            !fallback.contains("sandbox sandbox"),
+            "{fallback}"
+        );
+        let other = trust_persist_denied_message(false, Some("strict"));
+        assert!(other.contains("Check that ~/.grok is writable"), "{other}");
+        assert!(!other.contains("sandbox profile"), "{other}");
+        let outcome = GrantOutcome::Granted {
+            key: PathBuf::from("/tmp/x"),
+            persist: PersistStatus::ProcessLocalOnly {
+                error: std::io::Error::other("denied"),
+            },
+        };
+        assert_eq!(
+            outcome.to_string(),
+            trust_persist_denied_message(
+                xai_grok_sandbox::requested_profile_blocks_trust_store_write(),
+                xai_grok_sandbox::requested_confinement_profile(),
+            )
+        );
     }
 
     #[test]

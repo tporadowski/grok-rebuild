@@ -1301,10 +1301,21 @@ mod tests {
         }
         let workspace = std::env::temp_dir();
         let config = grok_home().join("config.toml");
+        let trust = grok_home().join(xai_grok_config::TRUSTED_FOLDERS_FILENAME);
         assert!(
             profile_blocks_write("strict", &workspace, &config),
             "strict must not grant {}",
             config.display()
+        );
+        assert!(
+            profile_blocks_write("strict", &workspace, &trust),
+            "strict must not grant {}",
+            trust.display()
+        );
+        assert!(
+            !profile_blocks_write("workspace", &workspace, &trust),
+            "workspace must grant {}",
+            trust.display()
         );
         assert!(
             !profile_blocks_write("workspace", &workspace, &config),

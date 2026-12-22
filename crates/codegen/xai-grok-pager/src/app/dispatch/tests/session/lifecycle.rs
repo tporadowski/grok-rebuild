@@ -1795,6 +1795,20 @@ fn trust_folder_continues_session_only_when_embedded_and_persist_denied() {
     );
 }
 #[test]
+fn a_blocking_sandbox_profile_is_named_on_the_session_local_trust_notice() {
+    use crate::app::dispatch::session::lifecycle::session_local_trust_notice;
+    let named = session_local_trust_notice(true, Some("minimal"));
+    assert!(
+        named.contains("the minimal sandbox profile blocked saving the answer"),
+        "{named}"
+    );
+    assert!(named.contains("grok --trust"), "{named}");
+    assert!(named.contains("--sandbox off"), "{named}");
+    let plain = session_local_trust_notice(false, Some("strict"));
+    assert!(plain.contains("this session only"), "{plain}");
+    assert!(!plain.contains("sandbox profile"), "{plain}");
+}
+#[test]
 fn trust_gate_outcome_maps_every_case() {
     use crate::app::dispatch::session::lifecycle::{
         AgentLocation, TrustGateOutcome, trust_gate_outcome,
