@@ -1462,6 +1462,26 @@ impl MvpAgent {
         )?;
         Some(acp::AuthMethodId::new(id))
     }
+    /// Sign-in has not stored a session key yet. Adopt a sibling `auth.json` so `cached_token`
+    /// can finish this attempt. A session key already installed is `/login`: that must open
+    /// the browser instead of repeating the current login. A legacy or expired disk token
+    /// is not a fresh login.
+    pub(super) fn unsigned_sign_in_adopts_fresh_login(&self) -> bool {
+        if self.sampling_config.borrow().api_key.is_some() {
+            return false;
+        }
+        let Some(disk) = self.auth_manager.read_disk_auth() else {
+            return self.auth_manager.current().is_some() && !self.auth_manager.is_expired();
+        };
+        if disk.key.is_empty()
+            || disk.auth_mode == xai_grok_login::AuthMode::WebLogin
+            || xai_grok_login::is_expired(&disk)
+        {
+            return false;
+        }
+        self.auth_manager.hot_swap(disk);
+        self.auth_manager.current().is_some() && !self.auth_manager.is_expired()
+    }
     /// Shared exit for missing/expired/legacy `cached_token`: fall through with `use_oauth` only when the target is interactive `grok.com`.
     /// When `preferred_method` is pinned, fail instead of falling through.
     pub(super) async fn authenticate_after_cached_token_unavailable(

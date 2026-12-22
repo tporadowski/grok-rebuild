@@ -720,7 +720,9 @@ impl acp::Agent for MvpAgent {
             }
             auth_method::CACHED_TOKEN_AUTH_METHOD_ID => {
                 let auth_meta = AuthRequestMeta::from_json(arguments.meta.as_ref());
-                if auth_meta.force_interactive {
+                // `/login` on an existing session still opens the browser. A sign-in that
+                // has not stored a session key yet finishes when a sibling already wrote one.
+                if auth_meta.force_interactive && !self.unsigned_sign_in_adopts_fresh_login() {
                     return self
                         .authenticate(
                             acp::AuthenticateRequest::new(

@@ -566,8 +566,35 @@ pub(super) async fn run_auth_flow_steps(
             }
         }
     }
+    let held_key = auth_manager.current().map(|a| a.key);
     let url_tx = url_tx.and_then(|rc| rc.borrow_mut().take());
-    let mut channels = code_rx.map(|code_rx| AuthChannels { url_tx, code_rx });
+    let channels = code_rx.map(|code_rx| AuthChannels { url_tx, code_rx });
+    // The browser wait and the disk poll share the manager. Clone the Arc so the
+    // poll can win and cancel the browser future without a split borrow.
+    let sibling_mgr = Arc::clone(auth_manager);
+    let sibling_cfg = grok_com_config.clone();
+    tokio::select! {
+        biased;
+        adopted = wait_for_sibling_fresh_login(&sibling_mgr, &sibling_cfg, held_key) => {
+            Ok((adopted, true))
+        }
+        result = run_browser_login(
+            auth_manager,
+            grok_com_config,
+            config_device_flow,
+            channels,
+            login_override,
+        ) => result,
+    }
+}
+/// Loopback, device-code, or the "no OAuth configured" error. Raced against a sibling `auth.json`.
+async fn run_browser_login(
+    auth_manager: &Arc<AuthManager>,
+    grok_com_config: &GrokComConfig,
+    config_device_flow: Option<bool>,
+    mut channels: Option<AuthChannels>,
+    login_override: LoginTransportOverride,
+) -> anyhow::Result<(GrokAuth, bool)> {
     if crate::oidc::is_configured(grok_com_config) {
         return crate::oidc::run_login_flow(grok_com_config, auth_manager, channels).await;
     }
@@ -614,6 +641,51 @@ pub(super) async fn run_auth_flow_steps(
     anyhow::bail!(
         "No OAuth2 configuration available. Run `grok login` to authenticate, or contact your administrator if you use enterprise SSO."
     )
+}
+/// How often sign-in re-reads `auth.json` while the browser or device flow is still open.
+const SIBLING_LOGIN_POLL: std::time::Duration = std::time::Duration::from_millis(200);
+/// A login written by another process during this sign-in. The key already in memory when the
+/// wait started is the session `/login` is trying to replace, so it does not count. Expired
+/// tokens and legacy web logins stay on the browser path.
+fn sibling_fresh_login(
+    auth_manager: &AuthManager,
+    grok_com_config: &GrokComConfig,
+    held_key: Option<&str>,
+) -> Option<GrokAuth> {
+    let disk = auth_manager.read_disk_auth()?;
+    if disk.key.is_empty() || Some(disk.key.as_str()) == held_key {
+        return None;
+    }
+    if disk.auth_mode == super::AuthMode::WebLogin || crate::is_expired(&disk) {
+        return None;
+    }
+    if !is_cached_credential_compatible(&disk, grok_com_config) {
+        return None;
+    }
+    Some(disk)
+}
+async fn wait_for_sibling_fresh_login(
+    auth_manager: &Arc<AuthManager>,
+    grok_com_config: &GrokComConfig,
+    held_key: Option<String>,
+) -> GrokAuth {
+    loop {
+        if let Some(auth) = sibling_fresh_login(auth_manager, grok_com_config, held_key.as_deref())
+        {
+            tracing::info!("auth: another process wrote a fresh login; completing sign-in");
+            xai_grok_telemetry::unified_log::info(
+                "auth: sibling login adopted during sign-in",
+                None,
+                Some(serde_json::json!({
+                    "key_len": auth.key.len(),
+                    "expires_at": auth.expires_at.map(|e| e.to_rfc3339()),
+                })),
+            );
+            auth_manager.hot_swap(auth.clone());
+            return auth;
+        }
+        tokio::time::sleep(SIBLING_LOGIN_POLL).await;
+    }
 }
 /// Non-interactive auth refresh: returns valid credentials if available without ever triggering interactive login (browser, device code, etc.).
 /// Tries cached non-expired credentials, then OIDC silent refresh (needs a refresh_token), then the external auth provider command (if configured).
@@ -1780,6 +1852,128 @@ mod tests {
             err.to_string().contains("/oauth2/device/code"),
             "expected device-code request error (proves flow fell through to interactive login), got: {err}"
         );
+    }
+    fn fresh_sibling_login(key: &str, issuer: &str) -> GrokAuth {
+        GrokAuth {
+            key: key.into(),
+            auth_mode: AuthMode::Oidc,
+            expires_at: Some(Utc::now() + chrono::Duration::hours(1)),
+            refresh_token: Some("rt-sibling".into()),
+            oidc_issuer: Some(issuer.into()),
+            oidc_client_id: Some("client".into()),
+            ..GrokAuth::test_default()
+        }
+    }
+    /// Issuer that accepts TCP and never answers, so browser login stays parked.
+    fn hanging_sign_in_config() -> (std::net::TcpListener, String, GrokComConfig) {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let issuer = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+        let mut cfg = GrokComConfig::default();
+        cfg.oidc = Some(crate::OidcAuthConfig {
+            issuer: issuer.clone(),
+            client_id: "client".into(),
+            scopes: vec!["openid".into()],
+            audience: None,
+        });
+        (listener, issuer, cfg)
+    }
+    /// Another process writes a login while this one is still on the browser wait.
+    /// Sign-in returns that login instead of staying parked until restart.
+    #[tokio::test]
+    async fn sign_in_finishes_when_another_process_writes_a_fresh_login() {
+        let (_listener, issuer, cfg) = hanging_sign_in_config();
+        let dir = tempfile::tempdir().unwrap();
+        let mgr = Arc::new(
+            AuthManager::new(dir.path(), cfg.clone()).with_proxy_base_url("http://127.0.0.1:1"),
+        );
+        let writer = Arc::new(
+            AuthManager::new(dir.path(), cfg.clone()).with_proxy_base_url("http://127.0.0.1:1"),
+        );
+        assert!(mgr.current().is_none());
+        let flow = run_auth_flow_interactive(
+            &mgr,
+            &cfg,
+            None,
+            None,
+            None,
+            None,
+            LoginTransportOverride::None,
+        );
+        tokio::pin!(flow);
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        writer
+            .update(fresh_sibling_login("sibling-fresh-login", &issuer))
+            .await
+            .unwrap();
+        let (auth, did_auth) = tokio::time::timeout(std::time::Duration::from_secs(3), flow)
+            .await
+            .expect("sibling login must finish sign-in without a restart")
+            .expect("sign-in");
+        assert_eq!(auth.key, "sibling-fresh-login");
+        assert!(did_auth);
+        assert_eq!(mgr.current().unwrap().key, "sibling-fresh-login");
+    }
+    /// The login already in memory is the one `/login` is replacing. It must not end the wait.
+    #[tokio::test]
+    async fn sign_in_keeps_waiting_when_disk_login_is_the_one_already_held() {
+        let (_listener, issuer, cfg) = hanging_sign_in_config();
+        let dir = tempfile::tempdir().unwrap();
+        let mgr = Arc::new(
+            AuthManager::new(dir.path(), cfg.clone()).with_proxy_base_url("http://127.0.0.1:1"),
+        );
+        let held = fresh_sibling_login("already-held", &issuer);
+        mgr.hot_swap(held.clone());
+        let writer = Arc::new(
+            AuthManager::new(dir.path(), cfg.clone()).with_proxy_base_url("http://127.0.0.1:1"),
+        );
+        writer.update(held).await.unwrap();
+        let flow = run_auth_flow_interactive(
+            &mgr,
+            &cfg,
+            None,
+            None,
+            None,
+            None,
+            LoginTransportOverride::None,
+        );
+        let outcome = tokio::time::timeout(std::time::Duration::from_millis(800), flow).await;
+        assert!(
+            outcome.is_err(),
+            "the held login must not complete a forced sign-in"
+        );
+        assert_eq!(mgr.current().unwrap().key, "already-held");
+    }
+    /// An expired credential on disk is not a fresh login.
+    #[tokio::test]
+    async fn sign_in_keeps_waiting_when_sibling_login_is_expired() {
+        let (_listener, issuer, cfg) = hanging_sign_in_config();
+        let dir = tempfile::tempdir().unwrap();
+        let mgr = Arc::new(
+            AuthManager::new(dir.path(), cfg.clone()).with_proxy_base_url("http://127.0.0.1:1"),
+        );
+        let writer = Arc::new(
+            AuthManager::new(dir.path(), cfg.clone()).with_proxy_base_url("http://127.0.0.1:1"),
+        );
+        let flow = run_auth_flow_interactive(
+            &mgr,
+            &cfg,
+            None,
+            None,
+            None,
+            None,
+            LoginTransportOverride::None,
+        );
+        tokio::pin!(flow);
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        let mut expired = fresh_sibling_login("sibling-expired", &issuer);
+        expired.expires_at = Some(Utc::now() - chrono::Duration::hours(1));
+        writer.update(expired).await.unwrap();
+        let outcome = tokio::time::timeout(std::time::Duration::from_millis(800), flow).await;
+        assert!(
+            outcome.is_err(),
+            "an expired sibling login must not finish sign-in"
+        );
+        assert!(mgr.current().is_none());
     }
     #[test]
     fn extract_url_from_external_provider_stderr() {

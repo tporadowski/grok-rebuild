@@ -4230,6 +4230,140 @@ async fn cached_token_fallthrough_falls_to_grok_com_without_credentials() {
         "no API-key creds and no kill switch -> interactive grok.com login",
     );
 }
+/// A process that has not stored a session key yet signs in from a sibling `auth.json`
+/// without opening another browser.
+#[tokio::test(flavor = "current_thread")]
+async fn unsigned_sign_in_finishes_from_a_sibling_login() {
+    use crate::agent::auth_method::CACHED_TOKEN_AUTH_METHOD_ID;
+    use acp::Agent as _;
+    use xai_grok_login::{AuthManager, AuthMode, GrokAuth, GrokComConfig};
+
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = GrokComConfig::default();
+    let auth_manager = std::sync::Arc::new(
+        AuthManager::new(dir.path(), cfg.clone()).with_proxy_base_url("http://127.0.0.1:1"),
+    );
+    let writer = std::sync::Arc::new(
+        AuthManager::new(dir.path(), cfg).with_proxy_base_url("http://127.0.0.1:1"),
+    );
+    writer
+        .update(GrokAuth {
+            key: "sibling-fresh-login".into(),
+            auth_mode: AuthMode::Oidc,
+            expires_at: Some(chrono::Utc::now() + chrono::Duration::hours(1)),
+            refresh_token: Some("rt-sibling".into()),
+            oidc_issuer: Some(xai_grok_login::XAI_OAUTH2_ISSUER.into()),
+            oidc_client_id: Some("client".into()),
+            ..GrokAuth::test_default()
+        })
+        .await
+        .unwrap();
+    assert!(auth_manager.current().is_none());
+    let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+    let agent = MvpAgent::new(
+        GatewaySender::new(tx),
+        &crate::agent::config::Config::default(),
+        auth_manager,
+        None,
+        None,
+    )
+    .expect("valid test config");
+    assert!(agent.sampling_config.borrow().api_key.is_none());
+    let local = tokio::task::LocalSet::new();
+    let _signed_in = local
+        .run_until(async {
+            tokio::time::timeout(
+                std::time::Duration::from_secs(3),
+                agent.authenticate(
+                    acp::AuthenticateRequest::new(acp::AuthMethodId::new(
+                        CACHED_TOKEN_AUTH_METHOD_ID,
+                    ))
+                    .meta(
+                        serde_json::json!({ "force_interactive": true })
+                            .as_object()
+                            .cloned(),
+                    ),
+                ),
+            )
+            .await
+        })
+        .await
+        .expect("sibling login must finish sign-in without a browser")
+        .expect("authenticate");
+    assert_eq!(
+        agent.sampling_config.borrow().api_key.as_deref(),
+        Some("sibling-fresh-login")
+    );
+}
+/// `/login` while this process already holds a session key must not treat that key as a new sign-in.
+#[tokio::test(flavor = "current_thread")]
+async fn signed_in_login_does_not_finish_from_the_held_token() {
+    use crate::agent::auth_method::CACHED_TOKEN_AUTH_METHOD_ID;
+    use acp::Agent as _;
+    use xai_grok_login::{AuthManager, AuthMode, GrokAuth, GrokComConfig};
+
+    let dir = tempfile::tempdir().unwrap();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let issuer = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+    let mut cfg = GrokComConfig::default();
+    cfg.oidc = Some(xai_grok_login::OidcAuthConfig {
+        issuer: issuer.clone(),
+        client_id: "client".into(),
+        scopes: vec!["openid".into()],
+        audience: None,
+    });
+    let auth_manager = std::sync::Arc::new(
+        AuthManager::new(dir.path(), cfg.clone()).with_proxy_base_url("http://127.0.0.1:1"),
+    );
+    let held = GrokAuth {
+        key: "already-held".into(),
+        auth_mode: AuthMode::Oidc,
+        expires_at: Some(chrono::Utc::now() + chrono::Duration::hours(1)),
+        refresh_token: Some("rt-held".into()),
+        oidc_issuer: Some(issuer),
+        oidc_client_id: Some("client".into()),
+        ..GrokAuth::test_default()
+    };
+    let writer = std::sync::Arc::new(
+        AuthManager::new(dir.path(), cfg.clone()).with_proxy_base_url("http://127.0.0.1:1"),
+    );
+    writer.update(held.clone()).await.unwrap();
+    auth_manager.hot_swap(held);
+    let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+    let mut agent_cfg = crate::agent::config::Config::default();
+    agent_cfg.grok_com_config = cfg;
+    let agent = MvpAgent::new(GatewaySender::new(tx), &agent_cfg, auth_manager, None, None)
+        .expect("valid test config");
+    agent.sampling_config.borrow_mut().api_key = Some("already-held".into());
+    let _listener = listener;
+    let local = tokio::task::LocalSet::new();
+    let outcome = local
+        .run_until(async {
+            tokio::time::timeout(
+                std::time::Duration::from_millis(700),
+                agent.authenticate(
+                    acp::AuthenticateRequest::new(acp::AuthMethodId::new(
+                        CACHED_TOKEN_AUTH_METHOD_ID,
+                    ))
+                    .meta(
+                        serde_json::json!({ "force_interactive": true })
+                            .as_object()
+                            .cloned(),
+                    ),
+                ),
+            )
+            .await
+        })
+        .await;
+    match outcome {
+        Ok(Ok(_)) => panic!("held login must not finish /login"),
+        Ok(Err(_)) | Err(_) => {}
+    }
+    assert_eq!(
+        agent.sampling_config.borrow().api_key.as_deref(),
+        Some("already-held")
+    );
+}
 /// Verifies the 4-state matrix of `(disable_zdr_incompatible_tools, zdr_video_output_s3)`: | ZDR flag | S3 config | Result | |----------|-----------|---------------------------------------------| | false | None | Enabled, no S3 (normal non-ZDR mode) | | true | None | Disabled (ZDR with no escape hatch) | | false | Some | Enabled, S3 **not** threaded (non-ZDR) | | true | Some | Enabled, S3 threaded (ZDR with upload path) |
 #[tokio::test(flavor = "current_thread")]
 async fn prepare_video_gen_config_disabled_when_zdr_flag_set() {
