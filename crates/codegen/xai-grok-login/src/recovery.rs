@@ -5,7 +5,7 @@
 //! 1. **ReloadFromDisk**: re-read `auth.json` under a file lock.
 //!    If the on-disk token differs from the rejected one, accept it (another process may have refreshed).
 //! 2. **RefreshFromAuthority**: run the appropriate refresh chain (OIDC token refresh, external binary, etc.) based on `TokenType`.
-//!    Skipped when the live token was minted moments ago (fresh-mint guard).
+//!    Skipped when the live token was minted moments ago, including when a later wall-clock jump is what makes that mint look old (fresh-mint guard).
 //! 3. **Done**: all recovery strategies exhausted.
 use crate::error::{AuthError, RefreshTokenError, RefreshTokenFailedReason};
 use crate::manager::AuthManager;
@@ -329,30 +329,34 @@ impl UnauthorizedRecovery {
             None
         }
     }
-    /// Return the live token instead of refreshing when its mint age is within ±[`FRESH_MINT_GUARD_SECS`]. Anything outside (including a clock that stepped far back) falls through to a normal refresh.
+    /// Return the live token instead of refreshing when its mint age is within ±[`FRESH_MINT_GUARD_SECS`], or when a wall-clock jump ahead after this process first saw the issuance is the only reason that age fell outside the window.
+    /// A clock that stepped far back, and a token that is old on both clocks, still fall through to a normal refresh.
     /// A 401 moments after a successful mint is a stale rejection or validation lag on the new key. A stale rejection was sent with the previous key and mis-attributed; see `is_stale_snapshot`.
-    /// Re-minting fixes neither, and a crash between the IdP grant and persisting the response orphans the replacement RT (forced re-login). Lives here, not in `refresh_chain`, so paywall claims re-mints that call `refresh_chain(ServerRejected)` directly are unaffected.
+    /// Re-minting fixes neither, and a crash between the IdP grant and persisting the response orphans the replacement RT (forced re-login). The same re-mint on every later 401 is what a clock jump ahead used to cause: wall mint age leaves the window, `current()` may also hide the token once the jump passes `expires_at`, and `refresh_chain(ServerRejected)` does not treat an unchanged key as done.
+    /// Lives here, not in `refresh_chain`, so paywall claims re-mints that call `refresh_chain(ServerRejected)` directly are unaffected.
     fn fresh_mint_guard(&self) -> Option<GrokAuth> {
-        let auth = self.auth_manager.current()?;
-        let mint_age_seconds = auth.mint_age_seconds();
-        if !(-FRESH_MINT_GUARD_SECS..FRESH_MINT_GUARD_SECS).contains(&mint_age_seconds) {
-            return None;
+        if let Some(auth) = self.auth_manager.current() {
+            let mint_age_seconds = auth.mint_age_seconds();
+            if (-FRESH_MINT_GUARD_SECS..FRESH_MINT_GUARD_SECS).contains(&mint_age_seconds) {
+                tracing::info!(
+                    mint_age_seconds,
+                    "auth recovery: current token freshly minted, skipping refresh"
+                );
+                xai_grok_telemetry::unified_log::info(
+                    "auth recovery: fresh mint, refresh skipped",
+                    None,
+                    Some(serde_json::json!({
+                        "key_prefix": xai_grok_auth::bearer_suffix(&auth.key),
+                        "mint_age_seconds": mint_age_seconds,
+                        "guard_seconds": FRESH_MINT_GUARD_SECS,
+                        "expires_at": auth.expires_at.map(|e| e.to_rfc3339()),
+                    })),
+                );
+                return Some(auth);
+            }
         }
-        tracing::info!(
-            mint_age_seconds,
-            "auth recovery: current token freshly minted, skipping refresh"
-        );
-        xai_grok_telemetry::unified_log::info(
-            "auth recovery: fresh mint, refresh skipped",
-            None,
-            Some(serde_json::json!({
-                "key_prefix": xai_grok_auth::bearer_suffix(&auth.key),
-                "mint_age_seconds": mint_age_seconds,
-                "guard_seconds": FRESH_MINT_GUARD_SECS,
-                "expires_at": auth.expires_at.map(|e| e.to_rfc3339()),
-            })),
-        );
-        Some(auth)
+        self.auth_manager
+            .fresh_mint_after_clock_ahead(FRESH_MINT_GUARD_SECS)
     }
     /// Dispatch to the correct refresh chain based on the current `TokenType`. Per-variant outcome: **OidcSession / ExternalBinary**: full refresh chain via the authority.
     /// Skipped when the live token is inside the fresh-mint guard window ([`Self::fresh_mint_guard`]). **LegacySession / ApiKey**: no refresh authority for these types.
@@ -412,7 +416,7 @@ impl UnauthorizedRecovery {
 #[cfg(test)]
 mod tests {
     //! State-machine matrix tests for `UnauthorizedRecovery`. Coverage targets: All 5 `TokenType` variants crossed with dispatch in `try_refresh_from_authority`. `try_reload_from_disk`: same/different/no token on disk.
-    //! `next()` exhaustion (`Done` surfaces `RecoveryExhausted`). Fresh-mint guard: ±window bounds, ExternalBinary, verdict grace, policy-hidden fall-through (fail closed).
+    //! `next()` exhaustion (`Done` surfaces `RecoveryExhausted`). Fresh-mint guard: ±window bounds, a wall jump ahead of a stamp, ExternalBinary, verdict grace, policy-hidden fall-through (fail closed).
     //! These tests use the same in-process `AuthManager` that production does. They inject a counting refresher so we can observe whether the authority was consulted.
     use super::*;
     use crate::config::GrokComConfig;
@@ -498,16 +502,21 @@ mod tests {
         assert_eq!(auth.key, "fresh-from-authority");
         assert_eq!(calls.load(Ordering::SeqCst), 1);
     }
-    /// Seed a *valid* (unexpired) in-memory token whose `create_time` lies `mint_age` in the past (negative means the clock stepped back since mint).
+    /// Seed a *valid* (unexpired) token whose `create_time` lies `mint_age` in the past (negative means the clock stepped back since mint).
+    /// The same issuance is on disk. A missing `auth.json` is a logout, and a fall-through refresh then discards the IdP result instead of installing it.
     fn seed_valid(mgr: &AuthManager, mode: AuthMode, mint_age: Duration) {
-        mgr.hot_swap(GrokAuth {
+        let auth = GrokAuth {
             key: "rejected-tok".into(),
             auth_mode: mode,
             refresh_token: Some("rt".into()),
             create_time: Utc::now() - mint_age,
             expires_at: Some(Utc::now() + Duration::hours(1)),
             ..GrokAuth::test_default()
-        });
+        };
+        let mut store = read_auth_json(mgr.auth_json_path()).unwrap_or_default();
+        store.insert(mgr.grok_com_config().auth_scope(), auth.clone());
+        write_auth_json(mgr.auth_json_path(), &store).unwrap();
+        mgr.hot_swap(auth);
     }
     /// Run one recovery against a counting refresher; return the outcome and how many times the authority was consulted.
     async fn recover_with_ok_refresher(m: &Arc<AuthManager>) -> (Result<GrokAuth, AuthError>, u32) {
@@ -562,6 +571,40 @@ mod tests {
             "fresh-from-authority"
         );
         assert_eq!(calls, 1, "far-negative mint age must reach the IdP");
+    }
+    /// Wall mint age is about an hour, and `expires_at` is still an hour out, so `current()` sees the token and the ±120s check does not.
+    /// The stamp is rewound so monotonic age is 10s and wall age is that plus an hour: the jump, not a genuinely old mint. A reload of the same issuance must not move the stamp. Both rejections stay off the IdP.
+    #[tokio::test]
+    async fn fresh_mint_guard_skips_idp_when_clock_jumped_ahead() {
+        let (dir, m) = mgr();
+        seed_valid(&m, AuthMode::Oidc, Duration::hours(1));
+        m.rewind_mint_observation_for_test(
+            std::time::Duration::from_secs(10),
+            std::time::Duration::from_secs(60 * 60),
+        );
+        let same = m.current().expect("expiry is still an hour out");
+        let scope = m.grok_com_config().auth_scope();
+        let mut store = read_auth_json(&dir.path().join("auth.json")).unwrap_or_default();
+        store.insert(scope, same);
+        write_auth_json(&dir.path().join("auth.json"), &store).unwrap();
+        m.force_reload_from_disk();
+        let (first, calls) = recover_with_ok_refresher(&m).await;
+        assert_eq!(
+            first.expect("guard returns the live token").key,
+            "rejected-tok"
+        );
+        assert_eq!(
+            calls, 0,
+            "a clock jump ahead must not re-mint a still-fresh issuance"
+        );
+        let (second, calls) = recover_with_ok_refresher(&m).await;
+        assert_eq!(
+            second
+                .expect("a second rejection stays on the same token")
+                .key,
+            "rejected-tok"
+        );
+        assert_eq!(calls, 0, "the same rejection must not refresh again");
     }
     #[tokio::test]
     async fn fresh_mint_guard_lets_old_token_refresh() {

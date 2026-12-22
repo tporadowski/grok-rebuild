@@ -2,7 +2,7 @@
 //! `with_inner_write` is the only writer of the in-memory bearer.
 //! It publishes every login change to `login_changes` subscribers.
 //! Lock and enrichment helpers live in submodules.
-use chrono::{Duration, Utc};
+use chrono::{DateTime, Duration, Utc};
 use parking_lot::RwLock;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -40,8 +40,6 @@ use crate::config::GrokComConfig;
 use crate::error::AuthError;
 use crate::side_call_bearer::non_empty_key;
 use crate::token_type::TokenType;
-#[cfg(test)]
-use chrono::DateTime;
 #[cfg(test)]
 use enrichment::apply_user_info_enrichment;
 use lock::{LockAcquire, try_lock_auth_file_async};
@@ -110,6 +108,22 @@ const RELOAD_RETRY_TRIES: usize = 3;
 /// Short enough to keep the (sync) caller responsive, long enough to outlast a wake-time FS settle.
 /// Only paid on the disk-anomaly branch, never on a healthy read.
 const RELOAD_RETRY_BACKOFF: StdDuration = StdDuration::from_millis(50);
+/// First time this process installed an issuance (`key` + `create_time`), on both clocks.
+/// A later write of that same issuance does not move it. Clearing `inner` clears it.
+struct MintObservation {
+    key: String,
+    create_time: DateTime<Utc>,
+    clock: DualClock,
+}
+impl MintObservation {
+    fn from_auth(auth: &GrokAuth) -> Self {
+        Self {
+            key: auth.key.clone(),
+            create_time: auth.create_time,
+            clock: DualClock::now(),
+        }
+    }
+}
 /// Sticky permanent-refresh verdict, scoped to the credential that produced it (`token_key`).
 /// The scope is what makes invalidation automatic: any other credential reads through as "no failure", so no manual clearing is needed.
 struct ScopedRefreshFailure {
@@ -129,7 +143,7 @@ impl std::fmt::Debug for AuthManager {
         f.debug_struct("AuthManager").finish_non_exhaustive()
     }
 }
-/// Single source of truth for `auth.json` and the in-memory bearer. Lock order: `refresh_lock` (async), then the sync locks (`inner` / `refresher` / `permanent_failure` / `manual_auth`), never co-held.
+/// Single source of truth for `auth.json` and the in-memory bearer. Lock order: `refresh_lock` (async), then the sync locks (`inner` / `refresher` / `permanent_failure` / `manual_auth`), never co-held. `mint_observation` is taken only after `inner` is released.
 /// `permanent_failure()` reads `permanent_failure` first, then `inner` (via `attempted_verdict_key`, when a verdict is stored), never co-held. Never hold a `parking_lot` guard across `.await`.
 /// Refreshers return [`RefreshOutcome`] for `refresh_chain` to apply.
 pub struct AuthManager {
@@ -200,6 +214,8 @@ pub struct AuthManager {
     /// Bounds the deferral to [`sleep_gate::DARK_WAKE_DEFER_MAX`] so a machine stuck reporting dark wake can't defer refresh forever.
     /// See [`AuthManager::should_defer_for_dark_wake`].
     dark_wake_defer_since: parking_lot::RwLock<Option<DualClock>>,
+    /// See [`MintObservation`]. Stamped in [`Self::assemble`] and at the end of [`Self::with_inner_write`].
+    mint_observation: parking_lot::Mutex<Option<MintObservation>>,
     /// Test-only override for [`AuthManager::is_dark_wake`].
     /// `Some(_)` forces the dark-wake decision so the refresh-deferral path is unit-testable without a real macOS dark wake.
     /// `None` means consult the OS.
@@ -450,6 +466,9 @@ impl AuthManager {
             login: Login::of(Self::served_login(&grok_com_config, &inner)),
             generation: 0,
         });
+        // `assemble` writes `inner` directly, so the token loaded at process start is stamped here.
+        let mint_observation =
+            parking_lot::Mutex::new(inner.as_ref().map(MintObservation::from_auth));
         Self {
             inner: RwLock::new(inner),
             path,
@@ -481,6 +500,7 @@ impl AuthManager {
             manual_auth: Default::default(),
             first_party_env_api_key_ok: std::sync::atomic::AtomicBool::new(true),
             dark_wake_defer_since: parking_lot::RwLock::new(None),
+            mint_observation,
             #[cfg(test)]
             dark_wake_override: parking_lot::Mutex::new(None),
         }
@@ -720,6 +740,9 @@ impl AuthManager {
         let before = Self::served_login(&self.grok_com_config, &guard).map(fingerprint);
         let result = f(&mut guard);
         let after = Self::served_login(&self.grok_com_config, &guard);
+        let issued = guard
+            .as_ref()
+            .map(|auth| (auth.key.clone(), auth.create_time));
         let snapshot = (after.map(fingerprint) != before).then(|| LoginSnapshot {
             login: Login::of(after),
             generation: self
@@ -731,7 +754,74 @@ impl AuthManager {
         if let Some(snapshot) = snapshot {
             Self::publish_login_if_newer(&self.login_changes, snapshot);
         }
+        self.note_mint_observation(issued);
         result
+    }
+    /// Keep the first observation of this issuance. `None` clears it. The same key and `create_time` do not move the stamp, so a clock jump after the first write stays visible across a reload of that issuance.
+    fn note_mint_observation(&self, issued: Option<(String, DateTime<Utc>)>) {
+        let mut slot = self.mint_observation.lock();
+        match issued {
+            None => *slot = None,
+            Some((key, create_time)) => {
+                let same = slot
+                    .as_ref()
+                    .is_some_and(|obs| obs.key == key && obs.create_time == create_time);
+                if !same {
+                    *slot = Some(MintObservation {
+                        key,
+                        create_time,
+                        clock: DualClock::now(),
+                    });
+                }
+            }
+        }
+    }
+    /// The live token when a wall-clock jump ahead is the only reason [`GrokAuth::mint_age_seconds`] fell outside `±guard_secs`.
+    /// Wall elapsed since the first observation of this issuance, minus monotonic elapsed, is time the clock ran ahead. Subtracting that from the wall mint age restores the age at the stamp.
+    /// A far-negative wall age (the clock stepped back) and a token that is old on both clocks return `None`, so those still refresh. A jump that happened before this process first saw the issuance is not visible here.
+    pub(crate) fn fresh_mint_after_clock_ahead(&self, guard_secs: i64) -> Option<GrokAuth> {
+        let auth = self.owned_inner()?;
+        let age = auth.mint_age_seconds();
+        if age <= guard_secs {
+            return None;
+        }
+        let ahead = {
+            let slot = self.mint_observation.lock();
+            let obs = slot.as_ref()?;
+            if obs.key != auth.key || obs.create_time != auth.create_time {
+                return None;
+            }
+            let (awake, total) = obs.clock.elapsed();
+            total.saturating_sub(awake)
+        };
+        let ahead_secs = i64::try_from(ahead.as_secs()).unwrap_or(i64::MAX);
+        if ahead_secs <= 0 {
+            return None;
+        }
+        let adjusted = age.saturating_sub(ahead_secs);
+        if !(-guard_secs..guard_secs).contains(&adjusted) {
+            return None;
+        }
+        let auth = self.vet_cached(auth)?;
+        tracing::info!(
+            mint_age_seconds = age,
+            ahead_secs,
+            adjusted_age_seconds = adjusted,
+            "auth recovery: clock jumped ahead of a fresh mint, skipping refresh"
+        );
+        xai_grok_telemetry::unified_log::info(
+            "auth recovery: clock ahead of fresh mint, refresh skipped",
+            None,
+            Some(serde_json::json!({
+                "key_prefix": bearer_suffix(&auth.key),
+                "mint_age_seconds": age,
+                "ahead_secs": ahead_secs,
+                "adjusted_age_seconds": adjusted,
+                "guard_seconds": guard_secs,
+                "expires_at": auth.expires_at.map(|e| e.to_rfc3339()),
+            })),
+        );
+        Some(auth)
     }
     /// Closure-scoped read counterpart to [`Self::with_inner_write`].
     #[inline]
@@ -1719,6 +1809,26 @@ impl AuthManager {
                 wall: now_wall.checked_sub(past_ttl).unwrap_or(now_wall),
             };
         }
+    }
+    /// Test-only: move this issuance's mint observation so wall time is `wall_ahead` past monotonic time.
+    /// `mono_age` is how long ago the stamp reads on the monotonic clock. Production measurement is unchanged.
+    #[cfg(test)]
+    pub(crate) fn rewind_mint_observation_for_test(
+        &self,
+        mono_age: StdDuration,
+        wall_ahead: StdDuration,
+    ) {
+        let mut slot = self.mint_observation.lock();
+        let Some(obs) = slot.as_mut() else {
+            return;
+        };
+        let now_mono = std::time::Instant::now();
+        let now_wall = std::time::SystemTime::now();
+        let wall_back = wall_ahead.saturating_add(mono_age);
+        obs.clock = DualClock {
+            mono: now_mono.checked_sub(mono_age).unwrap_or(now_mono),
+            wall: now_wall.checked_sub(wall_back).unwrap_or(now_wall),
+        };
     }
     /// Test-only: simulate a system suspend between recording and reading the cached `permanent_failure`.
     /// The monotonic clock stays fresh while the wall clock is rewound past the TTL.
