@@ -1,5 +1,43 @@
 # Changelog
 
+# 1.0.108 — 2026-12-08
+
+## Breaking Changes
+
+- **Remote Control** no longer lets this computer control other computers. You can still steer a session on this computer from another device.
+
+## Bug Fixes
+
+- **Git commit and add** work inside git worktrees when using the workspace sandbox profile.
+- **Permission mode** you select sticks for the session when the sandbox prevents saving your config.
+- **A warning** appears when a session opens in a folder the current sandbox profile cannot write to.
+- **`/fork` and `--fork-session`** open the new session in the same mode as the source.
+- **MCP trust hints** quote the correct `grok --trust mcp ...` command.
+- **`grok mcp doctor`** reports servers that need sign-in instead of a generic handshake failure.
+- **Marketplace plugin paths** of `.` or `./` install the entire repository.
+- **`grok login` and `grok logout`** succeed when a strict or minimal sandbox profile is set.
+- **Headless runs** use the final turn after a failed prompt for the exit code.
+- **In Grok Build 2.0**, a forked session restores code from the source session's saved commit right away.
+- **In Grok Build 2.0**, code restore follows a commit or branch you switched to during a turn.
+- **In Grok Build 2.0**, several messages sent into the same running turn each arrive.
+- **In Grok Build 2.0**, session history includes typed `/session-info`, `/context`, and `/compact` commands.
+- **In Grok Build 2.0**, bare `/feedback` and `/goal status` appear when you resume a session.
+- **Switching models** no longer fails after the previous model used protected reasoning.
+- **In Grok Build 2.0**, slash commands sent right after rewinding to the start of a session replay correctly on load.
+- **Resume and session list** work from folders whose path contains non-UTF-8 characters.
+- **MCP trust hints** say the command allows repo-local servers.
+- **In Grok Build 2.0**, built-in command output appears in session history after rewinds and cancels.
+- **In Grok Build 2.0**, goal control commands and bare `/deep-research` replay on session load.
+- **On Linux**, the MCP sign-in link is shown when the sandbox profile blocks opening a browser.
+- **Custom CA certificate environment variables** are readable under the strict and minimal sandbox profiles.
+- **Hook disable commands** report when no hook is loaded instead of falsely succeeding.
+- **Hooks** run when you start Grok inside a subfolder of a trusted repository under a strict or minimal profile.
+- **The permission-mode toast** for a mode kept only for this session is shorter.
+- **Login** no longer crashes on unusual token expiration dates.
+- **In Grok Build 2.0**, resuming a chat started from another device no longer shows an incorrect warning.
+- **In Grok Build 2.0**, typed commands such as `/context` stay in the right place in history while a goal is running.
+
+
 # 1.0.107 — 2026-12-07
 
 ## Bug Fixes
