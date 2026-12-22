@@ -239,6 +239,16 @@ where
 #[path = "session_search_tests.rs"]
 mod tests;
 
+/// Unix epoch is an absent imported date, not an activity time in 1970.
+fn displayed_session_time(updated_at_unix: i64) -> String {
+    if updated_at_unix == 0 {
+        return String::new();
+    }
+    chrono::DateTime::from_timestamp(updated_at_unix, 0)
+        .map(|dt| dt.to_rfc3339())
+        .unwrap_or_default()
+}
+
 /// Convert the internal response to the ACP-facing response.
 fn to_response(resp: SessionSearchResponse) -> SearchSessionsResponse {
     SearchSessionsResponse {
@@ -249,9 +259,7 @@ fn to_response(resp: SessionSearchResponse) -> SearchSessionsResponse {
                 session_id: row.session_id,
                 cwd: row.cwd,
                 summary: row.title,
-                updated_at: chrono::DateTime::from_timestamp(row.updated_at_unix, 0)
-                    .map(|dt| dt.to_rfc3339())
-                    .unwrap_or_default(),
+                updated_at: displayed_session_time(row.updated_at_unix),
                 score: row.score,
                 matched_fields: row.matched_fields,
                 snippet: row.snippet,

@@ -138,6 +138,45 @@ fn zero_limit_is_rejected_before_pagination() {
     assert!(validate_search_window(0, 0).is_err());
 }
 
+#[test]
+fn absent_session_time_is_not_shown_as_1970() {
+    let absent = to_response(SessionSearchResponse {
+        results: vec![SessionSearchRow {
+            session_id: "s".to_string(),
+            cwd: "/ws".to_string(),
+            title: "t".to_string(),
+            updated_at_unix: 0,
+            score: 1.0,
+            matched_fields: vec!["content".to_string()],
+            snippet: None,
+        }],
+        next_offset: None,
+        total_estimate: Some(1),
+        bootstrapping: false,
+    });
+    assert_eq!(absent.results[0].updated_at, "");
+
+    let dated = to_response(SessionSearchResponse {
+        results: vec![SessionSearchRow {
+            session_id: "s".to_string(),
+            cwd: "/ws".to_string(),
+            title: "t".to_string(),
+            updated_at_unix: 1_700_000_000,
+            score: 1.0,
+            matched_fields: vec!["content".to_string()],
+            snippet: None,
+        }],
+        next_offset: None,
+        total_estimate: Some(1),
+        bootstrapping: false,
+    });
+    assert!(
+        dated.results[0]
+            .updated_at
+            .starts_with("2023-11-14T22:13:20")
+    );
+}
+
 #[tokio::test]
 async fn only_walks_past_interactive_until_window_filled() {
     let rows = fixture();

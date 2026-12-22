@@ -216,6 +216,60 @@ mod tests {
         .to_indexable(summary)
     }
 
+    /// Missing, blank, and null timestamps stay off disk. A corrupt timestamp still fails.
+    #[test]
+    fn missing_blank_and_null_dates_stay_absent() {
+        let summary = test_summary("s1", "/workspace", "title");
+        let bytes = serde_json::to_vec(&summary).unwrap();
+        let parsed = crate::session::persistence::parse_stored_summary(&bytes).unwrap();
+        assert_eq!(parsed.created_at, summary.created_at);
+        assert_eq!(parsed.updated_at, summary.updated_at);
+
+        let mut value = serde_json::to_value(&summary).unwrap();
+        let object = value.as_object_mut().unwrap();
+        object.remove("created_at");
+        object.remove("updated_at");
+        let dateless =
+            crate::session::persistence::parse_stored_summary(&serde_json::to_vec(&value).unwrap())
+                .unwrap();
+        let epoch = chrono::DateTime::<chrono::Utc>::UNIX_EPOCH;
+        assert_eq!(dateless.created_at, epoch);
+        assert_eq!(dateless.updated_at, epoch);
+        let rewritten = serde_json::to_value(&dateless).unwrap();
+        assert!(rewritten.get("created_at").is_none());
+        assert!(rewritten.get("updated_at").is_none());
+
+        for blank in [
+            serde_json::Value::Null,
+            serde_json::json!(""),
+            serde_json::json!("  "),
+        ] {
+            let mut with_blank = serde_json::to_value(&summary).unwrap();
+            with_blank["updated_at"] = blank;
+            let parsed = crate::session::persistence::parse_stored_summary(
+                &serde_json::to_vec(&with_blank).unwrap(),
+            )
+            .unwrap();
+            assert_eq!(parsed.created_at, summary.created_at);
+            assert_eq!(parsed.updated_at, epoch);
+            assert!(
+                serde_json::to_value(&parsed)
+                    .unwrap()
+                    .get("updated_at")
+                    .is_none()
+            );
+        }
+
+        let mut corrupt = serde_json::to_value(&summary).unwrap();
+        corrupt["updated_at"] = serde_json::json!("not-a-date");
+        assert!(
+            crate::session::persistence::parse_stored_summary(
+                &serde_json::to_vec(&corrupt).unwrap()
+            )
+            .is_err()
+        );
+    }
+
     /// The index stores one title; the store decides which one, and a generated title outranks the session summary.
     #[test]
     fn indexable_prefers_generated_title() {
@@ -319,6 +373,139 @@ mod tests {
                 .iter()
                 .any(|field| field == "content"),
             "the fork must match on the copied transcript, got {found:?}"
+        );
+    }
+
+    /// An imported `summary.json` can omit `updated_at`. Opening that session
+    /// must not invent a timestamp, and content search must still return it.
+    /// The index is built only after the date is removed: an unchanged transcript
+    /// keeps a timestamp already stored.
+    #[tokio::test]
+    async fn search_still_finds_a_session_opened_without_a_date() {
+        let _search_on = xai_grok_test_support::EnvGuard::unset("GROK_SESSION_SEARCH");
+        let root = tempfile::TempDir::new().unwrap();
+        let cwd = "/repo/imported-without-a-date";
+        let needle = "zzimportednodateneedle";
+        let session_id = "imported-without-a-date";
+
+        let storage = JsonlStorageAdapter::with_root(root.path().to_path_buf());
+        let info = Info {
+            id: acp::SessionId::new(session_id),
+            cwd: cwd.to_string(),
+        };
+        storage
+            .init_session(&info, acp::ModelId::new("test-model"))
+            .await
+            .unwrap();
+        storage
+            .update_session_title(&info, "Imported title words".to_string())
+            .await
+            .unwrap();
+        let notification = acp::SessionNotification::new(
+            info.id.clone(),
+            acp::SessionUpdate::UserMessageChunk(acp::ContentChunk::new(acp::ContentBlock::Text(
+                acp::TextContent::new(needle.to_string()),
+            ))),
+        );
+        storage
+            .append_update(
+                &info,
+                &super::super::SessionUpdate::Acp(Box::new(notification)),
+            )
+            .await
+            .unwrap();
+
+        let dated = storage.load_summary(&info).await.unwrap();
+        let created_at = dated.created_at;
+        assert_ne!(
+            dated.updated_at,
+            chrono::DateTime::<chrono::Utc>::UNIX_EPOCH
+        );
+
+        let summary_path = storage
+            .updates_file_path(&info)
+            .expect("updates path")
+            .parent()
+            .expect("session dir")
+            .join(super::super::SUMMARY_FILE);
+        let mut summary_json: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&summary_path).unwrap()).unwrap();
+        let removed = summary_json
+            .as_object_mut()
+            .expect("summary object")
+            .remove("updated_at");
+        assert!(
+            removed.is_some(),
+            "the stored summary had no updated_at to remove"
+        );
+        std::fs::write(
+            &summary_path,
+            serde_json::to_vec_pretty(&summary_json).unwrap(),
+        )
+        .unwrap();
+
+        let opened = storage.load_summary(&info).await.unwrap();
+        assert_eq!(opened.created_at, created_at);
+        assert_eq!(
+            opened.updated_at,
+            chrono::DateTime::<chrono::Utc>::UNIX_EPOCH
+        );
+        let on_disk = std::fs::read_to_string(&summary_path).unwrap();
+        assert!(
+            !on_disk.contains("\"updated_at\""),
+            "opening must not write a date back, got {on_disk}"
+        );
+
+        let restarted = start_if_enabled(&crate::agent::config::Config::default());
+        let found = search_rows(&restarted, root.path(), needle, cwd).await;
+        let row = found.iter().find(|row| row.session_id == session_id);
+        let Some(row) = row else {
+            panic!("content search after open missed the dateless import, got {found:?}");
+        };
+        assert_eq!(row.updated_at_unix, 0, "a missing date must not become now");
+        assert!(
+            row.matched_fields.iter().any(|field| field == "content"),
+            "the import must match on its transcript, got {found:?}"
+        );
+
+        let kinds = crate::session::persistence::SessionKindIndex::load_in_root(
+            &root.path().join("sessions"),
+        )
+        .unwrap();
+        let kind = kinds.kind(session_id);
+        assert_eq!(
+            kind,
+            crate::session::visibility::ClassifiedSessionKind::Interactive
+        );
+        assert!(crate::session::visibility::policy_admits(
+            crate::session::visibility::HeadlessPolicy::Exclude,
+            kind,
+        ));
+
+        let index = restarted.index().expect("session search is on");
+        index.enqueue(
+            root.path().to_path_buf(),
+            session_id.to_string(),
+            cwd.to_string(),
+        );
+        let mut saw = false;
+        for _ in 0..15 {
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+            let after_open = search_rows(&restarted, root.path(), needle, cwd).await;
+            match after_open.iter().find(|row| row.session_id == session_id) {
+                Some(row) => {
+                    assert_eq!(row.updated_at_unix, 0, "upsert must not invent a date");
+                    saw = true;
+                }
+                None if saw => panic!("upsert dropped the dateless session, got {after_open:?}"),
+                None => {}
+            }
+        }
+        assert!(saw, "search missed the session after the open upsert");
+        let still_on_disk = std::fs::read_to_string(&summary_path).unwrap();
+        assert!(
+            !still_on_disk.contains("\"updated_at\""),
+            "indexing must not write a date back, got {still_on_disk}"
         );
     }
 

@@ -1063,6 +1063,33 @@ fn is_zero(value: &u64) -> bool {
     *value == 0
 }
 
+/// An imported session can omit its timestamps. Epoch stands in for that absence
+/// and is left out of `summary.json` on write, so a later save does not invent a date.
+fn absent_session_timestamp() -> DateTime<Utc> {
+    DateTime::<Utc>::UNIX_EPOCH
+}
+
+fn is_absent_session_timestamp(dt: &DateTime<Utc>) -> bool {
+    *dt == DateTime::<Utc>::UNIX_EPOCH
+}
+
+fn deserialize_session_timestamp<'de, D>(deserializer: D) -> Result<DateTime<Utc>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = Option::<String>::deserialize(deserializer)?;
+    match value
+        .as_deref()
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+    {
+        Some(text) => DateTime::parse_from_rfc3339(text)
+            .map(|dt| dt.with_timezone(&Utc))
+            .map_err(serde::de::Error::custom),
+        None => Ok(DateTime::<Utc>::UNIX_EPOCH),
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct PendingCwdSwitchReminder {
     pub cwd_generation: u64,
@@ -1243,7 +1270,17 @@ pub struct Summary {
     #[serde(default, skip_serializing_if = "is_zero")]
     pub cwd_switch_bookkeeping_generation: u64,
     pub session_summary: String,
+    #[serde(
+        default = "absent_session_timestamp",
+        skip_serializing_if = "is_absent_session_timestamp",
+        deserialize_with = "deserialize_session_timestamp"
+    )]
     pub created_at: DateTime<Utc>,
+    #[serde(
+        default = "absent_session_timestamp",
+        skip_serializing_if = "is_absent_session_timestamp",
+        deserialize_with = "deserialize_session_timestamp"
+    )]
     pub updated_at: DateTime<Utc>,
     pub num_messages: usize,
     #[serde(default)]

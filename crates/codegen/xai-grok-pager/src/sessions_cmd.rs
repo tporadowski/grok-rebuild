@@ -129,13 +129,7 @@ pub async fn run(args: SessionsArgs, agent_config: &AgentConfig) -> Result<()> {
             for hit in &resp.results {
                 let title = display_search_title(&hit.title);
                 let snippet = clean_session_snippet(hit.snippet.as_deref().unwrap_or(""));
-                let time = chrono::DateTime::from_timestamp(hit.updated_at_unix, 0)
-                    .map(|dt| {
-                        dt.with_timezone(&chrono::Local)
-                            .format("%b %d, %l:%M%P")
-                            .to_string()
-                    })
-                    .unwrap_or_default();
+                let time = format_local_search_time(hit.updated_at_unix);
                 outln(format!(
                     "{} (score: {:.2})  {}\n  {}\n  {}",
                     hit.session_id,
@@ -283,6 +277,20 @@ fn flush_snippet_run(out: &mut String, spaces: &mut usize, dirty: &mut bool) {
 fn display_search_title(raw: &str) -> String {
     let cleaned = clean_session_title(raw);
     summary_or_untitled(&cleaned).to_string()
+}
+
+/// Unix epoch is an absent imported date, not an activity time in 1970.
+fn format_local_search_time(updated_at_unix: i64) -> String {
+    if updated_at_unix == 0 {
+        return String::new();
+    }
+    chrono::DateTime::from_timestamp(updated_at_unix, 0)
+        .map(|dt| {
+            dt.with_timezone(&chrono::Local)
+                .format("%b %d, %l:%M%P")
+                .to_string()
+        })
+        .unwrap_or_default()
 }
 
 fn session_list_summary(session: &MergedSession) -> String {
@@ -501,6 +509,12 @@ mod tests {
         let source = cells.get(3).copied().unwrap_or("");
         assert!(source.ends_with('…'), "{status}");
         assert!(crate::util::display_columns(source) <= STATUS_WIDTH);
+    }
+
+    #[test]
+    fn absent_search_time_is_blank() {
+        assert_eq!(format_local_search_time(0), "");
+        assert!(!format_local_search_time(1_700_000_000).is_empty());
     }
 
     #[test]
