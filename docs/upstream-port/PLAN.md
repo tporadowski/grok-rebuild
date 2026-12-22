@@ -56,6 +56,10 @@ Never decompile the official `grok` binary and never paste recovered pseudocode 
 
 Append new entries as `D-019`, `D-020`, and so on. Do not renumber.
 
+### D-493 — Workspace sandbox writes a linked worktree's git dir
+
+`v108-x01`. The workspace profile grants the session folder. A linked worktree's `.git` is a gitfile. `git add` writes the index under the main repository's `.git/worktrees/<name>`, and `git commit` writes objects in the common git dir. Those directories sit outside the worktree, so the sandbox refused them. `essential_writable_paths` (`crates/codegen/xai-grok-sandbox/src/paths.rs`) now adds both when the gitfile and `commondir` name directories that exist. A normal `.git` directory adds nothing. The main checkout itself stays out. Strict does not gain the grant. The next pending row is `v108-x04`.
+
 ### D-492 — Bare feedback and goal status stay in a chat resume
 
 `v108-x14`. A Grok Build 2.0 chat already keeps `/session-info`, `/context`, and `/compact`. Bare `/feedback` never becomes a prompt: the pager opens the form and returns. `/goal status` was only a host-turn echo, which the chat transcript drops. `typed_chat_history_command` now accepts those two lines. A chat prompt of `/goal status` joins the conversation, including when the command is refused. Bare `/feedback` paints a prompt row and `x.ai/session/record_typed` asks the session to keep it. A turn that is already running writes the session-log echo and leaves the live sample alone. `/feedback` with text and `/goal pause` stay out. A Build session does not record them. The next pending row is `v108-x01`.
@@ -2238,7 +2242,7 @@ Refresh these numbers at the end of a session.
 | W6 | Memory | 0 | 0 | 6 | 1 | 0 |
 | W4 | Hooks | 4 | 0 | 31 | 10 | 3 |
 | W5 | Workflows and goals | 0 | 0 | 38 | 7 | 0 |
-| W7 | Worktrees | 4 | 0 | 39 | 4 | 0 |
+| W7 | Worktrees | 3 | 0 | 40 | 4 | 0 |
 | W8 | Sessions, resume, and dashboard | 6 | 0 | 96 | 17 | 7 |
 | W9 | Prompt, mentions, and keyboard | 5 | 0 | 69 | 9 | 3 |
 | W10 | Transcript, density, and copy | 1 | 0 | 81 | 4 | 0 |
@@ -2250,9 +2254,9 @@ Refresh these numbers at the end of a session.
 | W15 | Performance | 5 | 0 | 25 | 7 | 5 |
 | W16 | Fork regression | 0 | 0 | 9 | 0 | 0 |
 
-Catalog rows: 1287. Pending: 130. Skipped: 10. Done: 883. Already: 149. Deferred: 115.
+Catalog rows: 1287. Pending: 129. Skipped: 10. Done: 884. Already: 149. Deferred: 115.
 
-**Next:** `v108-x01`.
+**Next:** `v108-x04`.
 
 ## Waves
 
@@ -2282,7 +2286,7 @@ Pending: 0. Done: 38 (`v108-x14`, D-492; `v107-x08`, D-470; `v90-x07`; `v89-x12`
 
 ### W7 — Worktrees
 
-Pending: 4. Done: 39 (`v90-x13`; `v51-x96`, with `v50-b01`, D-023; `v50-x30`, D-058; `v50-x50`, D-059; `v50-x51`, D-060; `v50-x53`, D-062; `v50-x57`, D-063; `v50-x58`, D-064; `v50-x62`, D-065; `v51-f13` and `v51-f15`, D-066; `v51-f16`, D-067; `v51-f26`, D-068; `v51-x34`, D-069; `v51-x42`, D-070; `v51-x55`, D-071; `v51-x56`, D-072; `v51-x59`, D-073; `v51-x68`, D-074; `v51-x79`, D-075; `v51-x98`, D-076; `v52-x06`, D-077; `v52-x11`, D-078; `v53-x01`, D-079; `v54-x06`, D-080; `v63-f02`, D-082; `v63-x03`, D-083; `v64-f01`, D-084; `v64-x01`, D-085; `v64-x04`, D-086; `v64-x05`, D-087; `v64-x06`, D-088; `v67-f01`, D-089; `v68-f01`, D-090; `v68-x01`, D-091; `v69-f04`, D-092; `v73-x08`, D-093; `v73-x13`, D-094; `v75-x01`, D-095). Already: 4 (`v101-x05`, D-418; `v50-f11`, D-057; `v50-x52`, D-061; `v59-x02`, D-081). Look first: Subcommands such as `detach` and `salvage` already exist. This wave is safety, Jujutsu, missing-folder reporting, and copy behavior, not a new command tree.
+Pending: 3. Done: 40 (`v108-x01`, D-493; `v90-x13`; `v51-x96`, with `v50-b01`, D-023; `v50-x30`, D-058; `v50-x50`, D-059; `v50-x51`, D-060; `v50-x53`, D-062; `v50-x57`, D-063; `v50-x58`, D-064; `v50-x62`, D-065; `v51-f13` and `v51-f15`, D-066; `v51-f16`, D-067; `v51-f26`, D-068; `v51-x34`, D-069; `v51-x42`, D-070; `v51-x55`, D-071; `v51-x56`, D-072; `v51-x59`, D-073; `v51-x68`, D-074; `v51-x79`, D-075; `v51-x98`, D-076; `v52-x06`, D-077; `v52-x11`, D-078; `v53-x01`, D-079; `v54-x06`, D-080; `v63-f02`, D-082; `v63-x03`, D-083; `v64-f01`, D-084; `v64-x01`, D-085; `v64-x04`, D-086; `v64-x05`, D-087; `v64-x06`, D-088; `v67-f01`, D-089; `v68-f01`, D-090; `v68-x01`, D-091; `v69-f04`, D-092; `v73-x08`, D-093; `v73-x13`, D-094; `v75-x01`, D-095). Already: 4 (`v101-x05`, D-418; `v50-f11`, D-057; `v50-x52`, D-061; `v59-x02`, D-081). Look first: Subcommands such as `detach` and `salvage` already exist. This wave is safety, Jujutsu, missing-folder reporting, and copy behavior, not a new command tree.
 
 ### W8 — Sessions, resume, and dashboard
 
@@ -2507,7 +2511,7 @@ id | status | wave | kind | flag | covered | note
 - v75-x01 | done | W7 | Bug Fixes |  |  | **Notes above a queued prompt**, such as a model switch result or a ready worktree, stay on screen when the prompt starts instead of scrolling out of view.
 - v90-x13 | done | W7 | Bug Fixes |  |  | **Worktree forks** preserve the original session title even when the source is renamed during creation.
 - v101-x05 | already | W7 | Bug Fixes |  |  | **A fork into a new worktree in Grok Build 2.0** keeps images, attached files, and code citations from the source prompts.
-- v108-x01 | pending | W7 | Bug Fixes |  |  | **Git commit and add** work inside git worktrees when using the workspace sandbox profile.
+- v108-x01 | done | W7 | Bug Fixes |  |  | **Git commit and add** work inside git worktrees when using the workspace sandbox profile.
 - v110-x20 | pending | W7 | Bug Fixes |  |  | On Linux, `grok worktree rm` leaves a worktree in place when a sandbox profile is hiding a file in it.
 - v111-x07 | pending | W7 | Bug Fixes |  |  | **Worktree removal refusal** now prints the full path so the suggested recovery command succeeds.
 - v113-x02 | pending | W7 | Bug Fixes |  |  | **Creating a worktree** now fails early with a clear message when the git folder cannot be written.

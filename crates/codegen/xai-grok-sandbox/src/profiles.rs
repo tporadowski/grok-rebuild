@@ -1336,6 +1336,67 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    #[test]
+    fn workspace_profile_writes_a_linked_worktree_git_dir() {
+        let root = std::env::temp_dir().join(format!(
+            "grok-worktree-git-{}",
+            std::process::id()
+        ));
+        let main_git = root.join("main").join(".git");
+        let wt_git = main_git.join("worktrees").join("wt");
+        let worktree = root.join("worktree");
+        std::fs::create_dir_all(&wt_git).unwrap();
+        std::fs::create_dir_all(&worktree).unwrap();
+        std::fs::write(wt_git.join("commondir"), "../..\n").unwrap();
+        std::fs::write(worktree.join(".git"), "gitdir: ../main/.git/worktrees/wt\n").unwrap();
+        let config = SandboxConfig::default();
+        let profile = ProfileName::Workspace
+            .resolve_profile(&worktree, &config)
+            .expect("workspace resolves");
+        let main_git = dunce::canonicalize(&main_git).unwrap();
+        let wt_git = dunce::canonicalize(&wt_git).unwrap();
+        assert!(
+            profile.read_write.iter().any(|path| path == &wt_git),
+            "git add writes the worktree index: {:?}",
+            profile.read_write
+        );
+        assert!(
+            profile.read_write.iter().any(|path| path == &main_git),
+            "git commit writes objects in the common git dir: {:?}",
+            profile.read_write
+        );
+        assert!(
+            profile
+                .read_write
+                .iter()
+                .all(|path| path != &root.join("main")),
+            "the main checkout stays outside the grant"
+        );
+        let strict = ProfileName::Strict
+            .resolve_profile(&worktree, &config)
+            .expect("strict resolves");
+        assert!(
+            strict
+                .read_write
+                .iter()
+                .all(|path| path != &wt_git && path != &main_git),
+            "strict does not gain the linked git dirs"
+        );
+        let repo = root.join("repo");
+        std::fs::create_dir_all(repo.join(".git")).unwrap();
+        let plain = ProfileName::Workspace
+            .resolve_profile(&repo, &config)
+            .expect("plain repo resolves");
+        assert!(
+            plain
+                .read_write
+                .iter()
+                .all(|path| !path.starts_with(&main_git)),
+            "a normal .git directory adds no outside git dir"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     fn custom_ca_paths_skip_empty_values_and_repeat_a_path_once() {
         let paths = custom_ca_certificate_paths_from([
             String::new(),
