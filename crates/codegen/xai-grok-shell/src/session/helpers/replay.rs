@@ -447,7 +447,16 @@ impl ReplayState {
 
     fn handle_agent_chunk(&mut self, chunk: &agent_client_protocol::ContentChunk) {
         if crate::session::storage::is_host_turn_chunk(chunk) {
+            // The typed command stays out of the model transcript. Its output is
+            // history: a later rewind or cancel keeps the text the command showed.
             self.flush_host_turn_boundary();
+            if let agent_client_protocol::ContentBlock::Text(t) = &chunk.content {
+                let text = t.text.trim();
+                if !text.is_empty() {
+                    self.conversation
+                        .push(ConversationItem::assistant(text.to_string()));
+                }
+            }
             return;
         }
 
@@ -689,11 +698,38 @@ mod tests {
             vec![
                 "real user",
                 "real assistant",
+                "host-only slash output",
                 "next real user",
                 "next real assistant"
             ]
         );
         assert_eq!(result.prompt_index_reached, 2);
+    }
+
+    #[test]
+    fn replay_keeps_builtin_output_after_rewind_to_start() {
+        let tmp = TempDir::new().unwrap();
+        let updates = vec![
+            make_user_update_pi("s1", "old prompt", 0),
+            make_agent_update("s1", "old answer"),
+            make_rewind_marker(0),
+            make_host_turn_update("s1", "/hooks-list", true),
+            make_host_turn_update("s1", "Loaded hooks (0)", false),
+        ];
+        let result = replay_updates(&updates, tmp.path(), 1);
+        let texts = texts_of(&result);
+        assert!(
+            !texts.iter().any(|text| text == "old prompt" || text == "old answer"),
+            "rewind to the start drops the discarded turn, got {texts:?}"
+        );
+        assert!(
+            texts.iter().any(|text| text == "Loaded hooks (0)"),
+            "builtin output typed after the rewind stays in history, got {texts:?}"
+        );
+        assert!(
+            !texts.iter().any(|text| text == "/hooks-list"),
+            "the typed command stays out of the model transcript, got {texts:?}"
+        );
     }
 
     fn make_rewind_marker(target: usize) -> SessionUpdate {

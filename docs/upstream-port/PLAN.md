@@ -56,6 +56,10 @@ Never decompile the official `grok` binary and never paste recovered pseudocode 
 
 Append new entries as `D-019`, `D-020`, and so on. Do not renumber.
 
+### D-482 — Builtin command output stays in session history
+
+`v108-x19`. A built-in command's reply is a host-turn agent chunk. Replay and the chat-history rebuild used to drop that chunk, so a rewind that restores the conversation, and a cancel that snapshots it, lost the text. The typed command stays out of the model transcript. The reply is an assistant item: `handle_agent_chunk` in `crates/codegen/xai-grok-shell/src/session/helpers/replay.rs`, `ChatReducer::on_agent_chunk` in `crates/codegen/xai-grok-shell/src/session/storage/mod.rs`, and `send_host_turn_slash_command_output` in `crates/codegen/xai-grok-shell/src/session/acp_session.rs`. `replay_keeps_builtin_output_after_rewind_to_start` keeps `Loaded hooks (0)` after a rewind to the start and drops the discarded turn. `rebuild_keeps_builtin_command_output` keeps the same reply in `chat_history.jsonl`. The next pending row is `v108-x20`.
+
 ### D-481 — A slash after rewind-to-start replays on load
 
 `v108-x16`. The persistence actor holds the latest ACP chunk until the next one. A `RewindMarker` used to be written while that chunk was still buffered, so the chunk landed after the marker. Rewinding to the start then replayed that discarded turn ahead of the slash commands typed next. `SessionUpdate::Xai` for `RewindMarker` now drains the buffer first (`crates/codegen/xai-grok-shell/src/session/persistence.rs`). `slash_after_rewind_to_start_replays_after_the_marker` leaves `old prompt` before the marker and replays `/compact` then `/session-info`. The next pending row is `v108-x19`.
@@ -2189,7 +2193,7 @@ Refresh these numbers at the end of a session.
 | Wave | Name | Pending | Skipped | Done | Already | Deferred |
 |---|---|---:|---:|---:|---:|---:|
 | W1 | Breaking changes | 0 | 0 | 6 | 0 | 2 |
-| W2 | CLI surface | 22 | 0 | 48 | 17 | 19 |
+| W2 | CLI surface | 21 | 0 | 49 | 17 | 19 |
 | W3 | Permissions, sandbox, and config | 30 | 0 | 35 | 14 | 13 |
 | W6 | Memory | 0 | 0 | 6 | 1 | 0 |
 | W4 | Hooks | 6 | 0 | 29 | 10 | 3 |
@@ -2206,9 +2210,9 @@ Refresh these numbers at the end of a session.
 | W15 | Performance | 5 | 0 | 25 | 7 | 5 |
 | W16 | Fork regression | 0 | 0 | 9 | 0 | 0 |
 
-Catalog rows: 1287. Pending: 141. Skipped: 10. Done: 873. Already: 149. Deferred: 114.
+Catalog rows: 1287. Pending: 140. Skipped: 10. Done: 874. Already: 149. Deferred: 114.
 
-**Next:** `v108-x19`.
+**Next:** `v108-x20`.
 
 ## Waves
 
@@ -2218,7 +2222,7 @@ Pending: 0. Done: 6. Deferred: 2 (`v108-b01`; `v51-b01`, D-020). Look first: Sha
 
 ### W2 — CLI surface
 
-Pending: 22. Done: 48 (`v108-x16`, D-481; `v108-x13`, D-480; `v108-x12`, D-479; `v108-x11`, D-478; `v108-x10`, D-477; `v107-x09`; `v106-f01`, D-459; `v104-x09`, D-447; `v104-x04`, D-444; `v104-f01`, D-443; `v103-x12`; `v103-x10`; `v103-x03`; `v102-x14`, D-432; `v102-x11`, D-430; `v102-x07`, D-428; `v102-x03`, D-425; `v102-x02`, D-424; `v101-x04`, D-416; `v101-x02`, D-415; `v101-x01`, D-414; `v100-x02`, D-403; `v99-f07`, D-387; `v99-f05`, D-386; `v99-f03`, D-384; `v92-f01`; `v91-f04`; `v91-f03`; `v89-f02`). Already: 17 (`v107-x13`, D-469; `v107-x12`, D-468; `v106-x13`, D-464; `v106-x12`, D-463; `v106-x11`, D-462; `v106-x10`, D-461; `v106-x08`, D-460; `v104-x11`, D-449; `v104-x10`, D-448; `v103-x09`, D-438; `v103-x07`, D-437; `v102-x08`, D-429; `v100-x06`, D-406; `v100-x05`, D-405; `v100-x03`, D-404; `v99-f08`, D-388; `v89-x07`, D-335). Deferred: 19 (`v104-x08`, D-446; `v104-x06`, D-445; `v103-x11`, D-439; `v103-x05`, D-436; `v103-x04`, D-435; `v102-x12`, D-431; `v102-x06`, D-427; `v102-x04`, D-426; `v101-x08`, D-417; `v99-f04`, D-385; `v99-x08`; `v99-x14`; `v109-f05`; `v110-f02`; `v111-f02`; `v111-x15`; `v112-x06`; `v112-x15`; `v86-x21`, D-265). Look first: Clap structs in `crates/codegen/xai-grok-pager-bin/src/main.rs`. `grok -p --resume` with another flag names that flag (`v86-x32`, D-266). Cursor worker already exists: `xai-grok-shell/src/agent/cursor_worker_config.rs` and the leader's `CursorWorkerStartArgs`. `grok usage` today prints session tokens. A plan-limit query that needs a background service not present in this tree is deferred, not invented. Bundled MinGit selects schannel in its system gitconfig when a child is given that git, and when the installer publishes the tree. A global or repo backend still wins. Windows was not run (`v83-x03`, D-239).
+Pending: 21. Done: 49 (`v108-x19`, D-482; `v108-x16`, D-481; `v108-x13`, D-480; `v108-x12`, D-479; `v108-x11`, D-478; `v108-x10`, D-477; `v107-x09`; `v106-f01`, D-459; `v104-x09`, D-447; `v104-x04`, D-444; `v104-f01`, D-443; `v103-x12`; `v103-x10`; `v103-x03`; `v102-x14`, D-432; `v102-x11`, D-430; `v102-x07`, D-428; `v102-x03`, D-425; `v102-x02`, D-424; `v101-x04`, D-416; `v101-x02`, D-415; `v101-x01`, D-414; `v100-x02`, D-403; `v99-f07`, D-387; `v99-f05`, D-386; `v99-f03`, D-384; `v92-f01`; `v91-f04`; `v91-f03`; `v89-f02`). Already: 17 (`v107-x13`, D-469; `v107-x12`, D-468; `v106-x13`, D-464; `v106-x12`, D-463; `v106-x11`, D-462; `v106-x10`, D-461; `v106-x08`, D-460; `v104-x11`, D-449; `v104-x10`, D-448; `v103-x09`, D-438; `v103-x07`, D-437; `v102-x08`, D-429; `v100-x06`, D-406; `v100-x05`, D-405; `v100-x03`, D-404; `v99-f08`, D-388; `v89-x07`, D-335). Deferred: 19 (`v104-x08`, D-446; `v104-x06`, D-445; `v103-x11`, D-439; `v103-x05`, D-436; `v103-x04`, D-435; `v102-x12`, D-431; `v102-x06`, D-427; `v102-x04`, D-426; `v101-x08`, D-417; `v99-f04`, D-385; `v99-x08`; `v99-x14`; `v109-f05`; `v110-f02`; `v111-f02`; `v111-x15`; `v112-x06`; `v112-x15`; `v86-x21`, D-265). Look first: Clap structs in `crates/codegen/xai-grok-pager-bin/src/main.rs`. `grok -p --resume` with another flag names that flag (`v86-x32`, D-266). Cursor worker already exists: `xai-grok-shell/src/agent/cursor_worker_config.rs` and the leader's `CursorWorkerStartArgs`. `grok usage` today prints session tokens. A plan-limit query that needs a background service not present in this tree is deferred, not invented. Bundled MinGit selects schannel in its system gitconfig when a child is given that git, and when the installer publishes the tree. A global or repo backend still wins. Windows was not run (`v83-x03`, D-239).
 
 ### W3 — Permissions, sandbox, and config
 
@@ -3195,7 +3199,7 @@ id | status | wave | kind | flag | covered | note
 - v108-x12 | done | W2 | Bug Fixes |  |  | **In Grok Build 2.0**, several messages sent into the same running turn each arrive.
 - v108-x13 | done | W2 | Bug Fixes |  |  | **In Grok Build 2.0**, session history includes typed `/session-info`, `/context`, and `/compact` commands.
 - v108-x16 | done | W2 | Bug Fixes |  |  | **In Grok Build 2.0**, slash commands sent right after rewinding to the start of a session replay correctly on load.
-- v108-x19 | pending | W2 | Bug Fixes |  |  | **In Grok Build 2.0**, built-in command output appears in session history after rewinds and cancels.
+- v108-x19 | done | W2 | Bug Fixes |  |  | **In Grok Build 2.0**, built-in command output appears in session history after rewinds and cancels.
 - v108-x20 | pending | W2 | Bug Fixes |  |  | **In Grok Build 2.0**, goal control commands and bare `/deep-research` replay on session load.
 - v108-x27 | pending | W2 | Bug Fixes |  |  | **In Grok Build 2.0**, resuming a chat started from another device no longer shows an incorrect warning.
 - v108-x28 | pending | W2 | Bug Fixes |  |  | **In Grok Build 2.0**, typed commands such as `/context` stay in the right place in history while a goal is running.

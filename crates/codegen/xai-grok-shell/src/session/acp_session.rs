@@ -1352,6 +1352,14 @@ impl SessionActor {
         self.send_slash_command_output_with_meta(text, None).await;
     }
     async fn send_host_turn_slash_command_output(&self, text: &str) {
+        let trimmed = text.trim();
+        if !trimmed.is_empty() {
+            // Session history keeps the text a built-in command showed. A later
+            // rewind or cancel restores this conversation, so the line has to be in it.
+            self.chat_state_handle.push_assistant_response(
+                crate::sampling::ConversationItem::assistant(trimmed.to_string()),
+            );
+        }
         let mut chunk_meta = serde_json::Map::new();
         chunk_meta.insert(
             crate::session::storage::HOST_TURN_META_KEY.into(),

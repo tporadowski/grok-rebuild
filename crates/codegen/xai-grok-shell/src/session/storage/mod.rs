@@ -435,7 +435,15 @@ pub(crate) mod chat_rebuild {
 
         fn on_agent_chunk(&mut self, chunk: &acp::ContentChunk) -> Vec<ConversationItem> {
             if super::is_host_turn_chunk(chunk) {
-                return self.flush_host_turn_boundary();
+                let mut out = self.flush_host_turn_boundary();
+                if let acp::ContentBlock::Text(text) = &chunk.content {
+                    let text = text.text.trim();
+                    if !text.is_empty() {
+                        out.push(ConversationItem::assistant(text.to_string()));
+                        self.item_count += 1;
+                    }
+                }
+                return out;
             }
             let mut out = Vec::new();
 
@@ -2264,6 +2272,31 @@ mod tests {
 
         fn agent(text: &str) -> acp::SessionUpdate {
             acp::SessionUpdate::AgentMessageChunk(text_chunk(text))
+        }
+
+        fn host(text: &str, user_row: bool) -> acp::SessionUpdate {
+            let chunk = text_chunk(text).meta(
+                serde_json::json!({ "hostTurn": true })
+                    .as_object()
+                    .cloned(),
+            );
+            if user_row {
+                acp::SessionUpdate::UserMessageChunk(chunk)
+            } else {
+                acp::SessionUpdate::AgentMessageChunk(chunk)
+            }
+        }
+
+        #[test]
+        fn rebuild_keeps_builtin_command_output() {
+            let items = rebuild(vec![
+                user("hello"),
+                agent("hi"),
+                host("/hooks-list", true),
+                host("Loaded hooks (0)", false),
+            ]);
+            let texts: Vec<String> = items.iter().map(ConversationItem::text_content).collect();
+            assert_eq!(texts, vec!["hello", "hi", "Loaded hooks (0)"]);
         }
 
         /// A persisted interjection chunk as the shell writes it: framed text plus the `interjection` flag.
