@@ -1315,17 +1315,34 @@ impl AgentView {
         ok: bool,
         running_prompt_id: Option<String>,
     ) -> bool {
+        // Captured before finish clears the in-flight row. An armed ack means the
+        // shell has not accepted this prompt, so a brief drop must send it again.
+        let waiting = self.unacked_waiting_prompt();
         let finalized = self.finish_session_reload(generation, ok);
         if finalized {
             self.release_stale_execute_plan_prompt(running_prompt_id.as_deref());
         }
+        let mut adopted = false;
         if finalized
             && let Some(pid) = running_prompt_id
             && self.should_adopt_running_prompt(&pid)
         {
             self.adopt_running_prompt(pid);
+            adopted = true;
+        }
+        if finalized && ok && !adopted {
+            if let Some(prompt) = waiting {
+                self.session.enqueue_in_flight_prompt_front(prompt);
+            }
         }
         finalized
+    }
+    /// The prompt this client sent and the shell has not accepted yet.
+    fn unacked_waiting_prompt(&self) -> Option<crate::app::agent::InFlightPrompt> {
+        if self.prompt_ack.is_none() {
+            return None;
+        }
+        self.session.in_flight_prompt.clone()
     }
     /// Resolve a closed window per the three [`SessionReload`] outcomes.
     /// The success-with-cursor branch *reuses* the stash and moves the tail entries into it: nothing multi-MB drops, so callers must NOT purge.

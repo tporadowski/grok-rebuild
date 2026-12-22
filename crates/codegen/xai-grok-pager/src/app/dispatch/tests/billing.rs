@@ -368,6 +368,42 @@ fn reconnect_drops_upgrade_retry_line_when_the_send_is_unacked() {
     );
 }
 
+/// A prompt still waiting for the shell is queued again when the reload succeeds.
+#[test]
+fn a_waiting_prompt_is_queued_again_after_reconnect() {
+    let mut app = test_app_with_agent();
+    let agent = app.agents.get_mut(&AgentId(0)).unwrap();
+    agent.session.in_flight_prompt = Some(test_stashed_prompt("still waiting"));
+    agent.session.current_prompt_id = Some("p-wait".into());
+    agent.session.state = crate::app::agent::AgentState::TurnRunning;
+    agent.arm_prompt_ack("p-wait", std::time::Instant::now());
+    agent.begin_session_reload(1);
+    assert!(agent.finalize_reload_and_maybe_adopt(1, true, None));
+    assert!(
+        agent
+            .session
+            .pending_prompts
+            .iter()
+            .any(|prompt| prompt.text == "still waiting"),
+        "the unacked prompt must be delivered again"
+    );
+    assert!(agent.session.state.is_idle());
+
+    let agent = app.agents.get_mut(&AgentId(0)).unwrap();
+    agent.session.pending_prompts.clear();
+    agent.session.in_flight_prompt = Some(test_stashed_prompt("already running"));
+    agent.session.current_prompt_id = Some("p-user".into());
+    agent.session.state = crate::app::agent::AgentState::TurnRunning;
+    agent.arm_prompt_ack("p-user", std::time::Instant::now());
+    agent.begin_session_reload(2);
+    assert!(agent.finalize_reload_and_maybe_adopt(2, true, Some("p-user".into())));
+    assert!(
+        agent.session.pending_prompts.is_empty(),
+        "a prompt the reloaded session is already running is not sent twice"
+    );
+    assert!(agent.session.state.is_turn_running());
+}
+
 /// Once the shell has acknowledged the send, reconnect keeps the line.
 #[test]
 fn reconnect_keeps_upgrade_retry_line_when_the_send_was_acked() {
