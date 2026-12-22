@@ -1617,6 +1617,8 @@ pub(crate) async fn spawn_session_actor(
         )
     } else {
         let git_root = xai_grok_workspace::session::git::find_git_root_from_path(cwd_path).ok();
+        let another_checkout =
+            xai_grok_workspace::session::git::session_is_another_checkout(cwd_path);
         let (inputs, disabled) = crate::util::hooks::session_hook_inputs();
         let (registry, errors) = crate::util::hooks::discover_hooks_at(
             &inputs,
@@ -1624,7 +1626,7 @@ pub(crate) async fn spawn_session_actor(
             Some(cwd_path),
             &rebuild_spec.compat,
             xai_grok_hooks::trust::Trust::from_verdict(project_trusted),
-            startup_hints.non_interactive,
+            startup_hints.non_interactive || another_checkout,
         );
         for e in &errors {
             tracing::warn!(error = ?e, "hook loading error");
@@ -1640,9 +1642,12 @@ pub(crate) async fn spawn_session_actor(
     };
     let plugin_hook_source = if is_subagent_spawn {
         xai_grok_agent::plugins::hooks_adapter::PluginHookSource::Parent
-    } else if !project_trusted {
-        // Plugin hooks wait until the folder is trusted. Managed hooks already
-        // loaded above still run.
+    } else if !project_trusted
+        && !xai_grok_workspace::session::git::session_is_another_checkout(cwd_path)
+    {
+        // Plugin hooks wait until the folder is trusted. A session started in
+        // another checkout, such as `grok -w`, still runs them. Managed hooks
+        // already loaded above still run.
         xai_grok_agent::plugins::hooks_adapter::PluginHookSource::Registry(None)
     } else {
         xai_grok_agent::plugins::hooks_adapter::PluginHookSource::Registry(
@@ -1662,7 +1667,10 @@ pub(crate) async fn spawn_session_actor(
         .map(|e| e.to_string())
         .collect();
     _hook_load_errors.extend(carried_hook_errors);
-    if !is_subagent_spawn && project_trusted {
+    if !is_subagent_spawn
+        && (project_trusted
+            || xai_grok_workspace::session::git::session_is_another_checkout(cwd_path))
+    {
         if let Some(plugins) = plugin_registry.as_deref() {
             _hook_load_errors.extend(
                 xai_grok_agent::plugins::hooks_adapter::active_plugin_hook_load_errors(plugins),

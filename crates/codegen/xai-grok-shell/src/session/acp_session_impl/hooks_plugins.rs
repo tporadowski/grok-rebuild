@@ -797,6 +797,7 @@ impl SessionActor {
         // Reconcile folder-trust so a mid-session /hooks-trust (or --trust) grant counts on reload, then gate project hook sources on the verdict
         let cwd = std::path::Path::new(&self.session_info.cwd);
         let is_trusted = crate::agent::folder_trust::resolve_and_record(cwd, None, false);
+        let another_checkout = xai_grok_workspace::session::git::session_is_another_checkout(cwd);
         // discover_hooks is the single load entry point, so all vendors (compat and native) and custom hook-paths match the session-startup sites
         let (inputs, disabled) = crate::util::hooks::session_hook_inputs();
         let (registry, errors) = crate::util::hooks::discover_hooks_at(
@@ -805,13 +806,13 @@ impl SessionActor {
             Some(cwd),
             &self.rebuild_spec.compat,
             xai_grok_hooks::trust::Trust::from_verdict(is_trusted),
-            self.attach_non_interactive.get(),
+            self.attach_non_interactive.get() || another_checkout,
         );
         for err in &errors {
             tracing::warn!("hook reload error: {err}");
         }
         *self.hook_load_errors.borrow_mut() = errors.iter().map(|e| e.to_string()).collect();
-        if is_trusted {
+        if is_trusted || another_checkout {
             let plugin_errors = self
                 .plugin_registry
                 .borrow()
@@ -823,7 +824,7 @@ impl SessionActor {
         // Clone the Arc out of the RefCell so the borrow is dropped immediately.
         let plugin_registry_snapshot = self.plugin_registry.borrow().clone();
         // Plugin hooks wait for folder trust. Managed hooks from discovery stay.
-        let plugin_source = if is_trusted {
+        let plugin_source = if is_trusted || another_checkout {
             xai_grok_agent::plugins::hooks_adapter::PluginHookSource::Registry(
                 plugin_registry_snapshot.as_deref(),
             )

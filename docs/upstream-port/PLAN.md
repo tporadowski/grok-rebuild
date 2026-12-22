@@ -56,6 +56,10 @@ Never decompile the official `grok` binary and never paste recovered pseudocode 
 
 Append new entries as `D-019`, `D-020`, and so on. Do not renumber.
 
+### D-536 — A worktree session keeps user and plugin hooks
+
+`v110-x06`. `session_is_another_checkout` (`crates/codegen/xai-grok-workspace/src/session/git.rs`) is a linked worktree, or a directory under the Grok worktrees folder. Session start and hook reload then keep user hooks and plugin hooks for that folder. Project hooks still wait until the folder is trusted. The next pending row is `v110-x20`.
+
 ### D-535 — A team network limit has no shell prompt to rewrite
 
 `v110-x25`. With the sandbox off, a team network limit should be explained instead of an empty shell allowlist. Searched permission rules, the command sandbox, the egress proxy, and managed settings. None of them tell the user the shell allowlist is empty, and managed settings have no team network allowlist. There is no prompt to change. The next pending row is `v110-x06`.
@@ -2414,7 +2418,7 @@ Refresh these numbers at the end of a session.
 | W2 | CLI surface | 12 | 0 | 55 | 17 | 22 |
 | W3 | Permissions, sandbox, and config | 11 | 0 | 49 | 16 | 16 |
 | W6 | Memory | 0 | 0 | 6 | 1 | 0 |
-| W4 | Hooks | 4 | 0 | 31 | 10 | 3 |
+| W4 | Hooks | 3 | 0 | 32 | 10 | 3 |
 | W5 | Workflows and goals | 0 | 0 | 38 | 7 | 0 |
 | W7 | Worktrees | 3 | 0 | 40 | 4 | 0 |
 | W8 | Sessions, resume, and dashboard | 3 | 0 | 99 | 17 | 7 |
@@ -2428,9 +2432,9 @@ Refresh these numbers at the end of a session.
 | W15 | Performance | 5 | 0 | 25 | 7 | 5 |
 | W16 | Fork regression | 0 | 0 | 9 | 0 | 0 |
 
-Catalog rows: 1287. Pending: 85. Skipped: 10. Done: 918. Already: 152. Deferred: 122.
+Catalog rows: 1287. Pending: 84. Skipped: 10. Done: 919. Already: 152. Deferred: 122.
 
-**Next:** `v110-x06`.
+**Next:** `v110-x20`.
 
 ## Waves
 
@@ -2452,7 +2456,7 @@ Pending: 0. Done: 6. Already: 1 (`v73-x12`, D-056). Look first: Do this after W1
 
 ### W4 — Hooks
 
-Pending: 4. Done: 31 (`v108-x24`, D-491; `v108-x23`, D-490; `v100-x09`, D-407; `v92-x04`; `v91-x02`; `v89-f03`; `v88-x21`). Already: 10. Deferred: 3 (`v51-x37`, `v52-x17`, D-041; `v82-x02`, D-232). Look first: Search `xai-grok-hooks` and the shell hook loader. `fail_closed` already exists for managed requirements; hook JSON `failClosed` is a different flag until you find it in the hook schema. Nothing names Grok's own Node settings, and a batch start still shares its outcome identity on purpose (`v82-x02`, D-232).
+Pending: 3. Done: 32 (`v110-x06`, D-536; `v108-x24`, D-491; `v108-x23`, D-490; `v100-x09`, D-407; `v92-x04`; `v91-x02`; `v89-f03`; `v88-x21`). Already: 10. Deferred: 3 (`v51-x37`, `v52-x17`, D-041; `v82-x02`, D-232). Look first: Search `xai-grok-hooks` and the shell hook loader. `fail_closed` already exists for managed requirements; hook JSON `failClosed` is a different flag until you find it in the hook schema. Nothing names Grok's own Node settings, and a batch start still shares its outcome identity on purpose (`v82-x02`, D-232).
 
 ### W5 — Workflows and goals
 
@@ -2604,7 +2608,7 @@ id | status | wave | kind | flag | covered | note
 - v100-x09 | done | W4 | Bug Fixes |  |  | **A prompt blocked by a submit hook** is not sent to the model on the next turn.
 - v108-x23 | done | W4 | Bug Fixes |  |  | **Hook disable commands** report when no hook is loaded instead of falsely succeeding.
 - v108-x24 | done | W4 | Bug Fixes |  |  | **Hooks** run when you start Grok inside a subfolder of a trusted repository under a strict or minimal profile.
-- v110-x06 | pending | W4 | Bug Fixes |  |  | In Grok Build 2.0, user and plugin hooks run in a session you start in another folder, such as with `grok -w`.
+- v110-x06 | done | W4 | Bug Fixes |  |  | In Grok Build 2.0, user and plugin hooks run in a session you start in another folder, such as with `grok -w`.
 - v111-x22 | pending | W4 | Bug Fixes |  |  | **Hooks under network profiles** now correctly use sandbox proxy settings instead of their own.
 - v112-f03 | pending | W4 | Features |  |  | **Hook load errors** are shown when starting a session or reloading hooks.
 - v113-f02 | pending | W4 | Features |  |  | **SubagentStart hooks** can add context to a subagent before its first request, and a non-zero exit never blocks the subagent.

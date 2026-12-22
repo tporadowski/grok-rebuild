@@ -527,13 +527,12 @@ fn forge_route(remote_url: &str) -> Option<ForgeRoute> {
         return None;
     }
     let host = host.strip_prefix("www.").unwrap_or(host);
-    let kind = if host == "github.com" || host.starts_with("github.") || host.ends_with(".github.com")
+    let kind = if host == "github.com"
+        || host.starts_with("github.")
+        || host.ends_with(".github.com")
     {
         ForgeKind::GitHub
-    } else if host == "gitlab.com"
-        || host.starts_with("gitlab.")
-        || host.ends_with(".gitlab.com")
-    {
+    } else if host == "gitlab.com" || host.starts_with("gitlab.") || host.ends_with(".gitlab.com") {
         ForgeKind::GitLab
     } else if host == "bitbucket.org" {
         ForgeKind::Bitbucket
@@ -667,6 +666,26 @@ pub fn find_main_repo_root_from_path(path: &Path) -> Result<PathBuf> {
         return Ok(found);
     }
     Ok(path.to_path_buf())
+}
+
+/// The session folder is a checkout other than the repository's main tree.
+/// A linked worktree is one, and so is a directory under the Grok worktrees
+/// folder (`grok -w`). A normal repository, including a subfolder of it, is not.
+pub fn session_is_another_checkout(cwd: &Path) -> bool {
+    if let (Ok(here), Ok(main)) = (
+        find_git_root_from_path(cwd),
+        find_main_repo_root_from_path(cwd),
+    ) {
+        let here = dunce::canonicalize(&here).unwrap_or(here);
+        let main = dunce::canonicalize(&main).unwrap_or(main);
+        if here != main {
+            return true;
+        }
+    }
+    let worktrees = xai_grok_config::grok_home().join("worktrees");
+    let cwd = dunce::canonicalize(cwd).unwrap_or_else(|_| cwd.to_path_buf());
+    let worktrees = dunce::canonicalize(&worktrees).unwrap_or(worktrees);
+    cwd.starts_with(&worktrees)
 }
 
 /// Walk up from `start` to the directory whose `.git` is `git_dir`.
@@ -2364,7 +2383,9 @@ async fn pop_own_stash(git_root: &Path, stash_sha: &str) -> bool {
             .is_ok();
     };
     let spec = format!("stash@{{{index}}}");
-    git_cli_mut(git_root, &["stash", "pop", &spec]).await.is_ok()
+    git_cli_mut(git_root, &["stash", "pop", &spec])
+        .await
+        .is_ok()
 }
 
 /// Checkout did not land. Drop the pre-checkout stash back into the work tree.
@@ -3964,3 +3985,32 @@ pub fn build_restore_decision(
 #[cfg(test)]
 #[path = "git_restore_code_tests.rs"]
 mod restore_code_tests;
+
+#[cfg(test)]
+mod another_checkout_tests {
+    use super::session_is_another_checkout;
+
+    fn repo_with_commit(path: &std::path::Path) -> git2::Repository {
+        std::fs::create_dir_all(path).unwrap();
+        let repo = git2::Repository::init(path).unwrap();
+        let sig = git2::Signature::now("t", "t@t").unwrap();
+        let mut index = repo.index().unwrap();
+        let oid = index.write_tree().unwrap();
+        let tree = repo.find_tree(oid).unwrap();
+        repo.commit(Some("HEAD"), &sig, &sig, "init", &tree, &[])
+            .unwrap();
+        drop(tree);
+        repo
+    }
+
+    #[test]
+    fn a_linked_worktree_is_another_checkout() {
+        let dir = tempfile::tempdir().unwrap();
+        let main = dir.path().join("main");
+        let repo = repo_with_commit(&main);
+        let worktree = dir.path().join("wt");
+        repo.worktree("wt", &worktree, None).unwrap();
+        assert!(session_is_another_checkout(&worktree));
+        assert!(!session_is_another_checkout(&main));
+    }
+}
