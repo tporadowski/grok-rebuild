@@ -3668,6 +3668,21 @@ fn set_session_mode_failed_clears_abandoned_intent() {
         "failed set_mode must drop Abandoned so a later Default cannot commit it"
     );
     assert!(agent.plan_approval_view.is_some());
+    let toast = agent.toast.as_ref().map(|(text, _)| text.as_str()).unwrap_or("");
+    assert!(
+        toast.contains("Couldn't leave plan mode"),
+        "a failed mode switch must say so, got {toast:?}"
+    );
+    assert!(
+        (0..agent.scrollback.len()).any(|index| {
+            matches!(
+                agent.scrollback.entry(index).map(|entry| &entry.block),
+                Some(crate::scrollback::block::RenderBlock::System(block))
+                    if block.text.contains("Couldn't leave plan mode")
+            )
+        }),
+        "the failure stays in the session after the toast"
+    );
 }
 
 #[test]

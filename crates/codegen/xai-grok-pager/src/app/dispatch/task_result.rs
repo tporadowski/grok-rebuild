@@ -496,6 +496,22 @@ fn strip_delete_session_prefix(error: &str) -> &str {
     }
 }
 
+/// The optimistic mode is cleared. This names the switch that did not stick.
+pub(super) fn session_mode_switch_failure(
+    plan_pending: Option<bool>,
+    session_mode: Option<&xai_grok_tools::types::SessionMode>,
+) -> String {
+    let failed = match (plan_pending, session_mode) {
+        (Some(true), _) | (_, Some(xai_grok_tools::types::SessionMode::Plan)) => {
+            "Couldn't switch to plan mode."
+        }
+        (Some(false), _) => "Couldn't leave plan mode.",
+        (_, Some(xai_grok_tools::types::SessionMode::Ask)) => "Couldn't switch to ask mode.",
+        _ => "Couldn't switch mode.",
+    };
+    format!("{failed} Staying in the current mode.")
+}
+
 pub(super) fn dispatch_task_result(result: TaskResult, app: &mut AppView) -> Vec<Effect> {
     let result = match result {
         TaskResult::WithPinnedMemoryMode {
@@ -972,9 +988,17 @@ pub(super) fn dispatch_task_result(result: TaskResult, app: &mut AppView) -> Vec
         }
         TaskResult::SetSessionModeFailed { session_id } => {
             if let Some(agent) = find_agent_by_session_id(&mut app.agents, session_id.0.as_ref()) {
+                let notice = session_mode_switch_failure(
+                    agent.plan_mode_pending,
+                    agent.session_mode_pending.as_ref(),
+                );
                 agent.plan_mode_pending = None;
                 agent.session_mode_pending = None;
                 agent.pending_post_turn_commit = None;
+                agent.show_toast(&notice);
+                agent
+                    .scrollback
+                    .push_block(RenderBlock::system(notice));
             }
             vec![]
         }

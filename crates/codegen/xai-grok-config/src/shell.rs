@@ -350,6 +350,7 @@ pub fn shell_command_argv(command: &str) -> ShellInvocation {
 }
 
 /// Pure builder split out of `shell_command_argv` so tests can exercise every `WindowsShell` variant, not just the one installed on the test host.
+#[cfg(any(test, not(unix)))]
 fn invocation_for(shell: &WindowsShell, command: &str) -> ShellInvocation {
     // Windows' legacy ANSI codepage (cp1252) makes locale-sensitive children mis-decode UTF-8 subprocess output
     // Applied before the per-request env, so an explicit caller value still overrides these defaults
