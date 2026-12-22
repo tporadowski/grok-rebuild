@@ -71,7 +71,7 @@ pub struct PluginConfigInputs<'a> {
     pub claude_import: ClaudeImport,
 }
 
-/// A project's `[plugins].paths` merge only when `trust` allows project sources; its `disabled` list always merges.
+/// A project's `[plugins].paths` and `enabled` merge only when `trust` allows project sources; its `disabled` list always merges.
 /// Claude plugin lists come only from `<home>/.claude/settings.json`, and not after a Claude import.
 pub fn resolve_effective_plugins_config(inputs: PluginConfigInputs<'_>) -> DiscoveryConfig {
     let PluginConfigInputs {
@@ -89,10 +89,15 @@ pub fn resolve_effective_plugins_config(inputs: PluginConfigInputs<'_>) -> Disco
     for config_path in crate::project_config::find_project_configs_under(cwd, home, grok_home) {
         if let Ok(toml_val) = xai_grok_config::load_config_file(&config_path) {
             let project = PluginsConfig::from_config(&toml_val);
-            // Project `paths` load as auto-trusted plugins, which is repo-controlled code execution.
-            // `disabled` only removes plugins, so it needs no trust.
+            // Project `paths` and `enabled` load plugins the repo ships, which is
+            // repo-controlled code execution. `disabled` only removes plugins, so it needs no trust.
             if trust.allows_project_sources() {
                 plugins.paths.extend(project.paths);
+                for name in project.enabled {
+                    if !plugins.enabled.contains(&name) {
+                        plugins.enabled.push(name);
+                    }
+                }
             }
             plugins.disabled.extend(project.disabled);
         }

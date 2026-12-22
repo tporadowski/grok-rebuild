@@ -72,6 +72,29 @@ fn a_malformed_plugins_list_keeps_the_disabled_list() {
 }
 
 #[test]
+fn a_trusted_project_enables_plugins_from_its_own_config() {
+    let cwd = tempfile::tempdir().expect("create temp cwd");
+    let grok = cwd.path().join(".grok");
+    std::fs::create_dir_all(&grok).expect("create .grok");
+    std::fs::write(
+        grok.join("config.toml"),
+        "[plugins]\nenabled = [\"shipped\"]\n",
+    )
+    .expect("write .grok/config.toml");
+
+    for (trust, expected) in [
+        (Trust::Untrusted, Vec::new()),
+        (Trust::Trusted, vec!["shipped".to_owned()]),
+    ] {
+        let config = resolve_effective_plugins_config(PluginConfigInputs {
+            trust,
+            ..inputs(cwd.path(), None)
+        });
+        assert_eq!(expected, config.enabled, "{trust:?}");
+    }
+}
+
+#[test]
 fn project_disabled_merges_untrusted_and_project_paths_only_when_trusted() {
     let cwd = tempfile::tempdir().expect("create temp cwd");
     let grok = cwd.path().join(".grok");
