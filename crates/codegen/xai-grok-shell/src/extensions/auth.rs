@@ -171,6 +171,10 @@ async fn handle_logout(agent: &MvpAgent, args: &acp::ExtRequest) -> ExtResult {
     agent.interactive_auth.cancel();
     // A local session's running turn stops with the login. The session stays open.
     agent.stop_resident_turns_for_logout();
+    // Unscoped `/logout` ends hosted replicas before that login is revoked.
+    if params.scope.is_none() {
+        agent.end_hosted_sessions_for_logout().await;
+    }
 
     let result = xai_grok_login::perform_logout(
         &agent.auth_manager,

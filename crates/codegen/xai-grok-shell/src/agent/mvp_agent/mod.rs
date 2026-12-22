@@ -855,8 +855,8 @@ pub struct MvpAgent {
     heap_profile_monitor: RefCell<crate::heap_profile::HeapProfileMonitor>,
     /// Idempotency guard for the heap-profile poll / kill-switch loop.
     heap_profile_started: std::cell::Cell<bool>,
-    /// Test-only spy recording every session id whose cloud replica was finalized via `finalize_session_replica`.
-    /// Lets the no-evict tests assert that `finalize()` does NOT fire on a mere client disconnect (only on a terminal/explicit close).
+    /// Test-only spy recording every session id whose cloud replica was finalized.
+    /// Close and `/logout` record here. A mere client disconnect does not.
     #[cfg(test)]
     finalize_spy: RefCell<Vec<String>>,
     /// Test-only spy recording every terminal roster delta `(session_id, final_state)` emitted by `record_roster_delta`.

@@ -122,6 +122,7 @@ impl MvpAgent {
     }
     /// Logout stops in-flight turns on sessions this process is running.
     /// The session stays open. A later prompt needs a new login.
+    /// Hosted replicas are ended by [`Self::end_hosted_sessions_for_logout`].
     pub(crate) fn stop_resident_turns_for_logout(&self) {
         self.session_registry.for_each_resident(|id, handle| {
             tracing::info!(session_id = %id.0, "logout: cancelling the running turn");
@@ -171,10 +172,10 @@ impl MvpAgent {
         }
     }
     /// Move the replica from `active` to `completed`.
-    /// A hosting signal, not a conversation ending: only an explicit close sends it.
+    /// A hosting signal, not a local conversation ending.
+    /// An explicit close sends it in the background. `/logout` awaits the same call.
     pub(super) fn finalize_session_replica(&self, id: &acp::SessionId) {
-        #[cfg(test)]
-        self.finalize_spy.borrow_mut().push(id.0.to_string());
+        self.note_hosted_replica_finalized(id);
         if let Some(client) = self.session_registry_client() {
             let sid = id.0.to_string();
             tokio::spawn(async move {
@@ -182,6 +183,34 @@ impl MvpAgent {
                     tracing::warn!(error = %e, "session registry finalize failed (non-fatal)");
                 }
             });
+        }
+    }
+    fn note_hosted_replica_finalized(&self, id: &acp::SessionId) {
+        #[cfg(test)]
+        self.finalize_spy.borrow_mut().push(id.0.to_string());
+        #[cfg(not(test))]
+        let _ = (self, id);
+    }
+    /// `/logout` ends each resident replica on the host.
+    /// The local session stays open. The POST is awaited so it is still signed
+    /// with the login `perform_logout` is about to revoke.
+    pub(crate) async fn end_hosted_sessions_for_logout(&self) {
+        let ids = self.resident_ids();
+        let client = self.session_registry_client();
+        for id in &ids {
+            self.note_hosted_replica_finalized(id);
+        }
+        let Some(client) = client else {
+            return;
+        };
+        for id in &ids {
+            if let Err(e) = client.finalize(&id.0).await {
+                tracing::warn!(
+                    error = %e,
+                    session_id = %id.0,
+                    "session registry finalize on logout failed (non-fatal)"
+                );
+            }
         }
     }
     /// Clone of the hosted handle, if any.

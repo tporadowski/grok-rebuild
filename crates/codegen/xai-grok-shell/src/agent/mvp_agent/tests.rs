@@ -6490,6 +6490,153 @@ fn logout_cancels_running_turns_on_resident_sessions() {
         }
     });
 }
+/// `/logout` finalizes each resident replica while the login that signs the POST is still present.
+/// The local session stays open. Driven through `x.ai/auth/logout`, not the helper.
+#[test]
+fn logout_ends_hosted_replicas_before_clearing_the_login() {
+    let _env = crate::env::EnvVarGuard::remove("GROK_AUTH")
+        .and_remove("GROK_AUTH_PATH")
+        .and_remove("XAI_API_KEY")
+        .and_remove("GROK_CODE_XAI_API_KEY")
+        .and_remove("GROK_API_KEY")
+        .and_remove("GROK_DEPLOYMENT_KEY")
+        .and_remove("GROK_MODELS_BASE_URL")
+        .and_remove("GROK_MODELS_LIST_URL")
+        .and_set("GROK_MANAGED_CONFIG", "false");
+    run_local_for_bridge_test(|| async {
+        use crate::session::{CancelOptions, CancelTrigger, SessionCommand};
+        use acp::Agent as _;
+        use axum::extract::Path;
+        use axum::response::IntoResponse;
+        use axum::routing::post;
+
+        struct Hit {
+            session_id: String,
+            authorization: String,
+            login_still_present: bool,
+        }
+        let hits = std::sync::Arc::new(parking_lot::Mutex::new(Vec::<Hit>::new()));
+        let temp_dir = tempfile::tempdir().expect("auth dir");
+        let auth_manager = std::sync::Arc::new(xai_grok_login::AuthManager::new(
+            temp_dir.path(),
+            xai_grok_login::GrokComConfig::default(),
+        ));
+        let token = "hosted-session-token";
+        auth_manager.hot_swap(xai_grok_login::GrokAuth {
+            key: token.to_owned(),
+            auth_mode: xai_grok_login::AuthMode::Oidc,
+            oidc_issuer: Some(xai_grok_login::XAI_OAUTH2_ISSUER.to_owned()),
+            email: Some("ada@example.com".to_owned()),
+            expires_at: Some(chrono::Utc::now() + chrono::Duration::hours(1)),
+            ..xai_grok_login::GrokAuth::test_default()
+        });
+        let hits_for_route = hits.clone();
+        let auth_for_route = auth_manager.clone();
+        let router = axum::Router::new().route(
+            "/sessions/{id}/replicas/finalize",
+            post(
+                move |Path(id): Path<String>, headers: axum::http::HeaderMap| {
+                    let hits = hits_for_route.clone();
+                    let auth = auth_for_route.clone();
+                    async move {
+                        let authorization = headers
+                            .get(axum::http::header::AUTHORIZATION)
+                            .and_then(|value| value.to_str().ok())
+                            .unwrap_or("")
+                            .to_owned();
+                        hits.lock().push(Hit {
+                            session_id: id,
+                            authorization,
+                            login_still_present: auth.current_or_expired().is_some(),
+                        });
+                        axum::http::StatusCode::OK.into_response()
+                    }
+                },
+            ),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut cfg = crate::agent::config::Config::default();
+        cfg.endpoints.cli_chat_proxy_base_url = Some(format!("http://{addr}"));
+        let mut agent = MvpAgent::new(
+            GatewaySender::new(tx),
+            &cfg,
+            auth_manager.clone(),
+            None,
+            None,
+        )
+        .expect("valid test config");
+        agent.session_registry_local = Some(true);
+        let sid_a = acp::SessionId::new("sess-logout-host-a");
+        let sid_b = acp::SessionId::new("sess-logout-host-b");
+        let (handle_a, _tx_a, mut cmd_a) = make_live_session_handle(&sid_a, None);
+        let (handle_b, _tx_b, mut cmd_b) = make_live_session_handle(&sid_b, None);
+        agent.insert_resident(&sid_a, handle_a);
+        agent.insert_resident(&sid_b, handle_b);
+        let params = serde_json::json!({});
+        let response = agent
+            .ext_method(acp::ExtRequest::new(
+                "x.ai/auth/logout",
+                std::sync::Arc::from(serde_json::value::to_raw_value(&params).unwrap()),
+            ))
+            .await
+            .expect("logout");
+        let body: serde_json::Value = serde_json::from_str(response.0.get()).unwrap();
+        assert_eq!(body.get("ok").and_then(|v| v.as_bool()), Some(true));
+        assert_eq!(
+            body.get("was_logged_in").and_then(|v| v.as_bool()),
+            Some(true)
+        );
+        assert_eq!(
+            body.get("email").and_then(|v| v.as_str()),
+            Some("ada@example.com")
+        );
+        assert!(agent.auth_manager.current_or_expired().is_none());
+        assert!(agent.is_resident(&sid_a));
+        assert!(agent.is_resident(&sid_b));
+        for cmd_rx in [&mut cmd_a, &mut cmd_b] {
+            let cmd = cmd_rx.try_recv().expect("logout sends a cancel");
+            let SessionCommand::Cancel(CancelOptions {
+                cancel_subagents,
+                kill_background_tasks,
+                trigger,
+                user_initiated,
+                ..
+            }) = cmd
+            else {
+                panic!("logout must cancel the turn and leave the session open");
+            };
+            assert!(cancel_subagents);
+            assert!(!kill_background_tasks);
+            assert_eq!(trigger, Some(CancelTrigger::Shutdown));
+            assert!(!user_initiated);
+            assert!(cmd_rx.try_recv().is_err(), "the session is not shut down");
+        }
+        let recorded = std::mem::take(&mut *hits.lock());
+        let mut ids: Vec<String> = recorded.iter().map(|hit| hit.session_id.clone()).collect();
+        ids.sort();
+        assert_eq!(
+            ids,
+            vec![
+                "sess-logout-host-a".to_owned(),
+                "sess-logout-host-b".to_owned(),
+            ]
+        );
+        for hit in &recorded {
+            assert!(
+                hit.login_still_present,
+                "finalize must run before the login is cleared"
+            );
+            assert_eq!(hit.authorization, format!("Bearer {token}"));
+        }
+        let mut spy = agent.finalize_spy.borrow().clone();
+        spy.sort();
+        assert_eq!(spy, ids);
+        drop(temp_dir);
+    });
+}
 #[test]
 fn cancel_does_not_forward_to_bridge_in_local_mode() {
     use crate::session::SessionCommand;
