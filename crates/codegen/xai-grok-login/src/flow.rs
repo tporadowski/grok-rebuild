@@ -678,7 +678,7 @@ async fn wait_for_sibling_fresh_login(
                 None,
                 Some(serde_json::json!({
                     "key_len": auth.key.len(),
-                    "expires_at": auth.expires_at.map(|e| e.to_rfc3339()),
+                    "expires_at": auth.expires_at.map(|e| crate::token_output::format_expires_at(e)),
                 })),
             );
             auth_manager.hot_swap(auth.clone());

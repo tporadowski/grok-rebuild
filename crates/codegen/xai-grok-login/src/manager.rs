@@ -823,7 +823,7 @@ impl AuthManager {
                 "ahead_secs": ahead_secs,
                 "adjusted_age_seconds": adjusted,
                 "guard_seconds": guard_secs,
-                "expires_at": auth.expires_at.map(|e| e.to_rfc3339()),
+                "expires_at": auth.expires_at.map(|e| crate::token_output::format_expires_at(e)),
             })),
         );
         Some(auth)
@@ -977,10 +977,21 @@ impl AuthManager {
             Some(at) => at,
             None => {
                 let ttl = match (auth.auth_mode, self.grok_com_config.auth_token_ttl) {
-                    (AuthMode::External, Some(ttl)) => Duration::seconds(ttl as i64),
+                    (AuthMode::External, Some(ttl)) => {
+                        let Some(secs) = i64::try_from(ttl).ok() else {
+                            return Some(StdDuration::MAX);
+                        };
+                        let Some(ttl) = Duration::try_seconds(secs) else {
+                            return Some(StdDuration::MAX);
+                        };
+                        ttl
+                    }
                     _ => super::model::TOKEN_TTL,
                 };
-                auth.create_time + ttl
+                let Some(at) = auth.create_time.checked_add_signed(ttl) else {
+                    return Some(StdDuration::MAX);
+                };
+                at
             }
         };
         expires_at.signed_duration_since(Utc::now()).to_std().ok()
@@ -998,7 +1009,16 @@ impl AuthManager {
             && let Some(ttl) = self.grok_com_config.auth_token_ttl
         {
             let age = Utc::now().signed_duration_since(auth.create_time);
-            return age >= Duration::seconds(ttl as i64) - buffer;
+            let Some(secs) = i64::try_from(ttl).ok() else {
+                return false;
+            };
+            let Some(ttl) = Duration::try_seconds(secs) else {
+                return false;
+            };
+            let Some(limit) = ttl.checked_sub(&buffer) else {
+                return false;
+            };
+            return age >= limit;
         }
         is_expired_with_buffer(auth, buffer)
     }
@@ -1578,7 +1598,7 @@ impl AuthManager {
                         "auth.refresh.success",
                         None,
                         Some(serde_json::json!({
-                            "expires_at": auth.expires_at.map(|e| e.to_rfc3339()),
+                            "expires_at": auth.expires_at.map(|e| crate::token_output::format_expires_at(e)),
                             "old_key_prefix": pre_key_suffix,
                             "new_key_prefix": new_suffix,
                             "key_changed": pre_key_suffix != Some(new_suffix),
@@ -1723,7 +1743,7 @@ impl AuthManager {
                     None,
                     Some(serde_json::json!({
                         "adopted_key_prefix": bearer_suffix(&adopted.key),
-                        "expires_at": adopted.expires_at.map(|e| e.to_rfc3339()),
+                        "expires_at": adopted.expires_at.map(|e| crate::token_output::format_expires_at(e)),
                         "rt_prefix": adopted.refresh_token.as_deref().map(bearer_suffix),
                     })),
                 );
@@ -2020,7 +2040,7 @@ impl AuthManager {
                         .inner
                         .read()
                         .as_ref()
-                        .and_then(|a| a.expires_at.map(|e| e.to_rfc3339()));
+                        .and_then(|a| a.expires_at.map(|e| crate::token_output::format_expires_at(e)));
                     if adopted_from_sibling {
                         tracing::info!(
                             "auth: proactive refresh skipped, adopted sibling token from disk"
@@ -2063,7 +2083,7 @@ impl AuthManager {
                                 "backoff_ms": proactive_failure_backoff(consecutive_failures)
                                     .as_millis() as u64,
                                 "key_prefix": bearer_suffix(&auth.key),
-                                "expires_at": auth.expires_at.map(|e| e.to_rfc3339()),
+                                "expires_at": auth.expires_at.map(|e| crate::token_output::format_expires_at(e)),
                             })),
                         );
                     }
@@ -2076,7 +2096,7 @@ impl AuthManager {
                             Some(serde_json::json!({
                                 "result": "success",
                                 "key_prefix": bearer_suffix(&auth.key),
-                                "expires_at": auth.expires_at.map(|e| e.to_rfc3339()),
+                                "expires_at": auth.expires_at.map(|e| crate::token_output::format_expires_at(e)),
                             })),
                         );
                     }
@@ -2155,7 +2175,12 @@ pub fn compute_proactive_sleep(this: &AuthManager) -> StdDuration {
         Some(expires_at) => {
             let buffer = early_invalidation();
             let jitter = Duration::seconds(rand::random_range(0..JITTER_RANGE_SECS));
-            let target = expires_at - buffer - jitter;
+            let Some(target) = expires_at
+                .checked_sub_signed(buffer)
+                .and_then(|at| at.checked_sub_signed(jitter))
+            else {
+                return PROACTIVE_MIN_SLEEP;
+            };
             let delta = target.signed_duration_since(Utc::now());
             if delta <= Duration::zero() {
                 PROACTIVE_MIN_SLEEP

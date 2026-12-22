@@ -273,7 +273,7 @@ pub async fn oidc_token_exchange(auth: &GrokAuth) -> OidcRefreshResult {
         "oidc try_refresh_pure succeeded",
         None,
         Some(serde_json::json!({
-            "expires_at": new_auth.expires_at.map(|e| e.to_rfc3339()),
+            "expires_at": new_auth.expires_at.map(|e| crate::token_output::format_expires_at(e)),
             "mono_ms": mono_ms,
             "wall_ms": wall_ms,
             "suspended_ms": suspended_ms,

@@ -3,6 +3,8 @@
 //! [`super::external_auth`] (session auth) and [`super::auth_provider`] (the per-model provider mint) each run a command that prints a bearer token.
 //! Both parse the command's stdout here.
 
+use chrono::Datelike;
+
 #[derive(serde::Deserialize)]
 pub struct ExternalAuthOutput {
     pub access_token: String,
@@ -27,7 +29,21 @@ fn reject_control_chars(token: &str) -> anyhow::Result<()> {
 /// `now + secs`, or `None` on overflow.
 pub fn expiry_after_seconds(secs: u64) -> Option<chrono::DateTime<chrono::Utc>> {
     let secs = i64::try_from(secs).ok()?;
+    expiry_after_signed_seconds(secs)
+}
+
+/// `Utc::now() + secs`, or `None` when the duration or the date cannot be represented.
+pub fn expiry_after_signed_seconds(secs: i64) -> Option<chrono::DateTime<chrono::Utc>> {
     chrono::Utc::now().checked_add_signed(chrono::Duration::try_seconds(secs)?)
+}
+
+/// RFC3339 when the year fits that format. A farther date is the unix timestamp, so login does not panic.
+pub fn format_expires_at(at: chrono::DateTime<chrono::Utc>) -> String {
+    if (0..=9999).contains(&at.year()) {
+        at.to_rfc3339()
+    } else {
+        at.timestamp().to_string()
+    }
 }
 
 pub struct ParsedTokenOutput {
@@ -105,12 +121,24 @@ pub fn parse_token_output(output: &std::process::Output) -> anyhow::Result<Parse
 #[cfg(test)]
 mod tests {
     use super::*;
+    use chrono::Datelike;
 
     #[test]
     fn expiry_after_seconds_returns_none_on_overflow() {
         assert_eq!(expiry_after_seconds(u64::MAX), None);
         assert_eq!(expiry_after_seconds(u64::try_from(i64::MAX).unwrap()), None);
+        assert_eq!(expiry_after_signed_seconds(i64::MIN), None);
         assert!(expiry_after_seconds(3600).is_some());
+    }
+
+    #[test]
+    fn format_expires_at_does_not_panic_outside_rfc3339() {
+        let far = chrono::DateTime::from_timestamp(400_000_000_000, 0).expect("in chrono range");
+        assert!(far.year() > 9999);
+        let text = format_expires_at(far);
+        assert_eq!(text, far.timestamp().to_string());
+        let soon = expiry_after_seconds(60).expect("one minute fits");
+        assert!(format_expires_at(soon).contains('T'));
     }
 
     /// The provider path reads `refresh_token`, which the bare-token fallback cannot carry; only JSON output does.

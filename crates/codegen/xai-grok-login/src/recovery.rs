@@ -302,7 +302,7 @@ impl UnauthorizedRecovery {
                 None,
                 Some(serde_json::json!({
                     "disk_key_prefix": xai_grok_auth::bearer_suffix(&disk_auth.key),
-                    "expires_at": disk_auth.expires_at.map(|e| e.to_rfc3339()),
+                    "expires_at": disk_auth.expires_at.map(|e| crate::token_output::format_expires_at(e)),
                 })),
             );
             return None;
@@ -314,7 +314,7 @@ impl UnauthorizedRecovery {
                 None,
                 Some(serde_json::json!({
                     "adopted_key_prefix": xai_grok_auth::bearer_suffix(&disk_auth.key),
-                    "expires_at": disk_auth.expires_at.map(|e| e.to_rfc3339()),
+                    "expires_at": disk_auth.expires_at.map(|e| crate::token_output::format_expires_at(e)),
                 })),
             );
             self.auth_manager.hot_swap(disk_auth.clone());
@@ -349,7 +349,7 @@ impl UnauthorizedRecovery {
                         "key_prefix": xai_grok_auth::bearer_suffix(&auth.key),
                         "mint_age_seconds": mint_age_seconds,
                         "guard_seconds": FRESH_MINT_GUARD_SECS,
-                        "expires_at": auth.expires_at.map(|e| e.to_rfc3339()),
+                        "expires_at": auth.expires_at.map(|e| crate::token_output::format_expires_at(e)),
                     })),
                 );
                 return Some(auth);
@@ -380,7 +380,7 @@ impl UnauthorizedRecovery {
                             Some(serde_json::json!({
                                 "token_type": format!("{tt:?}"),
                                 "new_key_prefix": xai_grok_auth::bearer_suffix(&auth.key),
-                                "expires_at": auth.expires_at.map(|e| e.to_rfc3339()),
+                                "expires_at": auth.expires_at.map(|e| crate::token_output::format_expires_at(e)),
                             })),
                         );
                     }

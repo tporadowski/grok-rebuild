@@ -348,7 +348,10 @@ pub fn is_expired(auth: &GrokAuth) -> bool {
 /// Pass `Duration::zero()` for actual (hard) expiry: the instant the token would really be rejected on the wire, with no early-invalidation margin.
 pub fn is_expired_with_buffer(auth: &GrokAuth, buffer: Duration) -> bool {
     if let Some(expires_at) = auth.expires_at {
-        Utc::now() >= (expires_at - buffer)
+        match expires_at.checked_sub_signed(buffer) {
+            Some(deadline) => Utc::now() >= deadline,
+            None => true,
+        }
     } else {
         let age = Utc::now().signed_duration_since(auth.create_time);
         age >= (TOKEN_TTL - buffer)
@@ -366,6 +369,18 @@ mod tests {
             user_id: "u".into(),
             coding_data_retention_opt_out: false,
             ..GrokAuth::default()
+        }
+    }
+
+    #[test]
+    fn unusual_expiration_does_not_panic() {
+        let mut auth = make_auth(AuthMode::Oidc);
+        auth.expires_at = chrono::DateTime::from_timestamp(i64::MIN / 4, 0);
+        let _ = is_expired(&auth);
+        auth.expires_at = chrono::DateTime::from_timestamp(400_000_000_000, 0);
+        let _ = is_expired(&auth);
+        if let Some(at) = auth.expires_at {
+            let _ = crate::token_output::format_expires_at(at);
         }
     }
 

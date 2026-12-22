@@ -355,7 +355,7 @@ async fn mint_provider_token(
             cmd.env("GROK_AUTH_PROVIDER_REFRESH_TOKEN", refresh);
         }
         if let Some(expires_at) = prev.expires_at {
-            cmd.env("GROK_AUTH_PROVIDER_EXPIRES_AT", expires_at.to_rfc3339());
+            cmd.env("GROK_AUTH_PROVIDER_EXPIRES_AT", crate::token_output::format_expires_at(expires_at));
         }
     }
     xai_grok_tools::util::detach_command(&mut cmd);

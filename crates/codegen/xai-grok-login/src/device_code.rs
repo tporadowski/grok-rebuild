@@ -8,7 +8,7 @@
 
 use std::sync::Arc;
 
-use chrono::{Duration, Utc};
+use chrono::Utc;
 use serde::Deserialize;
 use thiserror::Error;
 
@@ -447,7 +447,9 @@ async fn build_auth(
         can_administer_team: None,
         has_grok_code_access: None,
         refresh_token: tokens.refresh_token.clone(),
-        expires_at: tokens.expires_in.map(|s| now + Duration::seconds(s)),
+        expires_at: tokens
+            .expires_in
+            .and_then(crate::token_output::expiry_after_signed_seconds),
         oidc_issuer: Some(issuer.to_owned()),
         oidc_client_id: Some(client_id.to_owned()),
     };

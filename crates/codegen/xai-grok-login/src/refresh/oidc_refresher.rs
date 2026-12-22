@@ -201,7 +201,7 @@ impl TokenRefresher for OidcRefresher {
                 "has_rt": auth.refresh_token.is_some(),
                 "issuer": auth.oidc_issuer,
                 "client_id": auth.oidc_client_id,
-                "expires_at": auth.expires_at.map(|e| e.to_rfc3339()),
+                "expires_at": auth.expires_at.map(|e| crate::token_output::format_expires_at(e)),
             })),
         );
 
@@ -258,7 +258,7 @@ impl TokenRefresher for OidcRefresher {
                         "network_unreachable": network_unreachable,
                         "issuer": auth.oidc_issuer,
                         "client_id": auth.oidc_client_id,
-                        "expires_at": auth.expires_at.map(|e| e.to_rfc3339()),
+                        "expires_at": auth.expires_at.map(|e| crate::token_output::format_expires_at(e)),
                     })),
                 );
                 if let Some(uploader) = &self.diagnostic_uploader {

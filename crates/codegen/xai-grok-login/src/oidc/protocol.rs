@@ -6,7 +6,7 @@ use super::super::config::{ForceLoginTeam, GrokComConfig, OAuth2ProviderConfig, 
 use super::super::{AuthMode, GrokAuth};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use chrono::{Duration, Utc};
+use chrono::Utc;
 use parking_lot::RwLock;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
@@ -227,7 +227,9 @@ pub(super) fn build_grok_auth(
         can_administer_team: user_info.can_administer_team,
         has_grok_code_access: None,
         refresh_token: tokens.refresh_token,
-        expires_at: tokens.expires_in.map(|s| now + Duration::seconds(s as i64)),
+        expires_at: tokens
+            .expires_in
+            .and_then(crate::token_output::expiry_after_seconds),
         oidc_issuer: Some(issuer.to_owned()),
         oidc_client_id: Some(client_id.to_owned()),
     }
