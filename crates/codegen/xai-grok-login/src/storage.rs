@@ -217,15 +217,29 @@ fn write_auth_json_with(
     atomic: fn(&Path, &AuthStore) -> std::io::Result<()>,
 ) -> std::io::Result<()> {
     match atomic(auth_file, auth_store) {
-        Err(e) if e.kind() == std::io::ErrorKind::StorageFull => {
-            tracing::warn!(
-                path = %auth_file.display(),
-                "auth: disk full during atomic write, falling back to in-place write"
-            );
+        Err(e)
+            if e.kind() == std::io::ErrorKind::StorageFull
+                || e.kind() == std::io::ErrorKind::PermissionDenied && auth_file.is_file() =>
+        {
+            if e.kind() == std::io::ErrorKind::PermissionDenied {
+                tracing::warn!(
+                    path = %auth_file.display(),
+                    "auth: atomic write was refused, falling back to in-place write"
+                );
+            } else {
+                tracing::warn!(
+                    path = %auth_file.display(),
+                    "auth: disk full during atomic write, falling back to in-place write"
+                );
+            }
             // Must reach unified.jsonl: a silent in-memory-only credential (the prior behavior) leaves sibling processes with a stale refresh token
             // Without the log there is no record of why
             xai_grok_telemetry::unified_log::warn(
-                "auth: disk full, falling back to non-atomic in-place write",
+                if e.kind() == std::io::ErrorKind::PermissionDenied {
+                    "auth: atomic write refused, falling back to non-atomic in-place write"
+                } else {
+                    "auth: disk full, falling back to non-atomic in-place write"
+                },
                 None,
                 Some(serde_json::json!({
                     "path": auth_file.display().to_string(),
@@ -528,14 +542,29 @@ mod write_fallback_tests {
         );
     }
 
-    /// Non-ENOSPC errors must propagate unchanged and must NOT trigger the in-place fallback (e.g. a permission error should not write the file).
+    /// A missing file cannot be rewritten in place, so a refused atomic write still fails.
     #[test]
-    fn propagates_non_storage_full_errors() {
+    fn propagates_permission_denied_when_the_file_is_missing() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("auth.json");
         let err = write_auth_json_with(&path, &sample_store(), fake_permission_denied).unwrap_err();
         assert_eq!(err.kind(), std::io::ErrorKind::PermissionDenied);
-        assert!(!path.exists(), "non-ENOSPC failure must not write the file");
+        assert!(!path.exists(), "a missing auth file is not created in place");
+    }
+
+    /// Strict and minimal can write the existing login file and not a new temp sibling.
+    #[test]
+    fn renews_in_place_when_the_atomic_write_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("auth.json");
+        write_auth_json_in_place(&path, &sample_store()).unwrap();
+        let mut renewed = sample_store();
+        renewed
+            .get_mut(API_KEY_SCOPE)
+            .expect("sample")
+            .key = "renewed".to_owned();
+        write_auth_json_with(&path, &renewed, fake_permission_denied).unwrap();
+        assert_eq!(read_key(&path).as_deref(), Some("renewed"));
     }
 
     /// The normal (real atomic) path still works end to end.

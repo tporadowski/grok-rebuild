@@ -291,6 +291,39 @@ fn gitdir_line_target(base: &Path, text: &str) -> Option<PathBuf> {
     Some(dunce::canonicalize(&path).unwrap_or(path))
 }
 
+/// Strict and a profile named minimal keep `~/.grok` read-only except `sessions/`.
+/// An expired login still has to rewrite `auth.json` and its lock.
+fn profile_renews_login(profile_name: &str) -> bool {
+    profile_name == "strict" || profile_name == "minimal"
+}
+
+/// `auth.json` and `auth.json.lock` when they already exist. A missing path is not
+/// created here: `read_write` would turn a missing name into a directory.
+fn auth_renewal_files() -> Vec<PathBuf> {
+    let auth_path = std::env::var_os("GROK_AUTH_PATH")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from);
+    auth_renewal_files_in(&grok_home(), auth_path)
+}
+
+fn auth_renewal_files_in(home: &Path, auth_path: Option<PathBuf>) -> Vec<PathBuf> {
+    let auth = auth_path.unwrap_or_else(|| home.join("auth.json"));
+    let lock = auth.with_file_name("auth.json.lock");
+    [auth, lock]
+        .into_iter()
+        .filter(|path| path.is_file())
+        .collect()
+}
+
+fn include_auth_renewal_writes(profile: &mut SandboxProfile, paths: &[PathBuf]) {
+    for path in paths {
+        if profile.read_write.iter().any(|existing| existing == path) {
+            continue;
+        }
+        profile.read_write.push(path.clone());
+    }
+}
+
 fn include_custom_ca_reads(profile: &mut SandboxProfile, paths: &[PathBuf]) {
     for path in paths {
         if profile.read_only.iter().any(|existing| existing == path)
@@ -615,7 +648,9 @@ impl ProfileName {
             // would reject it and refuse the whole profile.
             caps = if grant.is_dir() {
                 caps.allow_path(path_str, AccessMode::ReadWrite)?
-            } else if crate::paths::is_unix_socket(&grant) {
+            } else if crate::paths::is_unix_socket(&grant) || grant.is_file() {
+                // A regular file (the saved login) is not a directory. allow_path would
+                // reject it and refuse the whole profile.
                 caps.allow_file(path_str, AccessMode::ReadWrite)?
             } else {
                 caps.allow_path(path_str, AccessMode::ReadWrite)?
@@ -753,6 +788,9 @@ impl ProfileName {
         if profile_reads_custom_ca_files(&profile.name) {
             include_custom_ca_reads(&mut profile, &custom_ca_certificate_paths());
             include_custom_ca_reads(&mut profile, crate::extra_read_roots());
+        }
+        if profile_renews_login(&profile.name) {
+            include_auth_renewal_writes(&mut profile, &auth_renewal_files());
         }
         Ok(profile)
     }
@@ -1694,6 +1732,41 @@ mod tests {
             nested_paths.iter().any(|path| path == &resolved),
             "{nested_paths:?}"
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn strict_and_minimal_write_an_existing_login_file() {
+        let dir = std::env::temp_dir().join(format!("grok-auth-renew-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let auth = dir.join("auth.json");
+        let lock = dir.join("auth.json.lock");
+        std::fs::write(&auth, b"{}").unwrap();
+        std::fs::write(&lock, b"").unwrap();
+        let files = auth_renewal_files_in(&dir, None);
+        assert_eq!(files, vec![auth.clone(), lock.clone()]);
+
+        let mut strict = SandboxProfile {
+            name: "strict".to_string(),
+            read_only: vec![],
+            read_write: vec![],
+            deny: vec![],
+            write_deny: vec![],
+            default_read: false,
+            restrict_network: true,
+        };
+        include_auth_renewal_writes(&mut strict, &files);
+        include_auth_renewal_writes(&mut strict, &files);
+        assert_eq!(strict.read_write, vec![auth.clone(), lock.clone()]);
+
+        let mut open = strict.clone();
+        open.name = "workspace".to_string();
+        open.read_write.clear();
+        if profile_renews_login(&open.name) {
+            include_auth_renewal_writes(&mut open, &files);
+        }
+        assert!(open.read_write.is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
