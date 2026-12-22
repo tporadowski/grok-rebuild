@@ -763,6 +763,12 @@ pub struct PromptWidget {
     pub file_search: FileSearchState,
     /// Whether typing `@` may activate file-reference completion on this surface.
     file_search_enabled: bool,
+    /// A paste clipboard check is in flight. New `@` queries are not shown, and a file
+    /// accept in that window does nothing.
+    file_search_picks_suppressed: bool,
+    /// `file_search` query epoch when suppression turned on. A query started after this
+    /// is the pick the clipboard check must ignore.
+    file_search_epoch_at_suppress: usize,
     /// Pending request to open the line viewer.
     /// Set by accept_file_search_for_viewer / Ctrl-L / : triggers, consumed by AgentView.
     pub(crate) pending_viewer_request: Option<ViewerRequest>,
@@ -867,6 +873,8 @@ impl PromptWidget {
             textarea_area: Rect::default(),
             file_search: FileSearchState::new(cwd),
             file_search_enabled: true,
+            file_search_picks_suppressed: false,
+            file_search_epoch_at_suppress: 0,
             pending_viewer_request: None,
             history_search: HistorySearchState::new(),
             slash_controller: crate::slash::SlashController::with_builtins(cwd.to_path_buf()),
@@ -1716,8 +1724,30 @@ impl PromptWidget {
     }
 
     /// Poll the file search daemon for new results. Returns `true` if changed.
+    /// Results stay unapplied while a paste clipboard check is in flight.
     pub fn poll_file_search(&mut self) -> bool {
+        if self.file_search_picks_suppressed {
+            return false;
+        }
         self.file_search.poll()
+    }
+
+    /// Hold `@` accepts and new results while a paste clipboard check is running.
+    /// Turning this off drops a query that started during the check.
+    pub(crate) fn set_file_search_picks_suppressed(&mut self, suppressed: bool) {
+        if suppressed {
+            if !self.file_search_picks_suppressed {
+                self.file_search_epoch_at_suppress = self.file_search.query_epoch();
+            }
+            self.file_search_picks_suppressed = true;
+            return;
+        }
+        if self.file_search_picks_suppressed
+            && self.file_search.query_epoch() > self.file_search_epoch_at_suppress
+        {
+            self.file_search.clear_context();
+        }
+        self.file_search_picks_suppressed = false;
     }
 
     /// Whether the file search dropdown is currently visible.
@@ -2283,6 +2313,14 @@ impl PromptWidget {
             FileSearchKeyResult::Handled
         } else if key!(PageDown).matches(key) || key!('d', CONTROL).matches(key) {
             self.file_search.page_move(1, 8);
+            FileSearchKeyResult::Handled
+        } else if self.file_search_picks_suppressed
+            && (key!(Tab).matches(key)
+                || key!(Enter).matches(key)
+                || key!(Right).matches(key)
+                || key!(':').matches(key)
+                || key!('l', CONTROL).matches(key))
+        {
             FileSearchKeyResult::Handled
         } else if key!(Tab).matches(key) || key!(Enter).matches(key) {
             if file_search_has_selection(&self.file_search) {

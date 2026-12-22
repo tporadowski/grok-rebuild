@@ -98,6 +98,7 @@ impl AgentView {
             &self.session.cwd,
         );
         self.paste_probe_in_flight += 1;
+        self.prompt.set_file_search_picks_suppressed(true);
         self.pending_effects
             .push(crate::app::actions::Effect::ProbeClipboardAttachment {
                 ctx: crate::app::actions::ClipboardPasteContext {
@@ -179,6 +180,8 @@ impl AgentView {
             ClipboardPasteCompletion, ClipboardPasteFailure, ProbedAttachment,
         };
         self.paste_probe_in_flight = self.paste_probe_in_flight.saturating_sub(1);
+        self.prompt
+            .set_file_search_picks_suppressed(self.paste_probe_in_flight > 0);
         let text_on_miss = ctx.source.text_to_insert_on_miss(&image);
         let attachment = match image {
             ProbedAttachment::Image(pasted) => {
@@ -192,6 +195,7 @@ impl AgentView {
                     self.show_toast_ticks(&msg, 150);
                     ClipboardPasteCompletion::Failed(ClipboardPasteFailure::AlreadyReported)
                 } else {
+                    self.prompt.file_search.clear_context();
                     if let Some(preparation) = preparation {
                         self.pending_effects.push(
                             crate::app::actions::Effect::PreparePromptImagePreview { preparation },
@@ -517,6 +521,7 @@ impl AgentView {
             self.show_toast_ticks(&msg, 150);
             return false;
         }
+        self.prompt.file_search.clear_context();
         if let Some(preparation) = preparation {
             self.pending_effects
                 .push(crate::app::actions::Effect::PreparePromptImagePreview { preparation });
@@ -800,6 +805,7 @@ pub(super) mod paste_key_tests {
         assert_eq!(open.prompt.images.len(), closed.prompt.images.len());
         assert_eq!(open.prompt.images.len(), 1);
         assert_eq!(open.prompt.text(), closed.prompt.text());
+        assert!(open.prompt.file_search.context().is_none());
         assert!(open.prompt.text().contains("[Image #"));
         assert!(
             !open.prompt.text().contains(&path_str),
@@ -839,6 +845,58 @@ pub(super) mod paste_key_tests {
             "the file URL must not stay in the @ query: {:?}",
             open.prompt.text()
         );
+    }
+    #[test]
+    fn paste_clipboard_check_ignores_a_file_accept_and_a_query_started_during_it() {
+        let mut agent = make_agent();
+        agent.set_active_pane(ActivePane::Prompt, true);
+        open_at_picker(&mut agent);
+        let before = agent.prompt.text().to_string();
+        crate::clipboard::set_clipboard_probe_hook(
+            crate::clipboard::ClipboardProbeHook::with_raster(None),
+        );
+        let _ = agent.handle_prompt_key_for_test(&ctrl_v_key());
+        assert!(deferred_probe_ctx(&agent).is_some(), "clipboard check is in flight");
+        let tab = KeyEvent::new(
+            crossterm::event::KeyCode::Tab,
+            crossterm::event::KeyModifiers::NONE,
+        );
+        let _ = agent.handle_prompt_key_for_test(&tab);
+        assert_eq!(agent.prompt.text(), before, "Tab during the check must not insert a file");
+        assert!(agent.prompt.file_search.context().is_some());
+
+        let epoch = agent.prompt.file_search.query_epoch();
+        agent
+            .prompt
+            .file_search
+            .update_context("@other", "@other".len());
+        assert!(agent.prompt.file_search.query_epoch() > epoch);
+
+        let ctx = deferred_probe_ctx(&agent).expect("probe context");
+        crate::clipboard::clear_clipboard_probe_hook();
+        let completion = agent.complete_clipboard_attachment_paste(
+            ctx,
+            crate::app::actions::ProbedAttachment::NoRaster,
+            None,
+        );
+        assert_eq!(
+            completion,
+            crate::app::actions::ClipboardPasteCompletion::FullMiss
+        );
+        assert!(
+            agent.prompt.file_search.context().is_none(),
+            "a file pick started during the clipboard check is dropped"
+        );
+        assert_eq!(agent.prompt.text(), before);
+    }
+    #[test]
+    fn pasted_image_from_the_clipboard_check_closes_the_at_picker() {
+        let mut agent = make_agent();
+        agent.set_active_pane(ActivePane::Prompt, true);
+        open_at_picker(&mut agent);
+        paste_cmd_v_image(&mut agent, None);
+        assert!(agent.prompt.text().contains("[Image #"));
+        assert!(agent.prompt.file_search.context().is_none());
     }
     #[test]
     fn paste_key_image_path_detected_as_image() {

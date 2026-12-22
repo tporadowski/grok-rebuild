@@ -320,6 +320,11 @@ impl FileSearchState {
         self.hits_are_for_current_query() && !self.results.status.done
     }
 
+    /// Epoch of the current `@` query. It advances each time a query starts.
+    pub fn query_epoch(&self) -> usize {
+        self.min_generation
+    }
+
     /// The current @-context, if any.
     pub fn context(&self) -> Option<&AtContext> {
         self.context.as_ref()

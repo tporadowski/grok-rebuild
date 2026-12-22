@@ -2565,6 +2565,7 @@ impl DashboardState {
         pasted.staged_temp_path = None;
         let completion = match self.dispatch.insert_image(pasted) {
             Ok(()) => {
+                self.dispatch.file_search.clear_context();
                 if let Some(preparation) = preparation {
                     self.pending_effects.push(
                         crate::app::actions::Effect::PreparePromptImagePreview { preparation },
@@ -2639,8 +2640,10 @@ impl DashboardState {
         };
         if peek {
             self.peek_paste_probes += 1;
+            self.peek_reply.set_file_search_picks_suppressed(true);
         } else {
             self.dispatch_paste_probes += 1;
+            self.dispatch.set_file_search_picks_suppressed(true);
         }
         self.paste_probe_in_flight = self.dispatch_paste_probes + self.peek_paste_probes;
         self.pending_effects
@@ -2666,6 +2669,7 @@ impl DashboardState {
         pasted.staged_temp_path = None;
         let completion = match self.peek_reply.insert_image(pasted) {
             Ok(()) => {
+                self.peek_reply.file_search.clear_context();
                 if let Some(preparation) = preparation {
                     self.pending_effects.push(
                         crate::app::actions::Effect::PreparePromptImagePreview { preparation },
@@ -2782,8 +2786,12 @@ impl DashboardState {
         let peek = peek_row.is_some();
         if peek {
             self.peek_paste_probes = self.peek_paste_probes.saturating_sub(1);
+            self.peek_reply
+                .set_file_search_picks_suppressed(self.peek_paste_probes > 0);
         } else {
             self.dispatch_paste_probes = self.dispatch_paste_probes.saturating_sub(1);
+            self.dispatch
+                .set_file_search_picks_suppressed(self.dispatch_paste_probes > 0);
         }
         self.paste_probe_in_flight = self.dispatch_paste_probes + self.peek_paste_probes;
         // Drop a peek completion if the panel closed OR moved to another row between enqueue and now, so the attachment can't land in the hidden
