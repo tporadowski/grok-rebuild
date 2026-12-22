@@ -1,5 +1,44 @@
 # Changelog
 
+# 1.0.109 — 2026-12-09
+
+## Features
+
+- **Cursor sign-in** shows a team picker when the account belongs to more than one team, and uses the team you pick.
+- **`grok team switch`** picks which Cursor team Grok runs as, without signing in again.
+- **`/session-info`** shows the team the current session belongs to.
+- **`grok whoami`** and **`grok about`** report the team selected at sign-in.
+- **`/team`** switches the team Grok runs as from inside a session.
+
+## Bug Fixes
+
+- **Settings changes** show a clear message when the active sandbox profile blocks the write.
+- **Marketplace entries** that are the repository root list and install under the marketplace name when they have no manifest.
+- **Commands** keep running after an in-place upgrade replaces the Grok executable, including under a sandbox profile.
+- **Bare slash commands** such as `/loop` show their usage message on the dashboard and welcome screen.
+- **A waiting prompt** is delivered again after a brief connection drop.
+- **Folder-trust errors** say when the sandbox profile blocked saving the answer, and suggest `grok --trust` or `--sandbox off`.
+- **Screen mode switches** on macOS keep the active sandbox profile across the fallback restart.
+- **A failed local plugin install** removes the partial folder it created.
+- **Company certificates** behind symlinks are readable under the strict and minimal sandbox profiles.
+- **Detected Windows shells** (pwsh, PowerShell, cmd) start from their full paths instead of bare names.
+- **`/remote`** shows a clear message when the account has reached its computer limit.
+- **In Grok Build 2.0**, a new session records the commit it started on, so code restore works before the first turn.
+- **Subfolders** of a trusted folder whose `.git` is a file are trusted under the strict sandbox profile.
+- **In Grok Build 2.0**, a built-in command and a compaction sent after the same prompt keep the order you sent them.
+- **Remote Control** failure messages in the `/remote` panel drop the extra prefix and fit on an 80-column screen.
+- **Mode switch failures** show a message instead of reverting with no notice.
+- **Long failure messages** in `/remote` wrap instead of being cut off.
+- **Windows signature checks** that cannot run report that the signature could not be checked.
+- **A failed mode switch** clears the stale banner and leaves the failure message.
+- **Signature errors** on update name the Grok version and give a reinstall step.
+- **In Grok Build 2.0**, built-in command output still shows in history when its turn is too large to load.
+- **Update refusal messages** explain that your current Grok installation remains usable.
+- **Invalid `--deny` and `--allow` rules** passed on the command line are reported in the session.
+- **Broken `.grok/config.toml` files** show a warning in the session instead of silently dropping rules.
+- **The build-access prompt** appears again after you choose Wait, instead of staying hidden until restart.
+
+
 # 1.0.108 — 2026-12-08
 
 ## Breaking Changes
