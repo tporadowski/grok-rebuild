@@ -208,6 +208,26 @@ impl CommandRegistry {
             .filter(|cmd| self.tools_satisfied(cmd))
     }
 
+    /// The builtin for `key`, ignoring the tool gate that hides it from [`Self::get`].
+    /// A skill standing in for a missing tool is not this command.
+    pub fn builtin_ignoring_tool_gate(&self, key: &str) -> Option<&Arc<dyn SlashCommand>> {
+        let folded = folded_command_key(key);
+        self.commands
+            .iter()
+            .zip(self.sources.iter())
+            .find(|(cmd, source)| {
+                **source == CommandSource::Builtin
+                    && !self.hidden.contains(cmd.name())
+                    && !self.restricted_match(cmd)
+                    && (folded_command_key(cmd.name()) == folded
+                        || cmd
+                            .aliases()
+                            .iter()
+                            .any(|alias| folded_command_key(alias) == folded))
+            })
+            .map(|(cmd, _)| cmd)
+    }
+
     /// Declared modes for `key` (canonical name or alias), unfiltered by any runtime gate.
     pub(crate) fn mode_support(&self, key: &str) -> ModeSupport {
         self.commands

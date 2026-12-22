@@ -3626,6 +3626,25 @@ fn dashboard_loop_without_a_prompt_shows_usage() {
     assert!(app.agents.len() > before);
 }
 
+#[test]
+fn dashboard_imagine_without_a_prompt_shows_usage() {
+    let mut app = test_app();
+    open_dashboard(&mut app);
+    let before = app.agents.len();
+    let effects = dispatch_dashboard_dispatch_slash(&mut app, "/imagine".into());
+    assert!(effects.is_empty(), "bare /imagine must not spawn a session");
+    assert_eq!(app.agents.len(), before);
+    let toast = app
+        .dashboard
+        .as_ref()
+        .and_then(|dashboard| dashboard.error_toast.as_deref())
+        .unwrap_or("");
+    assert!(
+        toast.contains("Usage: /imagine"),
+        "expected /imagine usage, got {toast:?}"
+    );
+}
+
 /// `/model <name>` on the dashboard stages the model for the next
 /// spawned agent instead of dispatching a (session-scoped) switch.
 #[serial_test::serial(GROK_AGENT_DASHBOARD)]

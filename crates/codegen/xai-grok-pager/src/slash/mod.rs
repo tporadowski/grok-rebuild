@@ -21,6 +21,7 @@ use std::{
     cell::RefCell,
     collections::{HashMap, HashSet},
     ops::Range,
+    sync::Arc,
 };
 
 use crate::acp::model_state::ModelState;
@@ -1499,6 +1500,49 @@ pub fn parse_invocation(line: &str) -> Option<SlashInvocation<'_>> {
     Some(SlashInvocation { token, args })
 }
 
+/// Usage text for a bare tool-gated builtin the menu is not offering.
+/// `/loop` stays hidden until `scheduler_create` is advertised. Enter on the
+/// welcome screen and the dashboard still has to show the usage message.
+pub fn sessionless_bare_usage(registry: &CommandRegistry, line: &str) -> Option<String> {
+    let invocation = parse_invocation(line.trim())?;
+    if !invocation.args.trim().is_empty() {
+        return None;
+    }
+    if let Some(offered) = registry.get(invocation.token) {
+        if offered.required_tools().is_empty() {
+            return None;
+        }
+        return usage_from_empty_run(offered);
+    }
+    let cmd = registry.builtin_ignoring_tool_gate(invocation.token)?;
+    if cmd.required_tools().is_empty() || !cmd.args_required() {
+        return None;
+    }
+    usage_from_empty_run(cmd)
+}
+
+fn usage_from_empty_run(cmd: &Arc<dyn SlashCommand>) -> Option<String> {
+    let models = ModelState::default();
+    let bundle = crate::app::bundle::BundleState::default();
+    let mut ctx = CommandExecCtx {
+        models: &models,
+        session_id: None,
+        bundle_state: &bundle,
+        screen_mode: crate::app::ScreenMode::Inline,
+        billing_surface_visible: true,
+        usage_command_visible: true,
+        pager_state: crate::settings::PagerLocalSnapshot::default(),
+    };
+    match cmd.run(&mut ctx, "") {
+        CommandResult::Message(message) | CommandResult::Error(message)
+            if message.contains("Usage:") =>
+        {
+            Some(message)
+        }
+        _ => None,
+    }
+}
+
 /// Check if a slash command line is complete (ready to execute on Enter). | `takes_args` | `args_required` | Enter
 /// with no args |. | `false` | `false` | Executes |. | `true` | `false` | Executes |. | `true` | `true` | Blocks |.
 /// Unknown commands (not in registry) are treated as complete. they will pass through to the shell.
@@ -1778,6 +1822,17 @@ mod tests {
         let inv = parse_invocation("/exit").expect("parsed");
         assert_eq!(inv.token, "exit");
         assert_eq!(inv.args, "");
+    }
+
+    #[test]
+    fn a_bare_hidden_loop_shows_usage_and_a_prompt_does_not() {
+        let reg = CommandRegistry::new(crate::slash::commands::builtin_commands());
+        let usage = sessionless_bare_usage(&reg, "/loop").expect("bare /loop usage");
+        assert!(usage.contains("Usage: /loop"), "{usage}");
+        assert!(sessionless_bare_usage(&reg, "/loop check deploy status").is_none());
+        let imagine = sessionless_bare_usage(&reg, "/imagine").expect("bare /imagine usage");
+        assert!(imagine.contains("Usage: /imagine"), "{imagine}");
+        assert!(sessionless_bare_usage(&reg, "/exit").is_none());
     }
 
     #[test]

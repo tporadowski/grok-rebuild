@@ -28,6 +28,26 @@ fn leave_home_with(app: &mut AppView, ev: &Event) -> Vec<Effect> {
         app,
     )
 }
+#[test]
+fn welcome_bare_loop_shows_usage_and_stays_home() {
+    let mut app = test_app();
+    app.welcome_prompt.set_text("/loop");
+    let outcome = app.handle_input(&key_event(KeyCode::Enter, KeyModifiers::NONE));
+    assert!(
+        matches!(outcome, InputOutcome::Changed),
+        "bare /loop stays on the welcome screen, got {outcome:?}"
+    );
+    assert!(matches!(app.active_view, ActiveView::Welcome));
+    assert!(app.agents.is_empty());
+    let toast = app
+        .welcome_toast
+        .as_ref()
+        .map(|(message, _)| message.as_str())
+        .unwrap_or("");
+    assert!(toast.contains("Usage: /loop"), "{toast}");
+    assert!(app.welcome_prompt.text().trim().is_empty());
+}
+
 fn creates_session(effects: &[Effect]) -> bool {
     effects
         .iter()

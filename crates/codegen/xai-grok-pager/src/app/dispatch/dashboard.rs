@@ -1220,15 +1220,12 @@ pub(super) fn dispatch_dashboard_dispatch_slash(app: &mut AppView, text: String)
             return vec![];
         }
         let Some(command) = reg.get(invocation.token).cloned() else {
-            // `/loop` is hidden until `scheduler_create` is advertised. A bare `/loop` on the
-            // dashboard must show usage instead of dispatching that text as a new session.
-            if invocation.token.eq_ignore_ascii_case("loop") && invocation.args.trim().is_empty() {
+            // Tool-gated builtins such as `/loop` stay hidden until their tool is advertised.
+            // A bare invocation still shows usage instead of starting a session.
+            if let Some(usage) = crate::slash::sessionless_bare_usage(reg, trimmed.as_str()) {
                 if let Some(d) = app.dashboard.as_mut() {
                     d.dispatch.set_text("");
-                    d.error_toast = Some(
-                        xai_grok_tools::implementations::grok_build::loop_usage_message()
-                            .to_string(),
-                    );
+                    d.error_toast = Some(usage);
                 }
                 return vec![];
             }

@@ -4175,6 +4175,16 @@ fn handle_welcome_input(ev: &Event, ctx: &mut WelcomeInputCtx<'_>) -> InputOutco
             if text.trim().is_empty() {
                 return InputOutcome::Action(Action::LeaveHome);
             }
+            if let Some(usage) =
+                crate::slash::sessionless_bare_usage(ctx.prompt.slash_controller.registry(), &text)
+            {
+                ctx.prompt.set_text("");
+                *ctx.welcome_toast = Some((
+                    usage.lines().next().unwrap_or(usage.as_str()).to_string(),
+                    Instant::now() + WELCOME_TOAST_DURATION,
+                ));
+                return InputOutcome::Changed;
+            }
             return InputOutcome::Action(Action::SendPrompt(text));
         }
         if matches!(ctx.auth_state, AuthState::Done) {
