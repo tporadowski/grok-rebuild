@@ -667,8 +667,8 @@ pub struct MvpAgent {
     pub(crate) activity: crate::agent::activity::AgentActivity,
     /// LEADER-SAFE(per-session).
     session_registry: SessionRegistry,
-    /// `(title, last_turn_summary)` per resident session id, refreshed each `build_roster`.
-    /// Lets the synchronous roster deltas reuse both instead of emitting empty ones; `resident_roster_entry` can't read disk.
+    /// `(title, last_turn_summary)` per resident session id.
+    /// Refreshed by `build_roster` and by a rename. Deltas read this; they can't read disk.
     resident_roster_titles: RefCell<RosterDisplayCache>,
     pub(crate) initialize_request: OnceLock<acp::InitializeRequest>,
     pub(crate) gateway: GatewaySender,

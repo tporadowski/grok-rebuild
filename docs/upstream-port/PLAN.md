@@ -56,6 +56,10 @@ Never decompile the official `grok` binary and never paste recovered pseudocode 
 
 Append new entries as `D-019`, `D-020`, and so on. Do not renumber.
 
+### D-471 — Session list and search show a rename at once
+
+`v107-x07`. A rename writes the title, then the session list and search show it without waiting for the dashboard poll or the search debounce. `publish_session_title` (`crates/codegen/xai-grok-shell/src/agent/mvp_agent/session_lifecycle.rs`) stores the title on `resident_roster_titles` and emits `x.ai/sessions/changed`: `push_roster_delta_upserted` for a resident session, a dormant row otherwise. A reset that clears the pin sends an empty title. Hidden and headless sessions stay off that list. A resident chat rename updates the same cache and does not write the search index. `SearchIndexManager::enqueue_now` (`crates/codegen/xai-grok-session-search/src/manager.rs`) upserts that session immediately and drops a debounced upsert for the same key. Content edits still wait `SEARCH_INDEX_DEBOUNCE_MS`. `note_shown_session_title` (`crates/codegen/xai-grok-pager/src/app/app_view.rs`) applies that title to the open session list, the dashboard roster, and search hits already on screen. A roster upsert with no title leaves those rows alone. Resume-by-title stays D-468. `rename_publishes_the_new_title_on_the_resident_roster`, `rename_publishes_the_new_title_for_a_dormant_session`, `renamed_title_is_searchable_before_the_content_debounce`, and `rename_shows_the_new_title_on_open_lists` cover it. The next pending row is `v107-x02`.
+
 ### D-470 — Send Now while a goal is starting joins that goal
 
 `v107-x08`. Send Now while `/goal` is still starting, before `create_goal`, joins that goal. `setup_goal` calls `begin_goal_start` before the token and git awaits, and `GoalStartGuard` clears the latch when setup returns. `queue_input` and `handle_interject_queued_prompt` treat `joins_goal` (an active goal or that latch) as a merge: the text is planner steering and an interjection, and the turn is not cancelled. `steer_planner` keeps that text in `pending_steering` while the start latch is set and the goal is not active yet. `create_goal` leaves it in place. `maybe_run_goal_planner` takes it into the planner objective. An active goal stays D-424 and D-444. Bash stays queued. `send_now_during_goal_start_joins_instead_of_cancelling` and `steering_during_goal_start_is_kept_until_the_goal_exists` cover the start window. The next pending row is `v107-x07`.
@@ -2147,7 +2151,7 @@ Refresh these numbers at the end of a session.
 | W4 | Hooks | 6 | 0 | 29 | 10 | 3 |
 | W5 | Workflows and goals | 1 | 0 | 37 | 7 | 0 |
 | W7 | Worktrees | 4 | 0 | 39 | 4 | 0 |
-| W8 | Sessions, resume, and dashboard | 7 | 0 | 95 | 17 | 7 |
+| W8 | Sessions, resume, and dashboard | 6 | 0 | 96 | 17 | 7 |
 | W9 | Prompt, mentions, and keyboard | 5 | 0 | 69 | 9 | 3 |
 | W10 | Transcript, density, and copy | 1 | 0 | 81 | 4 | 0 |
 | W11 | Headless mode and tools | 2 | 0 | 54 | 9 | 1 |
@@ -2158,9 +2162,9 @@ Refresh these numbers at the end of a session.
 | W15 | Performance | 5 | 0 | 25 | 7 | 5 |
 | W16 | Fork regression | 0 | 0 | 9 | 0 | 0 |
 
-Catalog rows: 1287. Pending: 153. Skipped: 10. Done: 861. Already: 149. Deferred: 114.
+Catalog rows: 1287. Pending: 152. Skipped: 10. Done: 862. Already: 149. Deferred: 114.
 
-**Next:** `v107-x07`.
+**Next:** `v107-x02`.
 
 ## Waves
 
@@ -2194,7 +2198,7 @@ Pending: 4. Done: 39 (`v90-x13`; `v51-x96`, with `v50-b01`, D-023; `v50-x30`, D-
 
 ### W8 — Sessions, resume, and dashboard
 
-Pending: 7. Done: 95 (`v105-x01`, D-456; `v104-x07`; `v102-x09`; `v101-x10`; `v99-f06`, D-391; `v95-x07`; `v95-x05`; `v91-x05`; `v91-f05`; `v91-f02`; `v90-x18`; `v90-x15`; `v90-x14`; `v90-x12`; `v90-x10`; `v90-x05`; `v90-f04`; `v90-f03`; `v89-f01`; `v88-x58`; `v88-x54`; `v88-x53`; `v88-x52`; `v88-x51`; `v88-x45`; `v88-x43`; `v88-x41`; `v88-x39`; `v88-x38`; `v88-x25`; `v88-x15`; `v88-x07`; `v88-x05`; `v88-x01`; `v88-f01`; `v87-x19`; `v87-x10`, D-308; `v86-x46`, D-273; `v86-x29`, D-271; `v86-x28`, D-270; `v86-x18`; `v86-x03`; `v86-x02`, D-268; `v51-f11`, D-096; `v51-f17`, D-097; `v51-x10`, D-098; `v51-x22`, D-099; `v51-x24`, D-100; `v51-x36`, D-101; `v51-x49`, D-102; `v51-x54`, D-103; `v51-x97`, D-104; `v51-x108`, D-105; `v59-f01`, D-106; `v60-x02`, D-107; `v61-f02`, D-108; `v61-x01`, D-109; `v62-x02`, D-110; `v64-f03`, D-111; `v65-f01`, D-112; `v66-x01`, D-113; `v69-f01`, D-115; `v69-f02`, D-116; `v73-f06`, D-118; `v74-x04`, D-119; `v74-x22`, D-120; `v74-x23`, D-121; `v75-x04`, D-122; `v77-x05`, D-123). Already: 17 (`v104-x03`, D-450; `v89-x04`, D-336; `v86-x45`, D-272; `v68-x02`, D-114; `v72-x04`, D-117; `v85-f02`, `v85-x08`, D-245). Deferred: 7 (`v115-f01`; `v116-f01`; `v92-x03`, D-346; `v89-x15`, D-332; `v87-x15`, D-309; `v86-x26`, D-269; `v81-x19`, D-228). Look first: `/resume`, dashboard, and session list in `xai-grok-pager` and `xai-grok-shell` session storage. Title matching grows across 1.0.59, 1.0.60, 1.0.61, 1.0.65, and 1.0.69. Implement the latest rule: exact id, then separator-insensitive title, then fuzzy words, other folders included, current folder first. The usage credit bar shortens so the percentage stays on the row, and a billing URL wraps instead of being cut off (`v80-x05`). Resume-picker errors already use a few sentence shapes, and the note does not name the wording to converge on (`v81-x19`, D-228). An empty session list says "No sessions in this directory", an empty directory listing says "No subfolders", and that line is clipped to the content width (`v81-x25`).
+Pending: 6. Done: 96 (`v107-x07`, D-471; `v105-x01`, D-456; `v104-x07`; `v102-x09`; `v101-x10`; `v99-f06`, D-391; `v95-x07`; `v95-x05`; `v91-x05`; `v91-f05`; `v91-f02`; `v90-x18`; `v90-x15`; `v90-x14`; `v90-x12`; `v90-x10`; `v90-x05`; `v90-f04`; `v90-f03`; `v89-f01`; `v88-x58`; `v88-x54`; `v88-x53`; `v88-x52`; `v88-x51`; `v88-x45`; `v88-x43`; `v88-x41`; `v88-x39`; `v88-x38`; `v88-x25`; `v88-x15`; `v88-x07`; `v88-x05`; `v88-x01`; `v88-f01`; `v87-x19`; `v87-x10`, D-308; `v86-x46`, D-273; `v86-x29`, D-271; `v86-x28`, D-270; `v86-x18`; `v86-x03`; `v86-x02`, D-268; `v51-f11`, D-096; `v51-f17`, D-097; `v51-x10`, D-098; `v51-x22`, D-099; `v51-x24`, D-100; `v51-x36`, D-101; `v51-x49`, D-102; `v51-x54`, D-103; `v51-x97`, D-104; `v51-x108`, D-105; `v59-f01`, D-106; `v60-x02`, D-107; `v61-f02`, D-108; `v61-x01`, D-109; `v62-x02`, D-110; `v64-f03`, D-111; `v65-f01`, D-112; `v66-x01`, D-113; `v69-f01`, D-115; `v69-f02`, D-116; `v73-f06`, D-118; `v74-x04`, D-119; `v74-x22`, D-120; `v74-x23`, D-121; `v75-x04`, D-122; `v77-x05`, D-123). Already: 17 (`v104-x03`, D-450; `v89-x04`, D-336; `v86-x45`, D-272; `v68-x02`, D-114; `v72-x04`, D-117; `v85-f02`, `v85-x08`, D-245). Deferred: 7 (`v115-f01`; `v116-f01`; `v92-x03`, D-346; `v89-x15`, D-332; `v87-x15`, D-309; `v86-x26`, D-269; `v81-x19`, D-228). Look first: `/resume`, dashboard, and session list in `xai-grok-pager` and `xai-grok-shell` session storage. Title matching grows across 1.0.59, 1.0.60, 1.0.61, 1.0.65, and 1.0.69. Implement the latest rule: exact id, then separator-insensitive title, then fuzzy words, other folders included, current folder first. The usage credit bar shortens so the percentage stays on the row, and a billing URL wraps instead of being cut off (`v80-x05`). Resume-picker errors already use a few sentence shapes, and the note does not name the wording to converge on (`v81-x19`, D-228). An empty session list says "No sessions in this directory", an empty directory listing says "No subfolders", and that line is clipped to the content width (`v81-x25`).
 
 ### W9 — Prompt, mentions, and keyboard
 
@@ -3460,7 +3464,7 @@ id | status | wave | kind | flag | covered | note
 - v104-x03 | already | W8 | Bug Fixes |  |  | **Prompts queued behind a running turn in Grok Build 2.0** show again after the session list has stopped updating.
 - v104-x07 | done | W8 | Bug Fixes |  |  | **Session list** in Grok Build 2.0 puts an unopened `--fork-session` copy after its source, and `--continue` opens the source.
 - v105-x01 | done | W8 | Bug Fixes |  |  | **Clicking** beside text on the question card or dashboard peek no longer copies stray characters.
-- v107-x07 | pending | W8 | Bug Fixes |  |  | **In Grok Build 2.0**, the session list and search show a renamed session under its new title at once.
+- v107-x07 | done | W8 | Bug Fixes |  |  | **In Grok Build 2.0**, the session list and search show a renamed session under its new title at once.
 - v108-x04 | pending | W8 | Bug Fixes |  |  | **`/fork` and `--fork-session`** open the new session in the same mode as the source.
 - v108-x17 | pending | W8 | Bug Fixes |  |  | **Resume and session list** work from folders whose path contains non-UTF-8 characters.
 - v109-x04 | pending | W8 | Bug Fixes |  |  | **Bare slash commands** such as `/loop` show their usage message on the dashboard and welcome screen.

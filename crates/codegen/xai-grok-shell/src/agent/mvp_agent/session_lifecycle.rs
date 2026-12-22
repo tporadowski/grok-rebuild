@@ -31,6 +31,29 @@ const DRAIN_SUBAGENTS_WAIT: std::time::Duration = std::time::Duration::from_secs
 /// Cap on the sum of every delete wait (subagent drain and old-thread drain).
 /// Mirrors [`CLOSE_TOTAL_BUDGET`] so the delete toast cannot outlast it.
 const DELETE_TOTAL_BUDGET: std::time::Duration = std::time::Duration::from_secs(8);
+/// One dormant dashboard row. `title` is the name to show, including `""` when a reset cleared it.
+fn dormant_roster_row(
+    summary: &crate::session::persistence::Summary,
+    title: String,
+) -> crate::agent::roster::RosterEntry {
+    let is_worktree = summary.session_kind.as_deref() == Some("worktree")
+        || summary.source_workspace_dir.is_some();
+    crate::agent::roster::RosterEntry {
+        session_id: summary.info.id.0.to_string(),
+        title: Some(title),
+        cwd: summary.info.cwd.clone(),
+        is_worktree,
+        session_kind: None,
+        model_id: Some(summary.current_model_id.0.to_string()),
+        reasoning_effort: summary.reasoning_effort,
+        yolo: false,
+        activity: crate::agent::roster::RosterActivity::Dormant,
+        last_turn_summary: summary.last_turn_summary.clone(),
+        resident: false,
+        last_change_unix_ms: summary.last_change_unix_ms(),
+        origin: crate::agent::roster::RosterOrigin::Local,
+    }
+}
 /// `cap`, shrunk to what remains under `deadline`.
 fn stage_budget(deadline: tokio::time::Instant, cap: std::time::Duration) -> std::time::Duration {
     cap.min(deadline.saturating_duration_since(tokio::time::Instant::now()))
@@ -507,6 +530,50 @@ impl MvpAgent {
                 )
             })
             .collect();
+    }
+    /// Show `title` on the session list now.
+    /// `None` clears the shown title. Hidden and headless sessions stay off the dashboard.
+    /// A resident row keeps the cached last-turn line; a dormant row is one roster upsert.
+    pub(crate) fn publish_session_title(
+        &self,
+        summary: &crate::session::persistence::Summary,
+        title: Option<String>,
+    ) {
+        if summary.is_hidden()
+            || summary.is_headless()
+            || self.session_registry.is_headless(&summary.info.id)
+        {
+            return;
+        }
+        let shown = title.unwrap_or_default().trim().to_string();
+        let session_key = summary.info.id.0.to_string();
+        {
+            let mut cache = self.resident_roster_titles.borrow_mut();
+            let last_turn_summary = cache
+                .get(&session_key)
+                .and_then(|(_, turn)| turn.clone())
+                .or_else(|| summary.last_turn_summary.clone());
+            cache.insert(session_key, (Some(shown.clone()), last_turn_summary));
+        }
+        if self.is_resident(&summary.info.id) {
+            self.push_roster_delta_upserted(&summary.info.id);
+        } else {
+            self.emit_roster_changed(vec![dormant_roster_row(summary, shown)], Vec::new());
+        }
+    }
+    /// Resident chat rename: the conversations lane has no local summary and no search row.
+    pub(crate) fn publish_resident_title(&self, id: &acp::SessionId, title: &str) {
+        if self.session_registry.is_headless(id) || !self.is_resident(id) {
+            return;
+        }
+        let shown = title.trim().to_string();
+        let session_key = id.0.to_string();
+        {
+            let mut cache = self.resident_roster_titles.borrow_mut();
+            let last_turn_summary = cache.get(&session_key).and_then(|(_, turn)| turn.clone());
+            cache.insert(session_key, (Some(shown), last_turn_summary));
+        }
+        self.push_roster_delta_upserted(id);
     }
     /// Emit the final roster delta, then drop the session from all maps.
     pub(super) fn remove_session_terminal(

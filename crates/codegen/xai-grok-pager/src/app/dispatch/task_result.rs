@@ -1521,13 +1521,19 @@ pub(super) fn dispatch_task_result(result: TaskResult, app: &mut AppView) -> Vec
             seq,
         } => handle_coding_data_sharing_failed(app, agent_id, error, seq),
         TaskResult::RenameSessionComplete { agent_id, title } => {
+            let session_id = app.agents.get(&agent_id).and_then(|agent| {
+                agent.session.session_id.as_ref().map(|id| id.0.clone())
+            });
+            let safe = crate::views::session_title::sanitize_display_text(&title);
             if let Some(agent) = app.agents.get_mut(&agent_id) {
-                let safe = crate::views::session_title::sanitize_display_text(&title);
                 agent
                     .scrollback
                     .push_block(crate::scrollback::block::RenderBlock::system(format!(
                         "Session renamed to \"{safe}\""
                     )));
+            }
+            if let Some(session_id) = session_id.as_deref() {
+                app.note_shown_session_title(session_id, safe.as_ref());
             }
             vec![]
         }
@@ -1542,6 +1548,9 @@ pub(super) fn dispatch_task_result(result: TaskResult, app: &mut AppView) -> Vec
             vec![]
         }
         TaskResult::ResetSessionTitleComplete { agent_id } => {
+            let session_id = app.agents.get(&agent_id).and_then(|agent| {
+                agent.session.session_id.as_ref().map(|id| id.0.clone())
+            });
             if let Some(agent) = app.agents.get_mut(&agent_id) {
                 agent.title_unpin_committed = false;
                 agent
@@ -1549,6 +1558,9 @@ pub(super) fn dispatch_task_result(result: TaskResult, app: &mut AppView) -> Vec
                     .push_block(crate::scrollback::block::RenderBlock::system(
                         "Session title reset to auto",
                     ));
+            }
+            if let Some(session_id) = session_id.as_deref() {
+                app.note_shown_session_title(session_id, "");
             }
             vec![]
         }

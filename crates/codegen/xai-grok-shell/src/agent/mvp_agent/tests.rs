@@ -2516,6 +2516,21 @@ fn build_minimal_agent_for_tests() -> MvpAgent {
     let cfg = AgentConfig::default();
     MvpAgent::new(gateway, &cfg, auth_manager, None, None).expect("valid test config")
 }
+fn build_minimal_agent_with_gateway() -> (
+    MvpAgent,
+    tokio::sync::mpsc::UnboundedReceiver<xai_acp_lib::AcpClientMessage>,
+) {
+    use crate::agent::config::Config as AgentConfig;
+    use xai_grok_login::{AuthManager, GrokComConfig};
+    let temp_dir = tempfile::tempdir().unwrap();
+    let auth_manager =
+        std::sync::Arc::new(AuthManager::new(temp_dir.path(), GrokComConfig::default()));
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+    let gateway = GatewaySender::new(tx);
+    let cfg = AgentConfig::default();
+    let agent = MvpAgent::new(gateway, &cfg, auth_manager, None, None).expect("valid test config");
+    (agent, rx)
+}
 #[test]
 fn session_without_a_model_list_reports_the_public_auto_id() {
     use crate::agent::config::Config as AgentConfig;

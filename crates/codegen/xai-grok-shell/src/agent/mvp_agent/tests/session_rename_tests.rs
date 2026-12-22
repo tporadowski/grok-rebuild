@@ -858,3 +858,91 @@ async fn reset_already_auto_is_idempotent_and_skips_persistence_msg() {
     assert_eq!(summary.display_title(), "Auto");
     assert!(!summary.title_is_manual);
 }
+
+fn stale_resident_row(session_id: &str, cwd: &str) -> crate::agent::roster::RosterEntry {
+    crate::agent::roster::RosterEntry {
+        session_id: session_id.to_string(),
+        title: Some("Old cached title".to_string()),
+        cwd: cwd.to_string(),
+        is_worktree: false,
+        session_kind: None,
+        model_id: Some("test-model".to_string()),
+        reasoning_effort: None,
+        yolo: false,
+        activity: crate::agent::roster::RosterActivity::Idle,
+        last_turn_summary: Some("kept turn".to_string()),
+        resident: true,
+        last_change_unix_ms: 1,
+        origin: crate::agent::roster::RosterOrigin::Local,
+    }
+}
+
+#[tokio::test]
+#[serial_test::serial]
+async fn rename_publishes_the_new_title_on_the_resident_roster() {
+    let _home = isolate_grok_home();
+    let cwd = "/tmp/rename-roster-resident";
+    let sid = acp::SessionId::new("rename-roster-resident");
+    let info = Info {
+        id: sid.clone(),
+        cwd: cwd.to_owned(),
+    };
+    seed_session(&info).await;
+
+    let (agent, mut rx) = super::build_minimal_agent_with_gateway();
+    let (persistence_tx, _persistence_rx) = tokio::sync::mpsc::unbounded_channel();
+    let mut handle = make_test_handle("test-model", false, None);
+    handle.persistence_tx = persistence_tx;
+    handle.info = info;
+    agent.insert_resident(&sid, handle);
+    agent.cache_resident_titles(&[stale_resident_row(sid.0.as_ref(), cwd)]);
+
+    drive_rename(&agent, sid.0.as_ref(), "Fresh title", cwd)
+        .await
+        .expect("rename must succeed");
+
+    let entry = agent
+        .resident_roster_entry(&sid)
+        .expect("resident row after rename");
+    assert_eq!(entry.title.as_deref(), Some("Fresh title"));
+    assert_eq!(entry.last_turn_summary.as_deref(), Some("kept turn"));
+    assert!(entry.resident);
+
+    let changed = super::drain_roster_changed(&mut rx).expect("roster delta");
+    let row = changed
+        .upserted
+        .iter()
+        .find(|row| row.session_id == sid.0.as_ref())
+        .expect("renamed session on the delta");
+    assert_eq!(row.title.as_deref(), Some("Fresh title"));
+    assert_eq!(row.last_turn_summary.as_deref(), Some("kept turn"));
+    assert!(row.resident);
+}
+
+#[tokio::test]
+#[serial_test::serial]
+async fn rename_publishes_the_new_title_for_a_dormant_session() {
+    let _home = isolate_grok_home();
+    let cwd = "/tmp/rename-roster-dormant";
+    let sid = acp::SessionId::new("rename-roster-dormant");
+    let info = Info {
+        id: sid.clone(),
+        cwd: cwd.to_owned(),
+    };
+    seed_session(&info).await;
+
+    let (agent, mut rx) = super::build_minimal_agent_with_gateway();
+    drive_rename(&agent, sid.0.as_ref(), "Dormant now", cwd)
+        .await
+        .expect("dormant rename must succeed");
+
+    let changed = super::drain_roster_changed(&mut rx).expect("dormant roster delta");
+    let row = changed
+        .upserted
+        .iter()
+        .find(|row| row.session_id == sid.0.as_ref())
+        .expect("renamed dormant session on the delta");
+    assert!(!row.resident);
+    assert_eq!(row.activity, crate::agent::roster::RosterActivity::Dormant);
+    assert_eq!(row.title.as_deref(), Some("Dormant now"));
+}

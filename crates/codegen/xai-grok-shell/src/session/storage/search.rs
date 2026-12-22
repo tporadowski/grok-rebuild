@@ -184,6 +184,20 @@ pub fn notify_session_updated(index: Option<&SearchIndexManager>, session_id: &s
     index.enqueue(root, session_id.to_string(), cwd.to_string());
 }
 
+/// Index a title change now.
+/// Content edits stay on [`notify_session_updated`], which waits out the search debounce.
+pub fn notify_session_title_changed(
+    index: Option<&SearchIndexManager>,
+    session_id: &str,
+    cwd: &str,
+) {
+    let Some(index) = index else {
+        return;
+    };
+    let root = crate::util::grok_home::grok_home();
+    index.enqueue_now(root, session_id.to_string(), cwd.to_string());
+}
+
 /// Remove one session from an index built earlier, whether or not this process still indexes.
 pub(crate) async fn evict_session(root_dir: &Path, session_id: &str) {
     xai_grok_session_search::evict_session(root_dir, session_id).await;

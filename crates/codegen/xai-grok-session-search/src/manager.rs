@@ -81,6 +81,8 @@ struct SessionSearchKey {
 
 enum SearchIndexJob {
     Upsert(SessionSearchKey),
+    /// Title change: index now and cancel a debounced upsert of the same session.
+    UpsertNow(SessionSearchKey),
     BootstrapAll,
     /// Re-verify the on-disk completed-bootstrap marker; re-run the full bootstrap when it is missing.
     RecheckBootstrap,
@@ -203,6 +205,16 @@ impl SearchIndexManager {
         let _ = self.tx.send(SearchManagerCmd::Enqueue {
             root,
             job: SearchIndexJob::Upsert(key),
+        });
+    }
+
+    /// Index this session immediately and drop a debounced upsert for the same key.
+    /// Content edits use [`Self::enqueue`], which waits [`SEARCH_INDEX_DEBOUNCE_MS`].
+    pub fn enqueue_now(&self, root: PathBuf, session_id: String, cwd: String) {
+        let key = SessionSearchKey { session_id, cwd };
+        let _ = self.tx.send(SearchManagerCmd::Enqueue {
+            root,
+            job: SearchIndexJob::UpsertNow(key),
         });
     }
 
@@ -348,6 +360,16 @@ async fn handle_job(
     match job {
         SearchIndexJob::Upsert(key) => {
             pending.insert(key, Instant::now() + debounce);
+        }
+        SearchIndexJob::UpsertNow(key) => {
+            pending.remove(&key);
+            if let Err(e) = upsert_by_key(root_dir, source, context, &key).await {
+                log_session_index_failure(
+                    &key.session_id,
+                    &e,
+                    "failed upserting session in search index",
+                );
+            }
         }
         SearchIndexJob::BootstrapAll => {
             let _bootstrapping = BootstrappingGuard::new(&context.progress);
@@ -719,6 +741,113 @@ mod tests {
         assert!(
             !session_is_indexed(root, "a memorable title"),
             "a delete must take the row with it",
+        );
+    }
+
+    struct TitleFileSource {
+        root: PathBuf,
+    }
+
+    #[async_trait::async_trait]
+    impl SessionSource for TitleFileSource {
+        async fn list_sessions(&self) -> io::Result<Vec<IndexableSession>> {
+            Ok(Vec::new())
+        }
+
+        async fn load_session(
+            &self,
+            session_id: &str,
+            cwd: &str,
+        ) -> io::Result<Option<IndexableSession>> {
+            let title = std::fs::read_to_string(self.root.join("title.txt")).unwrap_or_default();
+            Ok(Some(IndexableSession {
+                session_id: session_id.to_string(),
+                cwd: cwd.to_string(),
+                updated_at_unix: 1_700_000_000,
+                title: title.trim().to_string(),
+                updates_path: Some(self.root.join("updates.txt")),
+            }))
+        }
+    }
+
+    fn title_file_source(root: PathBuf) -> Box<dyn SessionSource> {
+        Box::new(TitleFileSource { root })
+    }
+
+    fn read_updates(path: &Path) -> io::Result<(String, u64)> {
+        let text = std::fs::read_to_string(path).unwrap_or_default();
+        let bytes = text.len() as u64;
+        Ok((text, bytes))
+    }
+
+    fn title_indexed(root: &Path, token: &str) -> io::Result<bool> {
+        with_search_index(&search_db_path(root), |index| {
+            index.query(token, None, 10, 0, false)
+        })
+        .map(|result| result.results.iter().any(|row| row.title.contains(token)))
+    }
+
+    async fn wait_for_title(root: &Path, token: &str, deadline: tokio::time::Instant) -> bool {
+        loop {
+            if tokio::time::Instant::now() >= deadline {
+                return matches!(title_indexed(root, token), Ok(true));
+            }
+            match title_indexed(root, token) {
+                Ok(true) => return true,
+                Ok(false) | Err(_) => {
+                    tokio::time::sleep(Duration::from_millis(15)).await;
+                }
+            }
+        }
+    }
+
+    /// A debounced enqueue is still late at 120ms. `enqueue_now` is visible before that debounce.
+    /// The wait stops 80ms before the debounce can fire, so a late flush cannot satisfy it.
+    #[tokio::test]
+    async fn renamed_title_is_searchable_before_the_content_debounce() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let root = tmp.path();
+        std::fs::write(root.join("updates.txt"), "hello transcript\n").unwrap();
+        std::fs::write(root.join("title.txt"), "zzoldtitleword\n").unwrap();
+
+        let manager = SearchIndexManager::start(title_file_source, read_updates);
+        let session_id = "sessrename".to_string();
+        let cwd = "/tmp/rename-search".to_string();
+        manager.enqueue_now(root.to_path_buf(), session_id.clone(), cwd.clone());
+        let setup_deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+        assert!(
+            wait_for_title(root, "zzoldtitleword", setup_deadline).await,
+            "setup index of the old title"
+        );
+
+        std::fs::write(root.join("title.txt"), "zznewtitleword\n").unwrap();
+        let armed = tokio::time::Instant::now();
+        manager.enqueue(root.to_path_buf(), session_id.clone(), cwd.clone());
+        tokio::time::sleep(Duration::from_millis(120)).await;
+        let still_old = match title_indexed(root, "zznewtitleword") {
+            Ok(visible) => visible,
+            Err(_) => {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+                title_indexed(root, "zznewtitleword").unwrap_or(true)
+            }
+        };
+        assert!(
+            !still_old,
+            "a debounced title enqueue must still be late after 120ms"
+        );
+
+        let debounce_cap = armed + Duration::from_millis(420);
+        let fast_cap = tokio::time::Instant::now() + Duration::from_millis(250);
+        let deadline = debounce_cap.min(fast_cap);
+        manager.enqueue_now(root.to_path_buf(), session_id, cwd);
+        assert!(
+            wait_for_title(root, "zznewtitleword", deadline).await,
+            "enqueue_now indexes the renamed title before the content debounce"
+        );
+        assert!(
+            armed.elapsed() < Duration::from_millis(480),
+            "renamed title showed up only after the content debounce ({:?})",
+            armed.elapsed()
         );
     }
 }

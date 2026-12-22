@@ -4261,3 +4261,247 @@ fn a_skills_listing_replaces_the_scan_errors() {
         "a retry that scans cleanly clears the errors"
     );
 }
+
+fn titled_picker(id: &str, summary: &str) -> crate::app::app_view::SessionPickerEntry {
+    let mut entry = make_picker_entry(id, "/tmp");
+    entry.summary = summary.to_owned();
+    entry
+}
+
+fn titled_hit(
+    id: &str,
+    summary: &str,
+) -> xai_grok_shell::extensions::session_search::SearchSessionHit {
+    xai_grok_shell::extensions::session_search::SearchSessionHit {
+        session_id: id.to_owned(),
+        cwd: "/tmp".to_owned(),
+        summary: summary.to_owned(),
+        updated_at: "2026-01-01T00:00:00Z".to_owned(),
+        score: 1.0,
+        matched_fields: vec!["title".to_owned()],
+        snippet: None,
+    }
+}
+
+fn titled_roster(id: &str, title: &str) -> crate::app::roster::RosterEntry {
+    let mut entry =
+        crate::app::agent_test_fixtures::roster_entry(id, crate::app::roster::RosterActivity::Idle);
+    entry.title = Some(title.to_owned());
+    entry
+}
+
+fn picker_summary(
+    entries: Option<&Vec<crate::app::app_view::SessionPickerEntry>>,
+    id: &str,
+) -> Option<String> {
+    entries.as_ref().and_then(|rows| {
+        rows.iter()
+            .find(|entry| entry.id == id)
+            .map(|entry| entry.summary.clone())
+    })
+}
+
+fn hit_summary(
+    hits: Option<&Vec<xai_grok_shell::extensions::session_search::SearchSessionHit>>,
+    id: &str,
+) -> Option<String> {
+    hits.as_ref().and_then(|rows| {
+        rows.iter()
+            .find(|hit| hit.session_id == id)
+            .map(|hit| hit.summary.clone())
+    })
+}
+
+fn roster_title(entries: &[crate::app::roster::RosterEntry], id: &str) -> Option<String> {
+    entries
+        .iter()
+        .find(|entry| entry.session_id == id)
+        .and_then(|entry| entry.title.clone())
+}
+
+fn modal_summary(app: &AppView, id: &str) -> (Option<String>, Option<String>) {
+    use crate::views::modal::ActiveModal;
+    let agent = expect_agent(app, AgentId(0));
+    let Some(ActiveModal::SessionPicker {
+        entries,
+        content_results,
+        ..
+    }) = agent.active_modal.as_ref()
+    else {
+        panic!("session picker is open");
+    };
+    (
+        picker_summary(entries.as_ref(), id),
+        hit_summary(content_results.as_ref(), id),
+    )
+}
+
+#[test]
+fn rename_shows_the_new_title_on_open_lists() {
+    use crate::views::modal::ActiveModal;
+
+    let mut app = test_app_with_agent();
+    let sid = "test-session";
+    let other = "other-session";
+    app.leader_roster = vec![titled_roster(sid, "Old title"), titled_roster(other, "Leave me")];
+    app.dashboard_local_sessions = app.leader_roster.clone();
+    app.session_picker_entries = Some(vec![
+        titled_picker(sid, "Old title"),
+        titled_picker(other, "Leave me"),
+    ]);
+    app.session_picker_content_results =
+        Some(vec![titled_hit(sid, "Old title"), titled_hit(other, "Leave me")]);
+
+    let mut surface = crate::views::session_picker_surface::SessionPickerSurface::new(1);
+    surface.entries = Some(vec![
+        titled_picker(sid, "Old title"),
+        titled_picker(other, "Leave me"),
+    ]);
+    surface.content_results = Some(vec![
+        titled_hit(sid, "Old title"),
+        titled_hit(other, "Leave me"),
+    ]);
+    app.dashboard_session_picker = Some(surface);
+
+    open_session_picker_with(
+        &mut app,
+        vec![
+            titled_picker(sid, "Old title"),
+            titled_picker(other, "Leave me"),
+        ],
+    );
+    if let Some(ActiveModal::SessionPicker {
+        content_results, ..
+    }) = app
+        .agents
+        .get_mut(&AgentId(0))
+        .expect("agent")
+        .active_modal
+        .as_mut()
+    {
+        *content_results = Some(vec![titled_hit(sid, "Old title"), titled_hit(other, "Leave me")]);
+    }
+
+    dispatch_task_result(
+        TaskResult::RenameSessionComplete {
+            agent_id: AgentId(0),
+            title: "New title".to_owned(),
+        },
+        &mut app,
+    );
+
+    let renamed = expect_agent(&app, AgentId(0));
+    let last = renamed
+        .scrollback
+        .entry(renamed.scrollback.len() - 1)
+        .expect("rename line");
+    match &last.block {
+        crate::scrollback::block::RenderBlock::System(block) => {
+            assert!(
+                block.text.contains("Session renamed to \"New title\""),
+                "got {}",
+                block.text
+            );
+        }
+        other => panic!("expected a system line, got {other:?}"),
+    }
+    assert_eq!(roster_title(&app.leader_roster, sid).as_deref(), Some("New title"));
+    assert_eq!(
+        roster_title(&app.dashboard_local_sessions, sid).as_deref(),
+        Some("New title")
+    );
+    assert_eq!(
+        picker_summary(app.session_picker_entries.as_ref(), sid).as_deref(),
+        Some("New title")
+    );
+    assert_eq!(
+        hit_summary(app.session_picker_content_results.as_ref(), sid).as_deref(),
+        Some("New title")
+    );
+    let dash = app.dashboard_session_picker.as_ref().expect("dashboard picker");
+    assert_eq!(
+        picker_summary(dash.entries.as_ref(), sid).as_deref(),
+        Some("New title")
+    );
+    assert_eq!(
+        hit_summary(dash.content_results.as_ref(), sid).as_deref(),
+        Some("New title")
+    );
+    assert_eq!(
+        modal_summary(&app, sid),
+        (Some("New title".to_owned()), Some("New title".to_owned()))
+    );
+    assert_eq!(roster_title(&app.leader_roster, other).as_deref(), Some("Leave me"));
+    assert_eq!(
+        picker_summary(app.session_picker_entries.as_ref(), other).as_deref(),
+        Some("Leave me")
+    );
+    assert_eq!(modal_summary(&app, other).0.as_deref(), Some("Leave me"));
+
+    let mut blank = titled_roster(sid, "ignored");
+    blank.title = None;
+    app.upsert_roster_entry(blank);
+    assert_eq!(roster_title(&app.leader_roster, sid), None);
+    assert_eq!(
+        roster_title(&app.dashboard_local_sessions, sid).as_deref(),
+        Some("New title"),
+        "an activity delta with no title must not clear the local list"
+    );
+    assert_eq!(
+        picker_summary(app.session_picker_entries.as_ref(), sid).as_deref(),
+        Some("New title")
+    );
+    assert_eq!(
+        hit_summary(app.session_picker_content_results.as_ref(), sid).as_deref(),
+        Some("New title")
+    );
+    assert_eq!(modal_summary(&app, sid).0.as_deref(), Some("New title"));
+
+    app.upsert_roster_entry(titled_roster(sid, "From roster"));
+    assert_eq!(
+        roster_title(&app.leader_roster, sid).as_deref(),
+        Some("From roster")
+    );
+    assert_eq!(
+        roster_title(&app.dashboard_local_sessions, sid).as_deref(),
+        Some("From roster")
+    );
+    assert_eq!(
+        picker_summary(app.session_picker_entries.as_ref(), sid).as_deref(),
+        Some("From roster")
+    );
+    let dash = app.dashboard_session_picker.as_ref().expect("dashboard picker");
+    assert_eq!(
+        hit_summary(dash.content_results.as_ref(), sid).as_deref(),
+        Some("From roster")
+    );
+    assert_eq!(
+        modal_summary(&app, sid).1.as_deref(),
+        Some("From roster")
+    );
+    assert_eq!(roster_title(&app.leader_roster, other).as_deref(), Some("Leave me"));
+
+    dispatch_task_result(
+        TaskResult::ResetSessionTitleComplete {
+            agent_id: AgentId(0),
+        },
+        &mut app,
+    );
+    assert_eq!(roster_title(&app.leader_roster, sid), None);
+    assert_eq!(roster_title(&app.dashboard_local_sessions, sid), None);
+    assert_eq!(
+        picker_summary(app.session_picker_entries.as_ref(), sid).as_deref(),
+        Some("")
+    );
+    assert_eq!(
+        hit_summary(app.session_picker_content_results.as_ref(), sid).as_deref(),
+        Some("")
+    );
+    let dash = app.dashboard_session_picker.as_ref().expect("dashboard picker");
+    assert_eq!(picker_summary(dash.entries.as_ref(), sid).as_deref(), Some(""));
+    assert_eq!(modal_summary(&app, sid), (Some(String::new()), Some(String::new())));
+    assert_eq!(
+        picker_summary(app.session_picker_entries.as_ref(), other).as_deref(),
+        Some("Leave me")
+    );
+}

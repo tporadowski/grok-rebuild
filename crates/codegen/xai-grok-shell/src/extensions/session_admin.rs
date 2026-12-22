@@ -157,8 +157,9 @@ async fn handle_session_rename(agent: &MvpAgent, args: &acp::ExtRequest) -> ExtR
         );
     }
 
-    // Update session search index with new title
-    crate::session::storage::search::notify_session_updated(
+    // The open list and search read this title before the next poll or search debounce.
+    agent.publish_session_title(summary, Some(title.clone()));
+    crate::session::storage::search::notify_session_title_changed(
         agent.search_index().writer(),
         &info.id.to_string(),
         &info.cwd,
@@ -277,7 +278,15 @@ async fn reset_session_title_to_auto(
         );
     }
 
-    crate::session::storage::search::notify_session_updated(
+    agent.publish_session_title(
+        summary,
+        if cleared {
+            None
+        } else {
+            summary.display_title_opt()
+        },
+    );
+    crate::session::storage::search::notify_session_title_changed(
         agent.search_index().writer(),
         &info.id.to_string(),
         &info.cwd,
@@ -400,6 +409,7 @@ async fn rename_chat_conversation(
     // If this conversation is open live, notify clients of the new title.
     let session_id = acp::SessionId::new(Arc::from(conversation_id));
     if agent.is_resident(&session_id) {
+        agent.publish_resident_title(&session_id, title);
         notify_session_title(agent, session_id, title).await;
     }
 

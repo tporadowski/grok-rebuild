@@ -2224,6 +2224,8 @@ impl AppView {
         if self.closed_session_lists_as_inactive(&entry) {
             return;
         }
+        let shown = entry.title.clone();
+        let session_id = entry.session_id.clone();
         if let Some(existing) = self
             .leader_roster
             .iter_mut()
@@ -2232,6 +2234,76 @@ impl AppView {
             *existing = entry;
         } else {
             self.leader_roster.push(entry);
+        }
+        // A missing title is an activity delta from before the cache was filled.
+        // It must not wipe picker rows that already show a title.
+        if let Some(title) = shown {
+            self.note_shown_session_title(&session_id, &title);
+        }
+    }
+    /// Apply `title` to session lists and search hits already on screen.
+    /// Empty clears picker text and drops the roster title. A roster `None` does not call this.
+    pub(crate) fn note_shown_session_title(&mut self, session_id: &str, title: &str) {
+        fn patch_entries(entries: &mut [SessionPickerEntry], session_id: &str, summary: &str) {
+            for entry in entries {
+                if entry.id == session_id {
+                    entry.summary = summary.to_owned();
+                }
+            }
+        }
+        fn patch_hits(
+            hits: &mut [xai_grok_shell::extensions::session_search::SearchSessionHit],
+            session_id: &str,
+            summary: &str,
+        ) {
+            for hit in hits {
+                if hit.session_id == session_id {
+                    hit.summary = summary.to_owned();
+                }
+            }
+        }
+
+        let shown = title.trim();
+        let roster_title = (!shown.is_empty()).then(|| shown.to_string());
+        let picker_title = shown.to_string();
+        for entry in &mut self.leader_roster {
+            if entry.session_id == session_id {
+                entry.title = roster_title.clone();
+            }
+        }
+        for entry in &mut self.dashboard_local_sessions {
+            if entry.session_id == session_id {
+                entry.title = roster_title.clone();
+            }
+        }
+        if let Some(entries) = self.session_picker_entries.as_mut() {
+            patch_entries(entries, session_id, &picker_title);
+        }
+        if let Some(hits) = self.session_picker_content_results.as_mut() {
+            patch_hits(hits, session_id, &picker_title);
+        }
+        if let Some(surface) = self.dashboard_session_picker.as_mut() {
+            if let Some(entries) = surface.entries.as_mut() {
+                patch_entries(entries, session_id, &picker_title);
+            }
+            if let Some(hits) = surface.content_results.as_mut() {
+                patch_hits(hits, session_id, &picker_title);
+            }
+        }
+        for agent in self.agents.values_mut() {
+            if let Some(crate::views::modal::ActiveModal::SessionPicker {
+                entries,
+                content_results,
+                ..
+            }) = agent.active_modal.as_mut()
+            {
+                if let Some(entries) = entries.as_mut() {
+                    patch_entries(entries, session_id, &picker_title);
+                }
+                if let Some(hits) = content_results.as_mut() {
+                    patch_hits(hits, session_id, &picker_title);
+                }
+            }
         }
     }
     /// Drop a session closed from this dashboard out of both roster sources.
