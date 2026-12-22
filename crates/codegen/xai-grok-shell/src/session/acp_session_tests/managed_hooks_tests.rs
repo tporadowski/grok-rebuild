@@ -156,6 +156,47 @@ async fn managed_policy_hook_disable_actions_are_refused() {
     guard.assert_unchanged();
 }
 
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(disabled_hooks_file)]
+async fn disable_reports_when_no_hook_is_loaded() {
+    let guard = DisabledHooksGuard::capture();
+    let local = tokio::task::LocalSet::new();
+    local
+        .run_until(async {
+            let (gateway_tx, _gateway_rx) =
+                mpsc::unbounded_channel::<xai_acp_lib::AcpClientMessage>();
+            let (persistence_tx, _persistence_rx) = mpsc::unbounded_channel::<PersistenceMsg>();
+            let actor = create_test_actor(0, 256_000, 85, gateway_tx, persistence_tx).await;
+            let actor = Arc::new(actor);
+            *actor.hook_registry.borrow_mut() = None;
+
+            let outcome = actor
+                .handle_hooks_action(xai_hooks_plugins_types::HooksAction::Disable {
+                    hook_name: "session-start".to_string(),
+                })
+                .await;
+            assert_eq!(
+                outcome.status,
+                xai_hooks_plugins_types::OutcomeStatus::NotFound
+            );
+            assert_eq!(outcome.message, "No hook is loaded.");
+
+            let bulk = actor
+                .handle_hooks_action(xai_hooks_plugins_types::HooksAction::ToggleSource {
+                    hook_names: vec!["session-start".to_string()],
+                    disable: true,
+                })
+                .await;
+            assert_eq!(
+                bulk.status,
+                xai_hooks_plugins_types::OutcomeStatus::NotFound
+            );
+            assert_eq!(bulk.message, "No hook is loaded.");
+        })
+        .await;
+    guard.assert_unchanged();
+}
+
 /// Under `allow_managed_hooks_only`, enabling a non-managed hook (per hook, or per source when any name in the group is non-managed)
 /// is refused before any disable state changes; a managed-policy hook or an all-managed group passes, since the pin never blocks them.
 #[tokio::test(flavor = "current_thread")]

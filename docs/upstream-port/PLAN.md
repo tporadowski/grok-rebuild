@@ -56,6 +56,10 @@ Never decompile the official `grok` binary and never paste recovered pseudocode 
 
 Append new entries as `D-019`, `D-020`, and so on. Do not renumber.
 
+### D-490 — A hook disable with nothing loaded says so
+
+`v108-x23`. Disabling a hook wrote the name into the disabled-hooks file and reported success even when that name was not loaded. `disable_named_hook` (`crates/codegen/xai-grok-shell/src/session/acp_session_impl/hooks_plugins.rs`) now writes only a hook the session registry has loaded. A disable, and a bulk disable, with an empty registry returns `No hook is loaded.` A name that is not among loaded hooks returns `No hook named {name} is loaded.` A managed-policy hook is still refused before that. `disable_reports_when_no_hook_is_loaded` leaves the disabled-hooks file unchanged. The next pending row is `v108-x24`.
+
 ### D-489 — Session-only permission mode uses the short toast
 
 `v108-x25`. A permission mode the sandbox cannot write into `config.toml` stays on the session (`v108-x02`). That pick used the same toast as a mode that was saved. `session_only_permission_mode_toast` (`crates/codegen/xai-grok-pager/src/app/dispatch/modes.rs`) is the shorter line: the mode name, without the saved-setting sentence. `permission_mode_toast_returns_brand_consistent_strings` checks each session line is shorter than the saved one. The plan-mode always-approve warning stays the long line. The next pending row is `v108-x23`.
@@ -2224,7 +2228,7 @@ Refresh these numbers at the end of a session.
 | W2 | CLI surface | 18 | 0 | 51 | 17 | 20 |
 | W3 | Permissions, sandbox, and config | 26 | 0 | 39 | 14 | 13 |
 | W6 | Memory | 0 | 0 | 6 | 1 | 0 |
-| W4 | Hooks | 6 | 0 | 29 | 10 | 3 |
+| W4 | Hooks | 5 | 0 | 30 | 10 | 3 |
 | W5 | Workflows and goals | 1 | 0 | 37 | 7 | 0 |
 | W7 | Worktrees | 4 | 0 | 39 | 4 | 0 |
 | W8 | Sessions, resume, and dashboard | 6 | 0 | 96 | 17 | 7 |
@@ -2238,9 +2242,9 @@ Refresh these numbers at the end of a session.
 | W15 | Performance | 5 | 0 | 25 | 7 | 5 |
 | W16 | Fork regression | 0 | 0 | 9 | 0 | 0 |
 
-Catalog rows: 1287. Pending: 133. Skipped: 10. Done: 880. Already: 149. Deferred: 115.
+Catalog rows: 1287. Pending: 132. Skipped: 10. Done: 881. Already: 149. Deferred: 115.
 
-**Next:** `v108-x23`.
+**Next:** `v108-x24`.
 
 ## Waves
 
@@ -2262,7 +2266,7 @@ Pending: 0. Done: 6. Already: 1 (`v73-x12`, D-056). Look first: Do this after W1
 
 ### W4 — Hooks
 
-Pending: 6. Done: 29 (`v100-x09`, D-407; `v92-x04`; `v91-x02`; `v89-f03`; `v88-x21`). Already: 10. Deferred: 3 (`v51-x37`, `v52-x17`, D-041; `v82-x02`, D-232). Look first: Search `xai-grok-hooks` and the shell hook loader. `fail_closed` already exists for managed requirements; hook JSON `failClosed` is a different flag until you find it in the hook schema. Nothing names Grok's own Node settings, and a batch start still shares its outcome identity on purpose (`v82-x02`, D-232).
+Pending: 5. Done: 30 (`v108-x23`, D-490; `v100-x09`, D-407; `v92-x04`; `v91-x02`; `v89-f03`; `v88-x21`). Already: 10. Deferred: 3 (`v51-x37`, `v52-x17`, D-041; `v82-x02`, D-232). Look first: Search `xai-grok-hooks` and the shell hook loader. `fail_closed` already exists for managed requirements; hook JSON `failClosed` is a different flag until you find it in the hook schema. Nothing names Grok's own Node settings, and a batch start still shares its outcome identity on purpose (`v82-x02`, D-232).
 
 ### W5 — Workflows and goals
 
@@ -2412,7 +2416,7 @@ id | status | wave | kind | flag | covered | note
 - v91-x02 | done | W4 | Bug Fixes |  |  | **Hooks list** now shows each hook's timeout and command on collapsed rows.
 - v92-x04 | done | W4 | Bug Fixes |  |  | **grok inspect** now shows the hooks a headless run would actually load, with a note for those that still need folder trust.
 - v100-x09 | done | W4 | Bug Fixes |  |  | **A prompt blocked by a submit hook** is not sent to the model on the next turn.
-- v108-x23 | pending | W4 | Bug Fixes |  |  | **Hook disable commands** report when no hook is loaded instead of falsely succeeding.
+- v108-x23 | done | W4 | Bug Fixes |  |  | **Hook disable commands** report when no hook is loaded instead of falsely succeeding.
 - v108-x24 | pending | W4 | Bug Fixes |  |  | **Hooks** run when you start Grok inside a subfolder of a trusted repository under a strict or minimal profile.
 - v110-x06 | pending | W4 | Bug Fixes |  |  | In Grok Build 2.0, user and plugin hooks run in a session you start in another folder, such as with `grok -w`.
 - v111-x22 | pending | W4 | Bug Fixes |  |  | **Hooks under network profiles** now correctly use sandbox proxy settings instead of their own.

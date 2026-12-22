@@ -108,15 +108,37 @@ impl SessionActor {
     }
 
     /// Disable the loaded copy. The file entry includes its source directory, so the same name in another repository stays enabled.
-    fn disable_named_hook(&self, name: &str) -> Result<(), String> {
-        let key = self
+    /// `Ok(false)` when that name is not among the hooks loaded in this session. Nothing is written.
+    fn disable_named_hook(&self, name: &str) -> Result<bool, String> {
+        let Some(key) = self
             .hook_registry
             .borrow()
             .as_ref()
             .and_then(|registry| registry.find_by_name(name))
             .map(|spec| xai_grok_hooks::trust::hook_disable_key(&spec.source_dir, &spec.name))
-            .unwrap_or_else(|| name.to_string());
-        xai_grok_hooks::trust::disable_hook(&key)
+        else {
+            return Ok(false);
+        };
+        xai_grok_hooks::trust::disable_hook(&key)?;
+        Ok(true)
+    }
+
+    fn loaded_hook_count(&self) -> usize {
+        self.hook_registry
+            .borrow()
+            .as_ref()
+            .map(|registry| registry.len())
+            .unwrap_or(0)
+    }
+
+    fn no_hook_loaded_message(&self, name: Option<&str>) -> String {
+        if self.loaded_hook_count() == 0 {
+            "No hook is loaded.".to_owned()
+        } else if let Some(name) = name {
+            format!("No hook named {name} is loaded.")
+        } else {
+            "No hook is loaded.".to_owned()
+        }
     }
 
     fn enable_named_hook(&self, name: &str) -> Result<bool, String> {
@@ -292,7 +314,7 @@ impl SessionActor {
                     };
                 }
                 match self.disable_named_hook(&hook_name) {
-                    Ok(()) => {
+                    Ok(true) => {
                         self.refresh_hook_disabled();
                         ActionOutcome {
                             status: OutcomeStatus::Success,
@@ -301,6 +323,12 @@ impl SessionActor {
                             requires_restart: false,
                         }
                     }
+                    Ok(false) => ActionOutcome {
+                        status: OutcomeStatus::NotFound,
+                        message: self.no_hook_loaded_message(Some(&hook_name)),
+                        requires_reload: false,
+                        requires_restart: false,
+                    },
                     Err(e) => ActionOutcome {
                         status: OutcomeStatus::InternalError,
                         message: format!("Failed to disable hook: {e}"),
@@ -347,6 +375,14 @@ impl SessionActor {
                 {
                     return refused;
                 }
+                if disable && self.loaded_hook_count() == 0 {
+                    return ActionOutcome {
+                        status: OutcomeStatus::NotFound,
+                        message: self.no_hook_loaded_message(None),
+                        requires_reload: false,
+                        requires_restart: false,
+                    };
+                }
                 let mut toggled = 0usize;
                 let mut managed_skipped = 0usize;
                 for name in &hook_names {
@@ -356,7 +392,7 @@ impl SessionActor {
                         continue;
                     }
                     let ok = if disable {
-                        self.disable_named_hook(name).is_ok()
+                        self.disable_named_hook(name) == Ok(true)
                     } else {
                         // Only an actual removal counts (Ok(false) means it wasn't disabled)
                         self.enable_named_hook(name) == Ok(true)
