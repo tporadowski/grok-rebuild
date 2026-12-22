@@ -178,14 +178,21 @@ impl AgentView {
         }
         self.permission_before_plan = Some(self.permission_canonical_for_restore(ui_mode));
     }
-    /// Drop the captured mode without restoring it (abandon, Shift+Tab leave).
+    /// Drop the captured mode without restoring it (Shift+Tab out of Plan).
     pub(crate) fn forget_permission_before_plan(&mut self) {
         self.permission_before_plan = None;
     }
     pub(crate) fn stage_plan_mode(&mut self, on: bool) {
+        // Quit on an after-turn review keeps the capture until Default confirms.
+        // Shift+Tab out of Plan has no review and drops it; the ring applies the next step.
+        let abandoning_review = !on
+            && self
+                .plan_approval_view
+                .as_ref()
+                .is_some_and(|pav| pav.is_after_turn());
         if on {
             self.remember_permission_before_plan(None);
-        } else {
+        } else if !abandoning_review {
             self.forget_permission_before_plan();
         }
         self.plan_mode_pending = Some(on);
@@ -701,7 +708,9 @@ impl AgentView {
         };
         pav.send_abandoned();
         self.close_plan_review_and_forget(PlanReviewOutcome::Abandoned);
-        InputOutcome::Changed
+        // Same restore as in-turn approve. Post-turn abandon returned SetPlanMode
+        // above and queues the capture when Default confirms.
+        self.outcome_restoring_entered_permission(InputOutcome::Changed)
     }
     /// The shell leaves plan mode, but its confirming `CurrentModeUpdate("default")` is fire-and-forget and only arrives after the exit tool runs.
     /// So flip the mode indicator optimistically here; a lost update would otherwise leave the badge stuck on "plan".
@@ -712,10 +721,7 @@ impl AgentView {
         if self.plan_mode_pending.unwrap_or(self.plan_mode_active) {
             self.plan_mode_pending = Some(false);
         }
-        // Approve takes the capture into the restore action. Leave and abandon do not restore.
-        if outcome != PlanReviewOutcome::Approved {
-            self.forget_permission_before_plan();
-        }
+        // The caller restores a mode captured by Shift+Tab into Plan.
         self.clear_kept_plan();
         self.finish_plan_review_ui(outcome);
     }
@@ -796,6 +802,7 @@ impl AgentView {
             PostTurnPlanCommit::Abandoned => {
                 pav.send_abandoned();
                 self.close_plan_review_and_forget(PlanReviewOutcome::Abandoned);
+                self.queue_permission_restore_after_plan();
             }
             PostTurnPlanCommit::Revised => {
                 pav.send_cancelled(None);

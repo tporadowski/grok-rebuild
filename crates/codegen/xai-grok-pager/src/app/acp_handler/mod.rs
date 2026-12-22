@@ -410,6 +410,10 @@ fn handle_inner(msg: AcpClientMessage, app: &mut AppView) -> bool {
                     };
                     if plan_mode_modal_refresh_needed {
                         crate::app::dispatch::refresh_open_settings_modals(app);
+                        // Default confirming an abandon applies the mode that commit queued.
+                        let restore =
+                            crate::app::dispatch::flush_plan_approval_permission_restore(app, id);
+                        app.pending_effects.extend(restore);
                     }
                     if workflows_modal_refresh {
                         queue_open_workflows_modal_refresh(app, id);

@@ -2138,7 +2138,8 @@ pub(crate) fn detect_plan_mode_change_replayed(
             "Plan mode state updated (from CurrentModeUpdate)"
         );
     }
-    // Leave drops a mode that approve has not queued. A queued post-turn restore stays.
+    // Shift+Tab out of Plan drops a capture abandon has not queued.
+    // A queued post-turn restore stays until flush.
     if !now_active && was_active && agent.permission_restore_after_plan.is_none() {
         agent.permission_before_plan = None;
     }

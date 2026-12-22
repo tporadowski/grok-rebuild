@@ -2116,7 +2116,7 @@ Refresh these numbers at the end of a session.
 |---|---|---:|---:|---:|---:|---:|
 | W1 | Breaking changes | 0 | 0 | 6 | 0 | 2 |
 | W2 | CLI surface | 30 | 0 | 42 | 15 | 19 |
-| W3 | Permissions, sandbox, and config | 31 | 0 | 34 | 14 | 13 |
+| W3 | Permissions, sandbox, and config | 30 | 0 | 35 | 14 | 13 |
 | W6 | Memory | 0 | 0 | 6 | 1 | 0 |
 | W4 | Hooks | 6 | 0 | 29 | 10 | 3 |
 | W5 | Workflows and goals | 2 | 0 | 36 | 7 | 0 |
@@ -2132,9 +2132,9 @@ Refresh these numbers at the end of a session.
 | W15 | Performance | 6 | 0 | 25 | 6 | 5 |
 | W16 | Fork regression | 0 | 0 | 9 | 0 | 0 |
 
-Catalog rows: 1287. Pending: 166. Skipped: 10. Done: 852. Already: 145. Deferred: 114.
+Catalog rows: 1287. Pending: 165. Skipped: 10. Done: 853. Already: 145. Deferred: 114.
 
-**Next:** `v106-x04`.
+**Next:** `v106-x01`.
 
 ## Waves
 
@@ -2148,7 +2148,7 @@ Pending: 30. Done: 42 (`v106-f01`, D-459; `v104-x09`, D-447; `v104-x04`, D-444; 
 
 ### W3 — Permissions, sandbox, and config
 
-Pending: 31. Done: 34 (`v95-x04`; `v95-x03`; `v95-x02`; `v95-x01`; `v94-x06`; `v94-x05`; `v92-x01`; `v90-x17`; `v90-x16`; `v90-x09`; `v90-x06`; `v89-x10`; `v89-x02`; `v88-x12`, `v88-x19`, `v88-x30`, `v88-x35`, `v88-x55`, `v88-x56`). Already: 14 (`v99-x02`, D-389; `v94-f02`, D-357). Deferred: 13 (`v99-x10`; `v112-x03`; `v112-x08`; `v112-x12`; `v94-x01`, D-357; D-026, D-224, D-245). A bottom click on a question scrollbar, with the freeform row showing, stops on the last option. The click uses the same options-only total as the painted bar (`bottom_scrollbar_click_keeps_the_last_option_when_freeform_is_shown`). Look first: `xai-grok-permission-rules`, `xai-grok-workspace/src/permission`, and config types under `xai-grok-config` / `xai-grok-config-types`. Auto-review is the name this tree already uses for auto mode. Rejecting or cancelling a permission prompt leaves queued follow-ups in the queue for the next turn (`v84-x08`).
+Pending: 30. Done: 35 (`v106-x04`; `v95-x04`; `v95-x03`; `v95-x02`; `v95-x01`; `v94-x06`; `v94-x05`; `v92-x01`; `v90-x17`; `v90-x16`; `v90-x09`; `v90-x06`; `v89-x10`; `v89-x02`; `v88-x12`, `v88-x19`, `v88-x30`, `v88-x35`, `v88-x55`, `v88-x56`). Already: 14 (`v99-x02`, D-389; `v94-f02`, D-357). Deferred: 13 (`v99-x10`; `v112-x03`; `v112-x08`; `v112-x12`; `v94-x01`, D-357; D-026, D-224, D-245). A bottom click on a question scrollbar, with the freeform row showing, stops on the last option. The click uses the same options-only total as the painted bar (`bottom_scrollbar_click_keeps_the_last_option_when_freeform_is_shown`). Look first: `xai-grok-permission-rules`, `xai-grok-workspace/src/permission`, and config types under `xai-grok-config` / `xai-grok-config-types`. Auto-review is the name this tree already uses for auto mode. Rejecting or cancelling a permission prompt leaves queued follow-ups in the queue for the next turn (`v84-x08`).
 
 ### W6 — Memory
 
@@ -3002,7 +3002,7 @@ id | status | wave | kind | flag | covered | note
 - v97-f02 | done | W3 | Features |  |  | **`grok --sandbox enabled`** now starts the workspace sandbox.
 - v99-x02 | already | W3 | Bug Fixes |  |  | **Changing the [auth] command** in config now correctly runs the new command instead of reusing an old token.
 - v99-x10 | deferred | W3 | Bug Fixes |  |  | **Fixed error messages** when the Node.js binary for Grok's background service lacks execute permissions.
-- v106-x04 | pending | W3 | Bug Fixes |  |  | **Shift+Tab into Plan** restores your previous permission mode when you approve or leave the plan.
+- v106-x04 | done | W3 | Bug Fixes |  |  | **Shift+Tab into Plan** restores your previous permission mode when you approve or leave the plan.
 - v108-x02 | pending | W3 | Bug Fixes |  |  | **Permission mode** you select sticks for the session when the sandbox prevents saving your config.
 - v108-x03 | pending | W3 | Bug Fixes |  |  | **A warning** appears when a session opens in a folder the current sandbox profile cannot write to.
 - v108-x22 | pending | W3 | Bug Fixes |  |  | **Custom CA certificate environment variables** are readable under the strict and minimal sandbox profiles.
