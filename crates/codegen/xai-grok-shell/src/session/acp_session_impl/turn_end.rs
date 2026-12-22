@@ -96,6 +96,15 @@ impl SessionActor {
             *last = Some(dedup_key);
         }
 
+        // Code restore reads the saved commit. A checkout during the turn has to
+        // land here, not only in the end-of-turn sample.
+        let _ = self.notifications.persistence_tx.send(
+            crate::session::persistence::PersistenceMsg::GitHead {
+                commit: commit.clone(),
+                branch: branch.clone(),
+            },
+        );
+
         let params = xai_grok_workspace::session::git::GitHeadChanged {
             session_id: self.session_info.id.0.to_string(),
             branch,
@@ -638,5 +647,80 @@ mod turn_error_fields_tests {
             let (_c, _code, detail) = SessionActor::turn_error_fields(&err);
             assert!(detail.is_none(), "status {status} must not ship a detail");
         }
+    }
+}
+
+#[cfg(test)]
+mod git_head_during_turn_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn checkout_during_a_turn_persists_the_new_commit() {
+        if std::env::var("BAZEL_TEST").is_ok() {
+            return;
+        }
+        let repo = tempfile::TempDir::new().unwrap();
+        let dir = repo.path();
+        let git = |args: &[&str]| {
+            let out = std::process::Command::new("git")
+                .arg("-C")
+                .arg(dir)
+                .args(args)
+                .output()
+                .expect("git");
+            assert!(
+                out.status.success(),
+                "{args:?} {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            String::from_utf8_lossy(&out.stdout).trim().to_string()
+        };
+        git(&["init", "-q", "-b", "main"]);
+        git(&["config", "user.email", "t@t.com"]);
+        git(&["config", "user.name", "t"]);
+        git(&["config", "commit.gpgsign", "false"]);
+        std::fs::write(dir.join("README.md"), "one\n").unwrap();
+        git(&["add", "."]);
+        git(&["commit", "-q", "-m", "one"]);
+        let saved = git(&["rev-parse", "HEAD"]);
+        std::fs::write(dir.join("README.md"), "two\n").unwrap();
+        git(&["add", "."]);
+        git(&["commit", "-q", "-m", "two"]);
+        let tip = git(&["rev-parse", "HEAD"]);
+        assert_ne!(saved, tip);
+
+        let (persistence_tx, mut persistence_rx) = tokio::sync::mpsc::unbounded_channel();
+        let (gateway_tx, _gateway_rx) = tokio::sync::mpsc::unbounded_channel();
+        let local = tokio::task::LocalSet::new();
+        local
+            .run_until(async {
+                let mut actor = super::super::support::create_test_actor(
+                    0,
+                    256_000,
+                    85,
+                    gateway_tx,
+                    persistence_tx,
+                )
+                .await;
+                actor.git_head_enabled = true;
+                actor.tool_context.cwd =
+                    xai_grok_paths::AbsPathBuf::new(dir.to_path_buf()).expect("abs repo");
+                actor.maybe_notify_git_branch().await;
+                git(&["checkout", "-q", "--detach", &saved]);
+                actor.maybe_notify_git_branch().await;
+            })
+            .await;
+
+        let mut commits = Vec::new();
+        while let Ok(msg) = persistence_rx.try_recv() {
+            if let crate::session::persistence::PersistenceMsg::GitHead { commit, .. } = msg {
+                commits.push(commit);
+            }
+        }
+        assert_eq!(
+            commits.last().and_then(|commit| commit.clone()).as_deref(),
+            Some(saved.as_str()),
+            "a checkout during the turn must be the commit code restore reads, got {commits:?}"
+        );
     }
 }
