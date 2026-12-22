@@ -1540,12 +1540,41 @@ pub(crate) async fn persist_permission_mode_and_notify(
     persist: PermissionModePersist,
     tx: AcpAgentTx,
 ) -> TaskResult {
+    persist_permission_mode_and_notify_inner(
+        canonical,
+        session_id,
+        persist,
+        tx,
+        xai_grok_sandbox::requested_profile_blocks_user_config_write(),
+    )
+    .await
+}
+
+/// `session_only` is the sandbox that cannot write the user `config.toml`.
+/// The selected mode is already on the session. Skipping the write leaves it there
+/// instead of rolling the session back to the value the file still holds.
+pub(crate) async fn persist_permission_mode_and_notify_inner(
+    canonical: &'static str,
+    session_id: Option<acp::SessionId>,
+    persist: PermissionModePersist,
+    tx: AcpAgentTx,
+    session_only: bool,
+) -> TaskResult {
     let config_str: &'static str = canonical;
     let reaches_open_sessions = session_id.is_some() || bypass_off_without_a_session(canonical);
     let notify_first =
         reaches_open_sessions && matches!(persist, PermissionModePersist::BestEffort);
     if notify_first {
         notify_permission_mode(config_str, session_id.clone(), tx.clone()).await;
+    }
+    if session_only {
+        if !notify_first && reaches_open_sessions {
+            notify_permission_mode(config_str, session_id, tx).await;
+        }
+        return TaskResult::SettingPersisted {
+            key: "permission_mode",
+            value: crate::settings::SettingValue::Enum(config_str),
+        };
     }
     let disk_result = xai_grok_shell::util::config::update_config(|cfg| {
             cfg.ui.permission_mode = Some(config_str.to_string());

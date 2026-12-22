@@ -1253,6 +1253,42 @@ async fn persist_permission_mode_acp_notification_fires_once_on_best_effort() {
              SettingPersistFailedBestEffort (Err), got {result:?}",
         );
 }
+/// A sandbox that cannot write `config.toml` keeps the mode the session already selected.
+/// The agent is told, and the result is not a rollback.
+#[tokio::test]
+async fn persist_permission_mode_sticks_for_the_session_when_config_write_is_blocked() {
+    use agent_client_protocol as acp;
+    let _guard = setup_grok_home_in_tempdir();
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+    let counter = spawn_fake_acp_agent(rx);
+    let session_id = Some(acp::SessionId::new(Arc::from("test-session")));
+    let result = persist_permission_mode_and_notify_inner(
+        "always-approve",
+        session_id,
+        PermissionModePersist::WithRollback("ask"),
+        tx,
+        true,
+    )
+    .await;
+    tokio::task::yield_now().await;
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    assert!(
+        matches!(
+            result,
+            TaskResult::SettingPersisted {
+                key: "permission_mode",
+                value: crate::settings::SettingValue::Enum("always-approve"),
+            }
+        ),
+        "a blocked config write must leave the selected mode in place, got {result:?}"
+    );
+    assert_eq!(
+        counter.load(Ordering::SeqCst),
+        1,
+        "the open session must hear the mode that stays"
+    );
+}
+
 /// WithRollback: notification count matches disk outcome (1 on Ok, 0 on Err).
 #[tokio::test]
 async fn persist_permission_mode_acp_notification_gated_on_disk_for_with_rollback() {

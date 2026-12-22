@@ -16,7 +16,8 @@ pub(super) use helpers::{
 pub(crate) use helpers::{
     EffectMeta, RestoreProgressMsg, SessionFlags, acp_send_bounded, compact_error,
     is_disk_full_error, parse_worktree_restore_payload, parse_worktree_strategy_summary,
-    persist_permission_mode_and_notify, persist_setting, sanitize_user_error,
+    persist_permission_mode_and_notify, persist_permission_mode_and_notify_inner, persist_setting,
+    sanitize_user_error,
     session_load_error_text,
 };
 #[cfg(feature = "local-workspace")]

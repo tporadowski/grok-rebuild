@@ -46,8 +46,9 @@ pub use network_policy::{
 };
 pub use profiles::{
     ProfileName, SandboxConfig, SandboxConfigLoadError, SandboxProfile, cli_sandbox_enabled_name,
-    load_sandbox_config, sandbox_config_failure_line, sandbox_config_failure_lines,
-    sandbox_config_failure_lines_at, sandbox_config_load_errors, sandbox_config_load_errors_at,
+    load_sandbox_config, profile_blocks_write, profile_grants_write, sandbox_config_failure_line,
+    sandbox_config_failure_lines, sandbox_config_failure_lines_at, sandbox_config_load_errors,
+    sandbox_config_load_errors_at,
     sandbox_profile_conflicts, startup_profile_name, worktree_create_refusal,
 };
 pub use read_deny_verify::{verify_data_write_deny_enforced, verify_read_deny_enforced};
@@ -133,6 +134,17 @@ pub fn set_confinement_root(workspace: &Path) {
 pub fn confinement_root() -> Option<&'static Path> {
     requested_confinement_profile()?;
     CONFINEMENT_ROOT.get().map(std::path::PathBuf::as_path)
+}
+/// The requested sandbox profile cannot write the user `config.toml`.
+/// No requested profile, or a profile that grants `~/.grok`, returns false.
+pub fn requested_profile_blocks_user_config_write() -> bool {
+    let Some(name) = requested_confinement_profile() else {
+        return false;
+    };
+    let Some(workspace) = confinement_root() else {
+        return false;
+    };
+    profile_blocks_write(name, workspace, &paths::grok_home().join("config.toml"))
 }
 /// Directories named with `--add-dir`. Register these before the sandbox is applied.
 ///

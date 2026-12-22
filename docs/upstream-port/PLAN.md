@@ -56,6 +56,10 @@ Never decompile the official `grok` binary and never paste recovered pseudocode 
 
 Append new entries as `D-019`, `D-020`, and so on. Do not renumber.
 
+### D-486 — Permission mode stays when the sandbox cannot save config
+
+`v108-x02`. Choosing a permission mode writes `[ui].permission_mode` and, on a write failure, rolls the session back to the previous mode. A strict sandbox profile can read `~/.grok` and can write only `sessions/`, so that write cannot succeed. `requested_profile_blocks_user_config_write` (`crates/codegen/xai-grok-sandbox/src/lib.rs`) is that check. `persist_permission_mode_and_notify` then skips the write, tells the open session the selected mode, and returns `SettingPersisted` so the session is not rolled back. A profile that grants `~/.grok`, including `workspace` and `read-only`, still saves the file. `strict_blocks_user_config_write_and_workspace_does_not` and `persist_permission_mode_sticks_for_the_session_when_config_write_is_blocked` cover the two sides. The next pending row is `v108-x03`.
+
 ### D-485 — A typed command during a goal stays in the log
 
 `v108-x28`. A Grok Build 2.0 chat records `/session-info`, `/context`, and `/compact`. While a turn is already running, `remember_chat_typed_command_when_idle` used to skip the conversation, so a `/context` typed during a goal never landed in the session log. That path now writes a host-turn user echo at that moment (`persist_host_turn_user_echo` in `crates/codegen/xai-grok-shell/src/session/acp_session_impl/turn.rs`). A later load shows the command before the goal's later rounds. The live conversation the goal is sampling does not gain the command. `chat_context_during_a_running_goal_lands_in_the_session_log` keeps `goal round` as the only conversation line and persists one host-turn `/context`. The next pending row is `v108-x02`.
@@ -2206,7 +2210,7 @@ Refresh these numbers at the end of a session.
 |---|---|---:|---:|---:|---:|---:|
 | W1 | Breaking changes | 0 | 0 | 6 | 0 | 2 |
 | W2 | CLI surface | 18 | 0 | 51 | 17 | 20 |
-| W3 | Permissions, sandbox, and config | 30 | 0 | 35 | 14 | 13 |
+| W3 | Permissions, sandbox, and config | 29 | 0 | 36 | 14 | 13 |
 | W6 | Memory | 0 | 0 | 6 | 1 | 0 |
 | W4 | Hooks | 6 | 0 | 29 | 10 | 3 |
 | W5 | Workflows and goals | 1 | 0 | 37 | 7 | 0 |
@@ -2222,9 +2226,9 @@ Refresh these numbers at the end of a session.
 | W15 | Performance | 5 | 0 | 25 | 7 | 5 |
 | W16 | Fork regression | 0 | 0 | 9 | 0 | 0 |
 
-Catalog rows: 1287. Pending: 137. Skipped: 10. Done: 876. Already: 149. Deferred: 115.
+Catalog rows: 1287. Pending: 136. Skipped: 10. Done: 877. Already: 149. Deferred: 115.
 
-**Next:** `v108-x02`.
+**Next:** `v108-x03`.
 
 ## Waves
 
@@ -2238,7 +2242,7 @@ Pending: 18. Done: 51 (`v108-x28`, D-485; `v108-x20`, D-483; `v108-x19`, D-482; 
 
 ### W3 — Permissions, sandbox, and config
 
-Pending: 30. Done: 35 (`v106-x04`; `v95-x04`; `v95-x03`; `v95-x02`; `v95-x01`; `v94-x06`; `v94-x05`; `v92-x01`; `v90-x17`; `v90-x16`; `v90-x09`; `v90-x06`; `v89-x10`; `v89-x02`; `v88-x12`, `v88-x19`, `v88-x30`, `v88-x35`, `v88-x55`, `v88-x56`). Already: 14 (`v99-x02`, D-389; `v94-f02`, D-357). Deferred: 13 (`v99-x10`; `v112-x03`; `v112-x08`; `v112-x12`; `v94-x01`, D-357; D-026, D-224, D-245). A bottom click on a question scrollbar, with the freeform row showing, stops on the last option. The click uses the same options-only total as the painted bar (`bottom_scrollbar_click_keeps_the_last_option_when_freeform_is_shown`). Look first: `xai-grok-permission-rules`, `xai-grok-workspace/src/permission`, and config types under `xai-grok-config` / `xai-grok-config-types`. Auto-review is the name this tree already uses for auto mode. Rejecting or cancelling a permission prompt leaves queued follow-ups in the queue for the next turn (`v84-x08`).
+Pending: 29. Done: 36 (`v108-x02`, D-486; `v106-x04`; `v95-x04`; `v95-x03`; `v95-x02`; `v95-x01`; `v94-x06`; `v94-x05`; `v92-x01`; `v90-x17`; `v90-x16`; `v90-x09`; `v90-x06`; `v89-x10`; `v89-x02`; `v88-x12`, `v88-x19`, `v88-x30`, `v88-x35`, `v88-x55`, `v88-x56`). Already: 14 (`v99-x02`, D-389; `v94-f02`, D-357). Deferred: 13 (`v99-x10`; `v112-x03`; `v112-x08`; `v112-x12`; `v94-x01`, D-357; D-026, D-224, D-245). A bottom click on a question scrollbar, with the freeform row showing, stops on the last option. The click uses the same options-only total as the painted bar (`bottom_scrollbar_click_keeps_the_last_option_when_freeform_is_shown`). Look first: `xai-grok-permission-rules`, `xai-grok-workspace/src/permission`, and config types under `xai-grok-config` / `xai-grok-config-types`. Auto-review is the name this tree already uses for auto mode. Rejecting or cancelling a permission prompt leaves queued follow-ups in the queue for the next turn (`v84-x08`).
 
 ### W6 — Memory
 
@@ -3093,7 +3097,7 @@ id | status | wave | kind | flag | covered | note
 - v99-x02 | already | W3 | Bug Fixes |  |  | **Changing the [auth] command** in config now correctly runs the new command instead of reusing an old token.
 - v99-x10 | deferred | W3 | Bug Fixes |  |  | **Fixed error messages** when the Node.js binary for Grok's background service lacks execute permissions.
 - v106-x04 | done | W3 | Bug Fixes |  |  | **Shift+Tab into Plan** restores your previous permission mode when you approve or leave the plan.
-- v108-x02 | pending | W3 | Bug Fixes |  |  | **Permission mode** you select sticks for the session when the sandbox prevents saving your config.
+- v108-x02 | done | W3 | Bug Fixes |  |  | **Permission mode** you select sticks for the session when the sandbox prevents saving your config.
 - v108-x03 | pending | W3 | Bug Fixes |  |  | **A warning** appears when a session opens in a folder the current sandbox profile cannot write to.
 - v108-x22 | pending | W3 | Bug Fixes |  |  | **Custom CA certificate environment variables** are readable under the strict and minimal sandbox profiles.
 - v108-x25 | pending | W3 | Bug Fixes |  |  | **The permission-mode toast** for a mode kept only for this session is shorter.

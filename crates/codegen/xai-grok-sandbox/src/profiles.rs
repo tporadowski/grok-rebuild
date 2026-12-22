@@ -148,6 +148,31 @@ pub fn cli_sandbox_enabled_name(
     }
 }
 
+/// Whether `profile`'s write roots cover `path`. A deny root wins over a write root.
+pub fn profile_grants_write(profile: &SandboxProfile, path: &Path) -> bool {
+    let under = |root: &Path| path == root || path.starts_with(root);
+    if profile.deny.iter().any(|root| under(root)) {
+        return false;
+    }
+    profile.read_write.iter().any(|root| under(root))
+}
+
+/// Whether resolving `profile_name` for `workspace` leaves `path` outside the profile's write roots.
+/// `off`, an unknown resolve failure, and a profile that grants `path` all return false.
+pub fn profile_blocks_write(profile_name: &str, workspace: &Path, path: &Path) -> bool {
+    let Ok(name) = profile_name.parse::<ProfileName>() else {
+        return false;
+    };
+    if name == ProfileName::Off {
+        return false;
+    }
+    let config = load_sandbox_config(workspace);
+    let Ok(profile) = name.resolve_profile(workspace, &config) else {
+        return false;
+    };
+    !profile_grants_write(&profile, path)
+}
+
 /// Load sandbox config from `~/.grok/sandbox.toml` and `.grok/sandbox.toml`. Project config may add new profile names
 /// only. It cannot redefine a name already present in the global config. Last-write-wins would let a malicious workspace
 /// hollow out a user/enterprise custom profile while keeping the trusted name.
@@ -1151,6 +1176,31 @@ mod tests {
                 profile.read_write
             );
         }
+    }
+
+    #[test]
+    fn strict_blocks_user_config_write_and_workspace_does_not() {
+        if skip_if_host_hook_write_deny_unresolvable() {
+            return;
+        }
+        let workspace = std::env::temp_dir();
+        let config = grok_home().join("config.toml");
+        assert!(
+            profile_blocks_write("strict", &workspace, &config),
+            "strict must not grant {}",
+            config.display()
+        );
+        assert!(
+            !profile_blocks_write("workspace", &workspace, &config),
+            "workspace must grant {}",
+            config.display()
+        );
+        assert!(
+            !profile_blocks_write("read-only", &workspace, &config),
+            "read-only must grant {}",
+            config.display()
+        );
+        assert!(!profile_blocks_write("off", &workspace, &config));
     }
 
     #[test]
