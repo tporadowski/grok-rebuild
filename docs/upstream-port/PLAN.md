@@ -56,6 +56,10 @@ Never decompile the official `grok` binary and never paste recovered pseudocode 
 
 Append new entries as `D-019`, `D-020`, and so on. Do not renumber.
 
+### D-465 — Windows VS Code and Cursor are not asked for a terminal version
+
+`v106-x02`. A version reply reaches the prompt only after this process writes the query. `gate_allows_probe` (`crates/codegen/xai-grok-pager-render/src/terminal/xtversion.rs`) admits Unknown, Kitty, WezTerm, Ghostty, iTerm2, and Rio. VS Code and Cursor are not on that list, so `probe_at_startup` records Skipped and does not write `CSI > 0 q`. On Windows `send_query` writes nothing either: ConPTY is not asked. DA2 stays Alacritty-only and `da2::probe_at_startup` is not called. The keyboard query that carries primary DA is Unix-only and returns without writing. The host version those terminals already export is `TERM_PROGRAM_VERSION` (`detect_env_term_version` in `crates/codegen/xai-grok-pager-render/src/terminal/term_version.rs`). `vscode_and_cursor_are_not_asked_for_xtversion` locks the gate. Windows was not run. The next pending row is `v106-x03`.
+
 ### D-464 — A long third-party turn compacts before its context window fills
 
 `v106-x13`. Auto-compact does not look at the host. Before the next sample, `check_auto_compact_needed` (`crates/codegen/xai-grok-shell/src/session/compaction.rs`) compares the estimated total — provider `total_tokens` plus tool-result bytes since that usage — with the sampling config's `context_window` and the session threshold. `x-compaction-at` stays off when `compaction_at_tokens` is unset, which is how a third-party model is configured. `third_party_long_turn_compacts_before_its_context_window_fills` records usage under the threshold on `https://third-party.example/v1`, then pushes a tool result that crosses the threshold and stays under that window. The pre-sampling check fires. `check_preflight_overflow` does not, because the estimate has not passed the window. The turn loop in `crates/codegen/xai-grok-shell/src/session/acp_session_impl/turn.rs` runs that check before the next sample and continues after `run_compact_only`. The next pending row is `v106-x04`.
@@ -2122,7 +2126,7 @@ Refresh these numbers at the end of a session.
 | W5 | Workflows and goals | 2 | 0 | 36 | 7 | 0 |
 | W7 | Worktrees | 4 | 0 | 39 | 4 | 0 |
 | W8 | Sessions, resume, and dashboard | 7 | 0 | 95 | 17 | 7 |
-| W9 | Prompt, mentions, and keyboard | 6 | 0 | 69 | 8 | 3 |
+| W9 | Prompt, mentions, and keyboard | 5 | 0 | 69 | 9 | 3 |
 | W10 | Transcript, density, and copy | 1 | 0 | 81 | 4 | 0 |
 | W11 | Headless mode and tools | 2 | 0 | 54 | 9 | 1 |
 | W12 | MCP, web, images, and browser | 8 | 0 | 68 | 13 | 12 |
@@ -2132,9 +2136,9 @@ Refresh these numbers at the end of a session.
 | W15 | Performance | 6 | 0 | 25 | 6 | 5 |
 | W16 | Fork regression | 0 | 0 | 9 | 0 | 0 |
 
-Catalog rows: 1287. Pending: 164. Skipped: 10. Done: 854. Already: 145. Deferred: 114.
+Catalog rows: 1287. Pending: 163. Skipped: 10. Done: 854. Already: 146. Deferred: 114.
 
-**Next:** `v106-x02`.
+**Next:** `v106-x03`.
 
 ## Waves
 
@@ -2172,7 +2176,7 @@ Pending: 7. Done: 95 (`v105-x01`, D-456; `v104-x07`; `v102-x09`; `v101-x10`; `v9
 
 ### W9 — Prompt, mentions, and keyboard
 
-Pending: 6. Done: 69 (`v106-x01`; `v101-x09`; `v99-f02`, D-392; `v95-x08`; `v94-x03`; `v93-x06`; `v91-x03`; `v91-f01`; `v90-x08`; `v90-x01`; `v89-x03`; `v88-x42`; `v88-x24`; `v88-x20`; `v88-x16`; `v88-x02`; `v87-x14`; `v87-x08`, D-312; `v87-x06`, D-311; `v86-x37`, D-276; `v86-x34`, D-275; `v86-x23`, D-274; `v50-f05`, D-124; `v50-f09`, D-125; `v50-x06`, D-126; `v50-x36`, D-127; `v51-x14`, D-130; `v51-x19`, D-131; `v51-x62`, D-133; `v51-x78`, D-134; `v52-f02`, D-135; `v54-x14`, D-136; `v63-x01`, D-137; `v63-f01`, D-138; `v67-f02`, D-139; `v68-f02`, D-140; `v71-f01`, D-141; `v71-f05`, D-142; `v71-f10`, D-143; `v71-f11`, D-144; `v73-x05`, D-145; `v74-f02`, D-146; `v74-f05`, D-147; `v74-x02`, D-148; `v74-x27`, D-149; `v75-f02`, D-150; `v75-f03`, D-151; `v75-f09`, D-152; `v75-x10`; `v75-x14`; `v76-f01`, D-153; `v77-f01`, D-154; `v77-x03`, D-155; `v78-f01`, D-156; `v78-f03`, D-157; `v79-f03`; `v79-f04`; `v79-f06`; `v79-x06`; `v79-x14`; `v79-x15`; `v82-f05`, D-233; `v82-x10`; `v84-x05`). Already: 8 (`v103-x06`, D-440; `v51-f12`, D-128; `v51-x11`, D-129; `v51-x29`, D-132; `v85-x12`, D-246). Deferred: 3 (`v100-x01`, D-408; `v99-x12`; `v87-x01`, D-310). Look first: `[ui].vim_mode` and `/vim-mode` already exist (`xai-grok-shared/src/ui_config.rs`, `xai-grok-pager-render/src/appearance/cache.rs`). Kitty protocol code is `xai-grok-pager-render/src/terminal/kitty_keyboard.rs`. Final vim setting is `[keys] vim = "off" | "nav" | "all"`, and the old boolean still loads. `@` picking lives in the pager prompt. `v63-f01` is the Rex OSC 7501 status (D-008); do not also build the skipped single-status `v52-f01`. Ctrl+O copies the latest assistant reply, the markdown `/copy` writes for the newest message, including when an older assistant message is selected. Send-now, the minimal transcript opener, and a pinned upgrade prompt still take that key. Ctrl+Shift+Y and F6 stay the markdown-source copy. Session always-approve is Shift+Tab and `/always-approve`. Dashboard Ctrl+O still toggles the selected row (`v82-f05`, D-233). Up on the top line of a question's text answer moves to the previous option, and a lower line still moves the caret (`v82-x10`). Shift+Enter or Alt+Enter in multiline mode sends a line that ends with a backslash, and that character stays in the text, while bare Enter outside multiline mode still turns it into a newline (`v84-x05`). A bare Enter on a queued follow-up sends that row immediately, including a key repeat, and the next Enter sends the following row with no wait (`v94-x03`, `empty_enter_sends_the_queued_follow_up_immediately`). `v93-x06` stays done. The send-now chord still sends.
+Pending: 5. Done: 69 (`v106-x01`; `v101-x09`; `v99-f02`, D-392; `v95-x08`; `v94-x03`; `v93-x06`; `v91-x03`; `v91-f01`; `v90-x08`; `v90-x01`; `v89-x03`; `v88-x42`; `v88-x24`; `v88-x20`; `v88-x16`; `v88-x02`; `v87-x14`; `v87-x08`, D-312; `v87-x06`, D-311; `v86-x37`, D-276; `v86-x34`, D-275; `v86-x23`, D-274; `v50-f05`, D-124; `v50-f09`, D-125; `v50-x06`, D-126; `v50-x36`, D-127; `v51-x14`, D-130; `v51-x19`, D-131; `v51-x62`, D-133; `v51-x78`, D-134; `v52-f02`, D-135; `v54-x14`, D-136; `v63-x01`, D-137; `v63-f01`, D-138; `v67-f02`, D-139; `v68-f02`, D-140; `v71-f01`, D-141; `v71-f05`, D-142; `v71-f10`, D-143; `v71-f11`, D-144; `v73-x05`, D-145; `v74-f02`, D-146; `v74-f05`, D-147; `v74-x02`, D-148; `v74-x27`, D-149; `v75-f02`, D-150; `v75-f03`, D-151; `v75-f09`, D-152; `v75-x10`; `v75-x14`; `v76-f01`, D-153; `v77-f01`, D-154; `v77-x03`, D-155; `v78-f01`, D-156; `v78-f03`, D-157; `v79-f03`; `v79-f04`; `v79-f06`; `v79-x06`; `v79-x14`; `v79-x15`; `v82-f05`, D-233; `v82-x10`; `v84-x05`). Already: 9 (`v106-x02`, D-465; `v103-x06`, D-440; `v51-f12`, D-128; `v51-x11`, D-129; `v51-x29`, D-132; `v85-x12`, D-246). Deferred: 3 (`v100-x01`, D-408; `v99-x12`; `v87-x01`, D-310). Look first: `[ui].vim_mode` and `/vim-mode` already exist (`xai-grok-shared/src/ui_config.rs`, `xai-grok-pager-render/src/appearance/cache.rs`). Kitty protocol code is `xai-grok-pager-render/src/terminal/kitty_keyboard.rs`. Final vim setting is `[keys] vim = "off" | "nav" | "all"`, and the old boolean still loads. `@` picking lives in the pager prompt. `v63-f01` is the Rex OSC 7501 status (D-008); do not also build the skipped single-status `v52-f01`. Ctrl+O copies the latest assistant reply, the markdown `/copy` writes for the newest message, including when an older assistant message is selected. Send-now, the minimal transcript opener, and a pinned upgrade prompt still take that key. Ctrl+Shift+Y and F6 stay the markdown-source copy. Session always-approve is Shift+Tab and `/always-approve`. Dashboard Ctrl+O still toggles the selected row (`v82-f05`, D-233). Up on the top line of a question's text answer moves to the previous option, and a lower line still moves the caret (`v82-x10`). Shift+Enter or Alt+Enter in multiline mode sends a line that ends with a backslash, and that character stays in the text, while bare Enter outside multiline mode still turns it into a newline (`v84-x05`). A bare Enter on a queued follow-up sends that row immediately, including a key repeat, and the next Enter sends the following row with no wait (`v94-x03`, `empty_enter_sends_the_queued_follow_up_immediately`). `v93-x06` stays done. The send-now chord still sends.
 
 ### W10 — Transcript, density, and copy
 
@@ -3177,7 +3181,7 @@ id | status | wave | kind | flag | covered | note
 - v101-x09 | done | W9 | Bug Fixes |  |  | **`/compact` in Grok Build 2.0** is refused while a compaction is already queued, and the command returns to the composer.
 - v103-x06 | already | W9 | Bug Fixes |  |  | **A second `/compact` in Grok Build 2.0** is refused when the first is still waiting after its turn has ended, and the command returns to the composer.
 - v106-x01 | done | W9 | Bug Fixes |  |  | **Ctrl+]** switches to the next session on terminals that send the key as Ctrl+5.
-- v106-x02 | pending | W9 | Bug Fixes |  |  | **On Windows in VS Code or Cursor**, a terminal version reply no longer types itself into the prompt.
+- v106-x02 | already | W9 | Bug Fixes |  |  | **On Windows in VS Code or Cursor**, a terminal version reply no longer types itself into the prompt.
 - v111-f01 | pending | W9 | Features |  |  | **The shortcuts footer** collapses to a clickable `Shortcuts Ctrl+.` hint by default in Grok Build 2.0.
 - v112-x25 | pending | W9 | Bug Fixes |  |  | **Composer hints**, including the shortcuts hint, show on the left in a regular session.
 - v113-f03 | pending | W9 | Features |  |  | **Ctrl+D** in the line viewer now shows a quit confirmation before exiting.

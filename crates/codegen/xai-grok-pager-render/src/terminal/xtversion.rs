@@ -188,6 +188,20 @@ mod tests {
         )));
     }
 
+    /// VS Code and Cursor answer XTVERSION, and on Windows that reply is typed into the prompt.
+    /// They stay off the probe list, so `probe_at_startup` records Skipped and writes nothing.
+    #[test]
+    fn vscode_and_cursor_are_not_asked_for_xtversion() {
+        use crate::terminal::{MultiplexerKind, TerminalContext, TerminalName};
+        let ctx = |brand| TerminalContext {
+            brand,
+            multiplexer: MultiplexerKind::Undetected,
+            ..Default::default()
+        };
+        assert!(!gate_allows_probe(&ctx(TerminalName::VsCode)));
+        assert!(!gate_allows_probe(&ctx(TerminalName::Cursor)));
+    }
+
     // Sets the process-global OnceLock, which is safe under nextest's process-per-test isolation
     #[test]
     fn telemetry_snapshot_includes_recorded_reply() {
