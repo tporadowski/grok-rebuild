@@ -2397,12 +2397,7 @@ async fn async_main(mut args: PagerArgs) -> Result<()> {
             }
         }
     }
-    match update_under_sandbox(
-        args.command
-            .as_ref()
-            .is_some_and(|command| command.to_update_request().is_some()),
-        xai_grok_sandbox::is_inside_bwrap(),
-    ) {
+    match startup_sandbox_gate(args.command.as_ref(), xai_grok_sandbox::is_inside_bwrap()) {
         UpdateUnderSandbox::Apply => {
             xai_grok_shell::config::apply_sandbox(
                 None,
@@ -2712,6 +2707,7 @@ async fn async_main(mut args: PagerArgs) -> Result<()> {
         let system_prompt_override = args.resolve_system_prompt_override()?;
         let cli_tools = args.joined_cli_tools();
         let cli_disallowed_tools = args.joined_cli_disallowed_tools();
+        let trust = args.trust_requested();
         return xai_grok_pager::headless::run_single_turn(
             headless_prompt,
             args.verbatim,
@@ -2721,7 +2717,7 @@ async fn async_main(mut args: PagerArgs) -> Result<()> {
                 resume_title_pinned: args.resume_target_pinned,
                 cwd: args.cwd,
                 yolo: launch_yolo.yolo,
-                trust: args.trust_requested(),
+                trust,
                 output_format: args.output_format,
                 include_partial_messages: args.include_partial_messages,
                 show_thinking: args.show_thinking,
@@ -2921,6 +2917,20 @@ fn update_under_sandbox(is_update_command: bool, inside_sandbox: bool) -> Update
     } else {
         UpdateUnderSandbox::SkipSandbox
     }
+}
+fn command_is_login_or_logout(command: &Command) -> bool {
+    matches!(command, Command::Login { .. } | Command::Logout)
+}
+/// Login and logout write the saved sign-in. A strict profile, and a profile named `minimal`,
+/// cannot write that file, so those commands do not enter the sandbox. Update keeps its own gate.
+fn startup_sandbox_gate(command: Option<&Command>, inside_sandbox: bool) -> UpdateUnderSandbox {
+    if command.is_some_and(command_is_login_or_logout) {
+        return UpdateUnderSandbox::SkipSandbox;
+    }
+    update_under_sandbox(
+        command.is_some_and(|command| command.to_update_request().is_some()),
+        inside_sandbox,
+    )
 }
 /// Background update checks stay off while this process is sandboxed.
 fn sandbox_blocks_auto_update(inside_sandbox: bool) -> bool {
@@ -3140,6 +3150,31 @@ mod tests {
         );
         assert!(sandbox_blocks_auto_update(true));
         assert!(!sandbox_blocks_auto_update(false));
+    }
+
+    #[test]
+    fn login_and_logout_skip_the_sandbox() {
+        for argv in [vec!["grok", "login"], vec!["grok", "logout"]] {
+            let args = PagerArgs::try_parse_from(argv).unwrap();
+            assert_eq!(
+                startup_sandbox_gate(args.command.as_ref(), false),
+                UpdateUnderSandbox::SkipSandbox,
+            );
+            assert_eq!(
+                startup_sandbox_gate(args.command.as_ref(), true),
+                UpdateUnderSandbox::SkipSandbox,
+            );
+        }
+        let version = PagerArgs::try_parse_from(["grok", "version"]).unwrap();
+        assert_eq!(
+            startup_sandbox_gate(version.command.as_ref(), false),
+            UpdateUnderSandbox::Apply,
+        );
+        let update = PagerArgs::try_parse_from(["grok", "update"]).unwrap();
+        assert_eq!(
+            startup_sandbox_gate(update.command.as_ref(), true),
+            UpdateUnderSandbox::RefuseConfined,
+        );
     }
 
     #[test]
