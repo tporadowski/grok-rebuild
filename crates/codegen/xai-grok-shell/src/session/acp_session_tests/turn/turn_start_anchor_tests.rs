@@ -143,6 +143,86 @@ fn chat_session_history_includes_typed_info_commands() {
 }
 
 #[test]
+fn chat_resume_keeps_bare_feedback_and_goal_status() {
+    block_on_session(|| {
+        current_thread_local(async {
+            let (gateway_tx, _gateway_rx) =
+                mpsc::unbounded_channel::<xai_acp_lib::AcpClientMessage>();
+            let (persistence_tx, mut persistence_rx) = mpsc::unbounded_channel::<PersistenceMsg>();
+            let mut actor =
+                create_test_actor(0, 256_000, 85, gateway_tx, persistence_tx).await;
+            actor.is_chat_kind = true;
+            let actor = Arc::new(actor);
+            Box::pin(actor.handle_prompt(
+                "p-goal-status",
+                vec![acp::ContentBlock::Text(acp::TextContent::new(
+                    "/goal status",
+                ))],
+                PromptMode::Agent,
+                None,
+                None,
+                None,
+                None,
+                false,
+                false,
+                None,
+                None,
+                None,
+            ))
+            .await
+            .expect("/goal status ends the turn host-side");
+            actor.record_resume_visible_command("/feedback").await;
+            actor.record_resume_visible_command("/feedback the form").await;
+            actor.record_resume_visible_command("/goal pause").await;
+            actor
+                .remember_chat_typed_command("/goal")
+                .await;
+
+            let texts: Vec<String> = actor
+                .chat_state_handle
+                .get_conversation()
+                .await
+                .iter()
+                .filter(|item| matches!(item, crate::sampling::ConversationItem::User(_)))
+                .map(|item| item.text_content())
+                .filter(|text| text.starts_with('/'))
+                .collect();
+            assert_eq!(
+                texts,
+                vec!["/goal status".to_string(), "/feedback".to_string()]
+            );
+            let mut echoed = Vec::new();
+            while let Ok(message) = persistence_rx.try_recv() {
+                let PersistenceMsg::Update(crate::session::storage::SessionUpdate::Acp(
+                    notification,
+                )) = message
+                else {
+                    continue;
+                };
+                let acp::SessionUpdate::UserMessageChunk(chunk) = &notification.update else {
+                    continue;
+                };
+                if !crate::session::storage::is_host_turn_chunk(chunk) {
+                    continue;
+                }
+                let acp::ContentBlock::Text(text) = &chunk.content else {
+                    continue;
+                };
+                echoed.push(text.text.clone());
+            }
+            assert!(
+                echoed.iter().any(|text| text == "/goal status"),
+                "resume replays the typed /goal status, got {echoed:?}"
+            );
+            assert!(
+                echoed.iter().any(|text| text == "/feedback"),
+                "resume replays bare /feedback, got {echoed:?}"
+            );
+        });
+    });
+}
+
+#[test]
 fn chat_context_during_a_running_goal_lands_in_the_session_log() {
     block_on_session(|| {
         current_thread_local(async {

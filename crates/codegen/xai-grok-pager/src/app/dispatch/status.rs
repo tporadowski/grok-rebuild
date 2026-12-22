@@ -42,19 +42,28 @@ std::thread_local! {
     static TYPED_CHAT_HISTORY_COMMAND: std::cell::Cell<Option<String>> = const { std::cell::Cell::new(None) };
 }
 
-/// The typed `/session-info`, `/context`, or `/compact` line, or nothing.
+/// The typed `/session-info`, `/context`, `/compact`, bare `/feedback`, or `/goal status` line.
 pub(super) fn typed_chat_history_command(text: &str) -> Option<&str> {
     let trimmed = text.trim();
-    let token = trimmed.split_whitespace().next()?;
+    let mut parts = trimmed.split_whitespace();
+    let token = parts.next()?;
     let name = token.strip_prefix('/')?;
     if name.eq_ignore_ascii_case("session-info")
         || name.eq_ignore_ascii_case("context")
         || name.eq_ignore_ascii_case("compact")
     {
-        Some(trimmed)
-    } else {
-        None
+        return Some(trimmed);
     }
+    if name.eq_ignore_ascii_case("feedback") {
+        return parts.next().is_none().then_some(trimmed);
+    }
+    if name.eq_ignore_ascii_case("goal") {
+        let sub = parts.next()?;
+        if sub.eq_ignore_ascii_case("status") && parts.next().is_none() {
+            return Some(trimmed);
+        }
+    }
+    None
 }
 
 pub(super) fn arm_typed_chat_history_command(text: String) {

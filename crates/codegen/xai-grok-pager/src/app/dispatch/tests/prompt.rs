@@ -6450,6 +6450,48 @@ mod prompt_history_recording_tests {
         assert!(user_rows(&app).is_empty());
     }
 
+    /// Bare `/feedback` in a Grok Build 2.0 chat is a prompt row the shell keeps.
+    #[test]
+    fn chat_history_keeps_bare_feedback() {
+        use crate::app::actions::Effect;
+
+        let mut app = test_app_with_agent();
+        test_agent_mut(&mut app, AgentId(0)).chat_kind = true;
+        let effects = dispatch(Action::SendPrompt("/feedback".into()), &mut app);
+        assert!(
+            effects.iter().any(|effect| matches!(
+                effect,
+                Effect::RecordChatTypedCommand { text, .. } if text == "/feedback"
+            )),
+            "bare /feedback must be recorded for resume, got {effects:?}"
+        );
+        assert_eq!(user_rows(&app), ["/feedback"]);
+        assert!(
+            test_agent(&app, AgentId(0)).feedback_modal.is_some(),
+            "the feedback form still opens"
+        );
+
+        let mut build = test_app_with_agent();
+        let build_effects = dispatch(Action::SendPrompt("/feedback".into()), &mut build);
+        assert!(
+            build_effects
+                .iter()
+                .all(|effect| !matches!(effect, Effect::RecordChatTypedCommand { .. })),
+            "a Build session does not record /feedback, got {build_effects:?}"
+        );
+        assert!(user_rows(&build).is_empty());
+
+        let mut with_text = test_app_with_agent();
+        test_agent_mut(&mut with_text, AgentId(0)).chat_kind = true;
+        let sent = dispatch(Action::SendPrompt("/feedback the form".into()), &mut with_text);
+        assert!(
+            sent.iter()
+                .all(|effect| !matches!(effect, Effect::RecordChatTypedCommand { .. })),
+            "/feedback with text is a report, not a resume line, got {sent:?}"
+        );
+        assert!(user_rows(&with_text).is_empty());
+    }
+
     /// The shell returns prompts it was sent, including ones the local list already holds.
     #[test]
     fn the_fetch_does_not_reorder_what_the_shell_also_knows() {

@@ -56,6 +56,10 @@ Never decompile the official `grok` binary and never paste recovered pseudocode 
 
 Append new entries as `D-019`, `D-020`, and so on. Do not renumber.
 
+### D-492 — Bare feedback and goal status stay in a chat resume
+
+`v108-x14`. A Grok Build 2.0 chat already keeps `/session-info`, `/context`, and `/compact`. Bare `/feedback` never becomes a prompt: the pager opens the form and returns. `/goal status` was only a host-turn echo, which the chat transcript drops. `typed_chat_history_command` now accepts those two lines. A chat prompt of `/goal status` joins the conversation, including when the command is refused. Bare `/feedback` paints a prompt row and `x.ai/session/record_typed` asks the session to keep it. A turn that is already running writes the session-log echo and leaves the live sample alone. `/feedback` with text and `/goal pause` stay out. A Build session does not record them. The next pending row is `v108-x01`.
+
 ### D-491 — Subfolder startup reads the trusted repository's hooks
 
 `v108-x24`. A strict profile, and a profile named `minimal`, grant the launch folder. Hooks for a repository live at its root (`.grok`, `.claude`, `.cursor`). Starting in a subfolder left those directories outside the grant, so the hooks were not readable. `register_trusted_subfolder_hook_reads` (`crates/codegen/xai-grok-shell/src/config/mod.rs`) adds them when that repository is already trusted. `ancestor_hook_read_dirs` (`crates/codegen/xai-grok-sandbox/src/profiles.rs`) names the directories that exist above the launch folder. The launch folder itself is unchanged. An untrusted repository adds nothing. The next pending row is `v108-x14`.
@@ -2233,7 +2237,7 @@ Refresh these numbers at the end of a session.
 | W3 | Permissions, sandbox, and config | 26 | 0 | 39 | 14 | 13 |
 | W6 | Memory | 0 | 0 | 6 | 1 | 0 |
 | W4 | Hooks | 4 | 0 | 31 | 10 | 3 |
-| W5 | Workflows and goals | 1 | 0 | 37 | 7 | 0 |
+| W5 | Workflows and goals | 0 | 0 | 38 | 7 | 0 |
 | W7 | Worktrees | 4 | 0 | 39 | 4 | 0 |
 | W8 | Sessions, resume, and dashboard | 6 | 0 | 96 | 17 | 7 |
 | W9 | Prompt, mentions, and keyboard | 5 | 0 | 69 | 9 | 3 |
@@ -2246,9 +2250,9 @@ Refresh these numbers at the end of a session.
 | W15 | Performance | 5 | 0 | 25 | 7 | 5 |
 | W16 | Fork regression | 0 | 0 | 9 | 0 | 0 |
 
-Catalog rows: 1287. Pending: 131. Skipped: 10. Done: 882. Already: 149. Deferred: 115.
+Catalog rows: 1287. Pending: 130. Skipped: 10. Done: 883. Already: 149. Deferred: 115.
 
-**Next:** `v108-x14`.
+**Next:** `v108-x01`.
 
 ## Waves
 
@@ -2274,7 +2278,7 @@ Pending: 4. Done: 31 (`v108-x24`, D-491; `v108-x23`, D-490; `v100-x09`, D-407; `
 
 ### W5 — Workflows and goals
 
-Pending: 1. Done: 37 (`v107-x08`, D-470; `v90-x07`; `v89-x12`; `v89-f05`; `v88-x14`, `v88-x28`). A goal that enters pause drops the spinner phase clock, and the next phase starts at zero instead of the pre-pause instant (`goal_pause_restarts_phase_timer_at_zero`). Already: 7 (`v99-f01`, D-390). Look first: `xai-workflow` and the `/workflow` slash command. `/goal` already exists; the three-continuation pause is the new behavior. The goal chip opens the goal panel while workflow runs exist (`v47-x02`, D-042). The run roster lists agents outside a declared phase, counts only finished agents as done, and focuses an agent with Right or a click (`v53-x10`, `v72-f05`, D-045). Ctrl+C pauses an active goal, a disabled `/goal` line is a normal prompt, and a corrupt bundle manifest is refreshed (`v51-f28`, `v51-x110`, `v74-x01`, D-046). A pasted image on `/pr-workflow` is sent with the skill line (`v51-f27`, D-047). Reopening a chat keeps an active goal running (`v51-f30`, D-048). Quit names a running workflow and confirms with a second press (`v53-f05`, D-049). A headless goal that already completed does not print a later `Goal paused.` line (`v51-x92`, D-050). Inline tags stay on the sentence line, and `/workflow stop` prefers the live run (`v52-x23`, D-051). A finished workflow line ends with the run's result, `/tasks` shows the scheduled time, and an unknown task poll keeps an error row (`v74-x19`, D-052). Workflow running marks and a starting MCP server use `theme.running` (`v74-x31`, D-053). The question Enter button, the session popup `[✗]`, and a collapsed workflow row highlight under the pointer (`v75-x11`, D-054). A background subagent or an active workflow keeps the dashboard row Working, and stopping the row ends that work (`v75-x16`, D-055). Phase numbers and tool-search rows share a column once the list reaches 10, and a copied description lines up under the action (`v80-x06`). Plan review buttons wrap onto extra footer rows on a narrow terminal and stay clickable, including a label clipped to the popup (`v80-x11`). Focusing the agent list keeps the roster window still, and a blank status message stays in the same column as the other agents' messages (`v81-x18`). Goal budget meters keep both brackets and the percentage on a narrow terminal (`v81-x27`).
+Pending: 0. Done: 38 (`v108-x14`, D-492; `v107-x08`, D-470; `v90-x07`; `v89-x12`; `v89-f05`; `v88-x14`, `v88-x28`). A goal that enters pause drops the spinner phase clock, and the next phase starts at zero instead of the pre-pause instant (`goal_pause_restarts_phase_timer_at_zero`). Already: 7 (`v99-f01`, D-390). Look first: `xai-workflow` and the `/workflow` slash command. `/goal` already exists; the three-continuation pause is the new behavior. The goal chip opens the goal panel while workflow runs exist (`v47-x02`, D-042). The run roster lists agents outside a declared phase, counts only finished agents as done, and focuses an agent with Right or a click (`v53-x10`, `v72-f05`, D-045). Ctrl+C pauses an active goal, a disabled `/goal` line is a normal prompt, and a corrupt bundle manifest is refreshed (`v51-f28`, `v51-x110`, `v74-x01`, D-046). A pasted image on `/pr-workflow` is sent with the skill line (`v51-f27`, D-047). Reopening a chat keeps an active goal running (`v51-f30`, D-048). Quit names a running workflow and confirms with a second press (`v53-f05`, D-049). A headless goal that already completed does not print a later `Goal paused.` line (`v51-x92`, D-050). Inline tags stay on the sentence line, and `/workflow stop` prefers the live run (`v52-x23`, D-051). A finished workflow line ends with the run's result, `/tasks` shows the scheduled time, and an unknown task poll keeps an error row (`v74-x19`, D-052). Workflow running marks and a starting MCP server use `theme.running` (`v74-x31`, D-053). The question Enter button, the session popup `[✗]`, and a collapsed workflow row highlight under the pointer (`v75-x11`, D-054). A background subagent or an active workflow keeps the dashboard row Working, and stopping the row ends that work (`v75-x16`, D-055). Phase numbers and tool-search rows share a column once the list reaches 10, and a copied description lines up under the action (`v80-x06`). Plan review buttons wrap onto extra footer rows on a narrow terminal and stay clickable, including a label clipped to the popup (`v80-x11`). Focusing the agent list keeps the roster window still, and a blank status message stays in the same column as the other agents' messages (`v81-x18`). Goal budget meters keep both brackets and the percentage on a narrow terminal (`v81-x27`).
 
 ### W7 — Worktrees
 
@@ -3167,7 +3171,7 @@ id | status | wave | kind | flag | covered | note
 - v97-f10 | done | W5 | Features |  |  | **The Tasks pane** now shows nested subagents indented under their parent.
 - v99-f01 | already | W5 | Features |  |  | **Workflow** can now be named in `--tools` and `--disallowed-tools` in Grok Build 2.0.
 - v107-x08 | done | W5 | Bug Fixes |  |  | **In Grok Build 2.0**, Send Now while a `/goal` is still starting adds your text to that goal instead of cancelling it.
-- v108-x14 | pending | W5 | Bug Fixes |  |  | **In Grok Build 2.0**, bare `/feedback` and `/goal status` appear when you resume a session.
+- v108-x14 | done | W5 | Bug Fixes |  |  | **In Grok Build 2.0**, bare `/feedback` and `/goal status` appear when you resume a session.
 - v86-x32 | done | W2 | Bug Fixes |  |  | Error messages for `grok -p --resume` when other flags are present are clearer.
 - v89-f02 | done | W2 | Features |  |  | **New /models command** refreshes the available model list from the server.
 - v89-x07 | already | W2 | Bug Fixes |  |  | **`grok inspect`** now reports the correct project `.grok/config.toml` or `.mcp.json` file for project-defined MCP servers.

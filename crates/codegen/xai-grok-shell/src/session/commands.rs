@@ -512,6 +512,11 @@ pub enum SessionCommand {
         responds_to: oneshot::Sender<SessionInfoData>,
         typed_command: Option<String>,
     },
+    /// Keep bare `/feedback` or `/goal status` for a later resume.
+    /// The pager sends this when the command never becomes a prompt turn.
+    RecordResumeCommand {
+        text: String,
+    },
     CompactSession {
         respond_to: oneshot::Sender<acp::Result<()>>,
     },

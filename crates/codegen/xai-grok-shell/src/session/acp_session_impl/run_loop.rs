@@ -918,6 +918,9 @@ pub(super) async fn run_session(
                             let info = session.build_session_info().await;
                             let _ = responds_to.send(info);
                         }
+                        SessionCommand::RecordResumeCommand { text } => {
+                            session.record_resume_visible_command(&text).await;
+                        }
                         SessionCommand::BackgroundForegroundCommand { tool_call_id, respond_to } => {
                             let result = session.agent.borrow().tool_bridge()
                                 .background_foreground_command(&tool_call_id)

@@ -3929,6 +3929,25 @@ pub(crate) fn execute(
                     }
                 });
         }
+        Effect::RecordChatTypedCommand { session_id, text } => {
+            let tx = acp_tx.clone();
+            tasks.spawn(async move {
+                let params = serde_json::json!({
+                    "sessionId": session_id.0.to_string(),
+                    "text": text,
+                });
+                let request = acp::ExtRequest::new(
+                    "x.ai/session/record_typed",
+                    serde_json::value::to_raw_value(&params)
+                        .expect("serialize record_typed params")
+                        .into(),
+                );
+                if let Err(e) = acp_send(request, &tx).await {
+                    tracing::debug!(error = %e, "record typed command failed");
+                }
+                TaskResult::ChatTypedCommandRecorded
+            });
+        }
         Effect::ShowContextInfo { agent_id, session_id, nonce, typed_command } => {
             let tx = acp_tx.clone();
             tasks

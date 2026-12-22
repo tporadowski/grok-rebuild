@@ -29,6 +29,7 @@ pub(crate) async fn handle(
 ) -> Result<acp::ExtResponse, acp::Error> {
     match args.method.as_ref() {
         "x.ai/session/info" => handle_session_info(agent, args).await,
+        "x.ai/session/record_typed" => handle_record_typed(agent, args).await,
         "x.ai/session/close" => handle_session_close(agent, args).await,
         "x.ai/session/list" => handle_session_list(agent, args).await,
         "x.ai/sessions/list" => handle_roster_list(agent, args).await,
@@ -129,6 +130,27 @@ async fn handle_session_info(
     };
 
     ExtMethodResult::success(serde_json::to_value(&response).unwrap_or_default())
+        .to_ext_response()
+        .map_err(|e| acp::Error::internal_error().data(e.to_string()))
+}
+
+async fn handle_record_typed(
+    agent: &MvpAgent,
+    args: &acp::ExtRequest,
+) -> Result<acp::ExtResponse, acp::Error> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct RecordTypedRequest {
+        session_id: String,
+        text: String,
+    }
+    let req: RecordTypedRequest = serde_json::from_str(args.params.get())
+        .map_err(|e| acp::Error::invalid_params().data(format!("invalid params: {e}")))?;
+    let sid = acp::SessionId::new(req.session_id);
+    if let Some(session) = agent.resident_handle(&sid) {
+        let _ = session.cmd_tx.send(SessionCommand::RecordResumeCommand { text: req.text });
+    }
+    ExtMethodResult::success(serde_json::json!({ "ok": true }))
         .to_ext_response()
         .map_err(|e| acp::Error::internal_error().data(e.to_string()))
 }

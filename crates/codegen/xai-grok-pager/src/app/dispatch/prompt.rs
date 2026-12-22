@@ -1061,6 +1061,25 @@ pub(super) fn dispatch_send_prompt_submission(
                     .as_ref()
                     .is_some_and(|modal| Some(modal.id()) != prior_modal_id);
                 let mut rehydrate = Vec::new();
+                if accepted && agent.chat_kind && consume_input {
+                    if let Some(text) = super::status::typed_chat_history_command(trimmed)
+                        .filter(|text| {
+                            text.split_whitespace()
+                                .next()
+                                .is_some_and(|token| token.eq_ignore_ascii_case("/feedback"))
+                        })
+                    {
+                        if let Some(session_id) = agent.session.session_id.clone() {
+                            agent.scrollback.push_block(RenderBlock::UserPrompt(
+                                crate::scrollback::blocks::UserPromptBlock::skill(text.to_string()),
+                            ));
+                            effects.push(Effect::RecordChatTypedCommand {
+                                session_id,
+                                text: text.to_string(),
+                            });
+                        }
+                    }
+                }
                 if accepted && consume_input {
                     let drained = agent.prompt.drain_images();
                     if !drained.is_empty()

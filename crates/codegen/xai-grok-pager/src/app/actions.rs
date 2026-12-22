@@ -2035,6 +2035,11 @@ pub enum Effect {
         /// The typed `/context` line, when this fetch came from that command in a chat.
         typed_command: Option<String>,
     },
+    /// Keep bare `/feedback` (or `/goal status`, if it never became a prompt) for resume.
+    RecordChatTypedCommand {
+        session_id: acp::SessionId,
+        text: String,
+    },
     /// Fetch current bundle cache status via `x.ai/bundle/status`.
     FetchBundleStatus,
     /// Send feedback about the current session (fire-and-forget POST).
@@ -3156,6 +3161,8 @@ pub enum TaskResult {
     },
     /// Best-effort `x.ai/auth/cancel` finished (no UI update; state already left Authenticating).
     AuthCancelComplete,
+    /// `x.ai/session/record_typed` finished. The transcript row is already painted.
+    ChatTypedCommandRecorded,
     /// Shell responded to `x.ai/auth/check_subscription`.
     /// `verify` echoes the generation from `Effect::CheckSubscription` for deferred-gate verifications.
     CheckSubscriptionComplete {

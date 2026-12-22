@@ -20,15 +20,35 @@ const STRUCTURED_OUTPUT_MAX_RETRIES: u32 = 3;
 /// The child completion path's bounded parent awaits are sized to fit inside this (compile-time asserted at `PARENT_ACK_TIMEOUT`).
 pub(crate) const SUBAGENT_USAGE_DRAIN: std::time::Duration = std::time::Duration::from_secs(120);
 
-/// Typed `/session-info`, `/context`, or `/compact`, trimmed. Other slash names stay out.
+/// Typed `/session-info`, `/context`, `/compact`, bare `/feedback`, or `/goal status`, trimmed.
+/// `/feedback` with text and every other `/goal` subcommand stay out.
 pub(crate) fn typed_chat_history_command(text: &str) -> Option<&str> {
     let trimmed = text.trim();
-    let token = trimmed.split_whitespace().next()?;
+    let mut parts = trimmed.split_whitespace();
+    let token = parts.next()?;
     let name = token.strip_prefix('/')?;
     if name.eq_ignore_ascii_case("session-info")
         || name.eq_ignore_ascii_case("context")
         || name.eq_ignore_ascii_case("compact")
     {
+        return Some(trimmed);
+    }
+    if name.eq_ignore_ascii_case("feedback") {
+        return parts.next().is_none().then_some(trimmed);
+    }
+    if name.eq_ignore_ascii_case("goal") {
+        let sub = parts.next()?;
+        if sub.eq_ignore_ascii_case("status") && parts.next().is_none() {
+            return Some(trimmed);
+        }
+    }
+    None
+}
+/// Bare `/feedback` or `/goal status`. The other chat-history commands use their own fetches.
+pub(crate) fn resume_visible_typed_command(text: &str) -> Option<&str> {
+    let trimmed = typed_chat_history_command(text)?;
+    let name = trimmed.split_whitespace().next()?.strip_prefix('/')?;
+    if name.eq_ignore_ascii_case("feedback") || name.eq_ignore_ascii_case("goal") {
         Some(trimmed)
     } else {
         None
@@ -467,8 +487,9 @@ impl SessionActor {
     pub(crate) fn persist_typed_compact_prompt(&self) {
         self.persist_host_turn_user_echo("/compact", "compact");
     }
-    /// Grok Build 2.0 keeps a typed `/session-info`, `/context`, or `/compact`
-    /// in the conversation and in the session's prompt history.
+    /// Grok Build 2.0 keeps a typed `/session-info`, `/context`, `/compact`,
+    /// bare `/feedback`, or `/goal status` in the conversation and in the
+    /// session's prompt history.
     /// A Build session leaves both alone. A command typed while a goal turn is
     /// already running is written into the session log at that moment, as a
     /// host turn, so a later load shows it before the goal's later rounds.
@@ -501,6 +522,23 @@ impl SessionActor {
         };
         crate::session::prompt_history::append_prompt_async(self.session_info.cwd.clone(), entry)
             .await;
+    }
+    /// Bare `/feedback` opens in the pager and never becomes a prompt turn.
+    /// A chat still keeps that line, and `/goal status` when it arrives this way.
+    /// A running turn writes the session-log echo only, so the live sample stays unchanged.
+    pub(crate) async fn record_resume_visible_command(&self, text: &str) {
+        if resume_visible_typed_command(text).is_none() {
+            return;
+        }
+        let idle = self.state.lock().await.running_task.is_none();
+        if idle {
+            self.remember_chat_typed_command(text).await;
+            if self.is_chat_kind {
+                self.persist_host_turn_user_echo(text, "feedback");
+            }
+        } else {
+            self.remember_chat_typed_command_when_idle(text).await;
+        }
     }
     #[cfg(test)]
     pub(super) async fn handle_prompt(
@@ -755,6 +793,7 @@ impl SessionActor {
             Err(SlashCommandOutcome::DirectReply(msg)) => {
                 if policy.authority.is_human_intent() {
                     self.persist_host_turn_user_echo(&original_prompt_text, prompt_id);
+                    self.remember_chat_typed_command(&original_prompt_text).await;
                 }
                 self.mark_front_message_committed().await;
                 self.send_host_turn_slash_command_output(&msg).await;
@@ -835,6 +874,8 @@ impl SessionActor {
                                 BuiltinAction::Compact
                                     | BuiltinAction::ContextInfo
                                     | BuiltinAction::SessionInfo
+                                    | BuiltinAction::GoalStatus
+                                    | BuiltinAction::Feedback { .. }
                             ) {
                                 self.remember_chat_typed_command(&original_prompt_text).await;
                             }
