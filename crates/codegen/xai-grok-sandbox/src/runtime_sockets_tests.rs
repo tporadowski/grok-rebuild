@@ -241,15 +241,29 @@ fn materialized_socket_path_is_stable_after_mode_zero_mask() {
 
 #[test]
 #[cfg(unix)]
-fn materialized_socket_paths_reject_endpoint_symlinks() {
+fn materialized_socket_paths_follow_a_symlink_to_another_runtime_socket() {
     let root = temp_runtime_root("endpoint-symlink");
-    let target = root.join("target.sock");
+    let target = root.join("podman.sock");
     let endpoint = root.join("docker.sock");
     let _listener = std::os::unix::net::UnixListener::bind(&target).unwrap();
     std::os::unix::fs::symlink(&target, &endpoint).unwrap();
 
+    let paths = materialize_runtime_socket_deny_paths_from([endpoint]).unwrap();
+    assert_eq!(paths, vec![target]);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+#[cfg(unix)]
+fn materialized_socket_paths_reject_a_symlink_that_is_not_a_runtime_socket() {
+    let root = temp_runtime_root("endpoint-symlink-file");
+    let target = root.join("not-a-socket");
+    let endpoint = root.join("docker.sock");
+    std::fs::write(&target, "x").unwrap();
+    std::os::unix::fs::symlink(&target, &endpoint).unwrap();
+
     let error = materialize_runtime_socket_deny_paths_from([endpoint])
-        .expect_err("an endpoint symlink must not redirect the automatic mask");
+        .expect_err("a symlink to a file is not another runtime socket");
     assert!(
         error.to_string().contains("endpoint is a symlink"),
         "unexpected error: {error}"

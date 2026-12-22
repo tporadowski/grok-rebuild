@@ -144,16 +144,59 @@ pub(crate) fn materialize_runtime_socket_deny_paths_from(
             Err(error) => return Err(with_context(error)),
         };
         if metadata.file_type().is_symlink() {
-            return Err(with_context(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "endpoint is a symlink",
-            )));
+            match symlinked_runtime_socket(&path) {
+                Ok(Some(target)) => {
+                    if !paths.contains(&target) {
+                        paths.push(target);
+                    }
+                    continue;
+                }
+                Ok(None) => continue,
+                Err(error) => return Err(with_context(error)),
+            }
         }
         if !paths.contains(&path) {
             paths.push(path);
         }
     }
     Ok(paths)
+}
+
+/// A container socket that is a symlink to another runtime socket.
+/// The mask is the target socket, so strict, read-only, and minimal can still start.
+/// A symlink to anything else stays an error.
+#[cfg(unix)]
+fn symlinked_runtime_socket(path: &Path) -> io::Result<Option<PathBuf>> {
+    use std::os::unix::fs::FileTypeExt;
+    let target = match std::fs::canonicalize(path) {
+        Ok(target) => target,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    let metadata = std::fs::symlink_metadata(&target)?;
+    if metadata.file_type().is_socket() && is_runtime_socket_name(&target) {
+        return Ok(Some(target));
+    }
+    Err(io::Error::new(
+        io::ErrorKind::InvalidInput,
+        "endpoint is a symlink",
+    ))
+}
+
+#[cfg(not(unix))]
+fn symlinked_runtime_socket(path: &Path) -> io::Result<Option<PathBuf>> {
+    let _ = path;
+    Err(io::Error::new(
+        io::ErrorKind::InvalidInput,
+        "endpoint is a symlink",
+    ))
+}
+
+fn is_runtime_socket_name(path: &Path) -> bool {
+    matches!(
+        path.file_name().and_then(|name| name.to_str()),
+        Some("docker.sock" | "podman.sock" | "containerd.sock")
+    )
 }
 
 /// Encode the outer process's materialized automatic socket paths for bwrap re-exec.
