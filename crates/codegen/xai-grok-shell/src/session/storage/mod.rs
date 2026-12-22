@@ -3290,6 +3290,54 @@ mod tests {
     }
 
     #[test]
+    fn replay_keeps_goal_controls_and_bare_deep_research_after_rewind() {
+        let commands = [
+            "/goal status",
+            "/goal pause",
+            "/goal resume",
+            "/goal clear",
+            "/deep-research",
+        ];
+        let mut updates = vec![
+            user_chunk("keep", Some(0)),
+            agent_chunk("a0"),
+            SessionUpdate::Xai(Box::new(
+                crate::extensions::notification::SessionNotification {
+                    session_id: acp::SessionId::new("s"),
+                    update: crate::extensions::notification::SessionUpdate::RewindMarker {
+                        target_prompt_index: 0,
+                        created_at: "2026-01-01T00:00:00Z".to_string(),
+                    },
+                    meta: None,
+                },
+            )),
+        ];
+        for command in commands {
+            updates.push(host_turn_user_chunk(command));
+        }
+        let lines: Vec<String> = updates
+            .iter()
+            .map(|update| {
+                let envelope = SessionUpdateEnvelope::from_update(update).unwrap();
+                serde_json::to_string(&envelope).unwrap()
+            })
+            .collect();
+        let refs: Vec<&str> = lines.iter().map(String::as_str).collect();
+        let kept = filter_rewind_lines(refs);
+        let replay = kept.join("\n");
+        assert!(
+            !replay.contains("keep"),
+            "the rewound prompt stays out of the reload"
+        );
+        for command in commands {
+            assert!(
+                replay.contains(command),
+                "reload must keep {command}\n{replay}"
+            );
+        }
+    }
+
+    #[test]
     fn rewind_keeps_a_typed_compact_prompt_after_the_marker() {
         let updates = vec![
             user_chunk("keep", Some(0)),

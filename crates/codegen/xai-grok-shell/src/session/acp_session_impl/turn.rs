@@ -791,6 +791,15 @@ impl SessionActor {
                         xai_grok_telemetry::session_ctx::log_event(slash_used);
                         match self.resume_goal().await {
                             GoalResumeOutcome::Inference { reminder, user_msg } => {
+                                // A resume that continues the turn still has to show the typed
+                                // command after a later load. Status, pause, and clear take the
+                                // shared host-turn echo just below.
+                                if policy.authority.is_human_intent() {
+                                    self.persist_host_turn_user_echo(
+                                        &original_prompt_text,
+                                        prompt_id,
+                                    );
+                                }
                                 self.send_slash_command_output(&user_msg).await;
                                 vec![text_block(reminder)]
                             }
