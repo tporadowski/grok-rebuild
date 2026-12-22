@@ -47,7 +47,7 @@ pub use network_policy::{
 pub use profiles::{
     ProfileName, SandboxConfig, SandboxConfigLoadError, SandboxProfile, cli_sandbox_enabled_name,
     load_sandbox_config, profile_blocks_write, profile_grants_write, sandbox_config_failure_line,
-    unwritable_session_folder_warning,
+    ancestor_hook_read_dirs, unwritable_session_folder_warning,
     sandbox_config_failure_lines, sandbox_config_failure_lines_at, sandbox_config_load_errors,
     sandbox_config_load_errors_at,
     sandbox_profile_conflicts, startup_profile_name, worktree_create_refusal,
@@ -80,6 +80,7 @@ static SANDBOX: OnceLock<GlobalSandboxState> = OnceLock::new();
 static CONFIGURED_PROFILE: OnceLock<String> = OnceLock::new();
 static CONFINEMENT_ROOT: OnceLock<std::path::PathBuf> = OnceLock::new();
 static EXTRA_WRITE_ROOTS: OnceLock<Vec<std::path::PathBuf>> = OnceLock::new();
+static EXTRA_READ_ROOTS: OnceLock<Vec<std::path::PathBuf>> = OnceLock::new();
 static AUTO_ALLOW_BASH: AtomicBool = AtomicBool::new(false);
 const BWRAP_ENV_VAR: &str = "__GROK_INSIDE_BWRAP";
 pub fn is_inside_bwrap() -> bool {
@@ -157,6 +158,15 @@ pub fn set_extra_write_roots(dirs: Vec<std::path::PathBuf>) {
 /// Extra write roots from [`set_extra_write_roots`], or an empty slice when none were registered.
 pub fn extra_write_roots() -> &'static [std::path::PathBuf] {
     EXTRA_WRITE_ROOTS.get().map(Vec::as_slice).unwrap_or(&[])
+}
+/// Directories a strict or minimal profile may read above the launch folder.
+/// Register these before the sandbox is applied. A second call is ignored.
+pub fn set_extra_read_roots(dirs: Vec<std::path::PathBuf>) {
+    let _ = EXTRA_READ_ROOTS.set(absolutize_extra_write_roots(dirs));
+}
+/// Extra read roots from [`set_extra_read_roots`], or an empty slice when none were registered.
+pub fn extra_read_roots() -> &'static [std::path::PathBuf] {
+    EXTRA_READ_ROOTS.get().map(Vec::as_slice).unwrap_or(&[])
 }
 pub(crate) fn absolutize_extra_write_roots(
     dirs: Vec<std::path::PathBuf>,

@@ -213,6 +213,19 @@ fn custom_ca_certificate_paths_from(vars: impl IntoIterator<Item = String>) -> V
     paths
 }
 
+/// Hook directories at `git_root` when `cwd` is a subfolder of that repository.
+/// The launch folder is already granted. A missing directory is omitted.
+pub fn ancestor_hook_read_dirs(cwd: &Path, git_root: &Path) -> Vec<PathBuf> {
+    if cwd == git_root || !cwd.starts_with(git_root) {
+        return Vec::new();
+    }
+    [".grok", ".claude", ".cursor"]
+        .into_iter()
+        .map(|name| git_root.join(name))
+        .filter(|path| path.is_dir())
+        .collect()
+}
+
 fn include_custom_ca_reads(profile: &mut SandboxProfile, paths: &[PathBuf]) {
     for path in paths {
         if profile.read_only.iter().any(|existing| existing == path)
@@ -668,6 +681,7 @@ impl ProfileName {
         }
         if profile_reads_custom_ca_files(&profile.name) {
             include_custom_ca_reads(&mut profile, &custom_ca_certificate_paths());
+            include_custom_ca_reads(&mut profile, crate::extra_read_roots());
         }
         Ok(profile)
     }
@@ -1306,6 +1320,22 @@ mod tests {
     }
 
     #[test]
+    fn ancestor_hook_reads_cover_a_trusted_repo_above_the_launch_folder() {
+        let root = std::env::temp_dir().join(format!(
+            "grok-ancestor-hooks-{}",
+            std::process::id()
+        ));
+        let sub = root.join("crates").join("app");
+        let hooks = root.join(".grok");
+        std::fs::create_dir_all(&sub).unwrap();
+        std::fs::create_dir_all(&hooks).unwrap();
+        let reads = ancestor_hook_read_dirs(&sub, &root);
+        assert_eq!(reads, vec![hooks]);
+        assert!(ancestor_hook_read_dirs(&root, &root).is_empty());
+        assert!(ancestor_hook_read_dirs(Path::new("/opt/ws-fixture/other"), &root).is_empty());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     fn custom_ca_paths_skip_empty_values_and_repeat_a_path_once() {
         let paths = custom_ca_certificate_paths_from([
             String::new(),

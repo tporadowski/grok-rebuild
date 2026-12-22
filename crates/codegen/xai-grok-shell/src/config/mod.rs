@@ -1350,6 +1350,31 @@ fn route_bwrap_startup<T>(
         None => BwrapStartup::Continue,
     }
 }
+/// A strict or minimal profile grants the launch folder, not its parents.
+/// Hooks for a trusted repository live at that repository's root. When this
+/// process starts in a subfolder, those directories join the profile's read list.
+fn register_trusted_subfolder_hook_reads(
+    profile: &xai_grok_sandbox::ProfileName,
+    workspace: &std::path::Path,
+) {
+    let name = profile.to_string();
+    if name != "strict" && name != "minimal" {
+        return;
+    }
+    if !xai_grok_workspace::folder_trust::add_directory_trusted(workspace) {
+        return;
+    }
+    let Ok(root) =
+        xai_grok_workspace::session::git::find_git_root_from_path(workspace)
+    else {
+        return;
+    };
+    let reads = xai_grok_sandbox::ancestor_hook_read_dirs(workspace, &root);
+    if !reads.is_empty() {
+        xai_grok_sandbox::set_extra_read_roots(reads);
+    }
+}
+
 /// Resolve sandbox profile and apply OS-level enforcement. Called once at startup.
 /// `cli_profile` is the resumed/forced base profile (a resumed session's saved profile, or an explicit `--sandbox`).
 /// It wins over a fresh env/config read.
@@ -1393,6 +1418,7 @@ pub fn apply_sandbox(
         eprintln!("{line}");
     }
     xai_grok_sandbox::set_confinement_root(&workspace);
+    register_trusted_subfolder_hook_reads(&sandbox_profile, &workspace);
     #[cfg(target_os = "linux")]
     let requires_read_deny = xai_grok_sandbox::requires_read_deny(&sandbox_profile, &workspace);
     #[cfg(target_os = "linux")]
