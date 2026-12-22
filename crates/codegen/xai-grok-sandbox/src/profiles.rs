@@ -157,6 +157,24 @@ pub fn profile_grants_write(profile: &SandboxProfile, path: &Path) -> bool {
     profile.read_write.iter().any(|root| under(root))
 }
 
+/// Warning when a session opens in a folder `profile` cannot write. The folder is in the sentence.
+/// No profile, `off`, or a profile that grants `cwd` returns `None`.
+pub fn unwritable_session_folder_warning(
+    profile: Option<&str>,
+    workspace: Option<&Path>,
+    cwd: &Path,
+) -> Option<String> {
+    let profile = profile?;
+    let workspace = workspace?;
+    if !profile_blocks_write(profile, workspace, cwd) {
+        return None;
+    }
+    Some(format!(
+        "The current sandbox profile cannot write to {}",
+        cwd.display()
+    ))
+}
+
 /// Whether resolving `profile_name` for `workspace` leaves `path` outside the profile's write roots.
 /// `off`, an unknown resolve failure, and a profile that grants `path` all return false.
 pub fn profile_blocks_write(profile_name: &str, workspace: &Path, path: &Path) -> bool {
@@ -1201,6 +1219,29 @@ mod tests {
             config.display()
         );
         assert!(!profile_blocks_write("off", &workspace, &config));
+    }
+
+    #[test]
+    fn read_only_session_folder_warning_names_the_folder() {
+        if skip_if_host_hook_write_deny_unresolvable() {
+            return;
+        }
+        let workspace = Path::new("/opt/ws-fixture/proj");
+        let warning = unwritable_session_folder_warning(Some("read-only"), Some(workspace), workspace)
+            .expect("read-only cannot write the session folder");
+        assert!(
+            warning.contains("/opt/ws-fixture/proj"),
+            "the warning names the folder: {warning}"
+        );
+        assert!(
+            unwritable_session_folder_warning(Some("workspace"), Some(workspace), workspace).is_none(),
+            "workspace can write its own folder"
+        );
+        assert!(
+            unwritable_session_folder_warning(Some("strict"), Some(workspace), workspace).is_none(),
+            "strict can write its workspace"
+        );
+        assert!(unwritable_session_folder_warning(None, Some(workspace), workspace).is_none());
     }
 
     #[test]

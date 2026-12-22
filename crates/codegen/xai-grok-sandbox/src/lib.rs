@@ -47,6 +47,7 @@ pub use network_policy::{
 pub use profiles::{
     ProfileName, SandboxConfig, SandboxConfigLoadError, SandboxProfile, cli_sandbox_enabled_name,
     load_sandbox_config, profile_blocks_write, profile_grants_write, sandbox_config_failure_line,
+    unwritable_session_folder_warning,
     sandbox_config_failure_lines, sandbox_config_failure_lines_at, sandbox_config_load_errors,
     sandbox_config_load_errors_at,
     sandbox_profile_conflicts, startup_profile_name, worktree_create_refusal,

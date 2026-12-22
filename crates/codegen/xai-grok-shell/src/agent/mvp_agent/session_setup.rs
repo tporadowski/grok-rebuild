@@ -759,6 +759,8 @@ impl MvpAgent {
         tracing::debug!(session_id = %session_id.0, "new_session: spawn_session_actor");
         self.announce_file_access(&session_id, client_fs_read, client_fs_write)
             .await;
+        self.announce_unwritable_session_folder(&session_id, cwd.as_path())
+            .await;
         if session_computer_sessions
             .as_ref()
             .is_some_and(|sessions| !sessions.is_empty())
@@ -1461,6 +1463,8 @@ impl MvpAgent {
             attach_started_at.elapsed(),
             restored_from_disk,
         );
+        self.announce_unwritable_session_folder(&session_id, cwd.as_path())
+            .await;
         Ok(response)
     }
     /// Refuses a cwd that is neither a grok worktree nor the session's own, so it cannot detach a real checkout.
@@ -1798,6 +1802,28 @@ impl MvpAgent {
             session_id.clone(),
             acp::SessionUpdate::AgentMessageChunk(acp::ContentChunk::new(acp::ContentBlock::Text(
                 acp::TextContent::new(notice.to_string()),
+            ))),
+        );
+        let _ = self.gateway.session_notification(notification).await;
+    }
+    /// One session message when the sandbox profile cannot write the folder this session opened in.
+    pub(super) async fn announce_unwritable_session_folder(
+        &self,
+        session_id: &acp::SessionId,
+        cwd: &std::path::Path,
+    ) {
+        let Some(notice) = xai_grok_sandbox::unwritable_session_folder_warning(
+            xai_grok_sandbox::requested_confinement_profile(),
+            xai_grok_sandbox::confinement_root(),
+            cwd,
+        ) else {
+            return;
+        };
+        tracing::warn!(session_id = %session_id.0, "{notice}");
+        let notification = acp::SessionNotification::new(
+            session_id.clone(),
+            acp::SessionUpdate::AgentMessageChunk(acp::ContentChunk::new(acp::ContentBlock::Text(
+                acp::TextContent::new(notice),
             ))),
         );
         let _ = self.gateway.session_notification(notification).await;

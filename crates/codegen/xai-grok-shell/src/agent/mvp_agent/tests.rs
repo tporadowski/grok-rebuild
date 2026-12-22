@@ -1948,6 +1948,24 @@ async fn file_access_notice_is_one_session_message_when_the_editor_offers_both()
     assert!(rx.try_recv().is_err(), "a partial offer sends nothing");
 }
 
+/// No sandbox profile means opening a session adds no write warning.
+#[tokio::test(flavor = "current_thread")]
+async fn unwritable_folder_notice_stays_quiet_without_a_sandbox_profile() {
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let mut agent = build_minimal_agent_for_tests();
+    agent.gateway = GatewaySender::new(tx);
+    agent
+        .announce_unwritable_session_folder(
+            &acp::SessionId::new("open-folder"),
+            std::path::Path::new("/opt/ws-fixture/proj"),
+        )
+        .await;
+    assert!(
+        rx.try_recv().is_err(),
+        "a process with no sandbox profile must not warn"
+    );
+}
+
 /// The resume notice is one session message, not one per bad history line.
 #[tokio::test(flavor = "current_thread")]
 async fn unrecognized_effort_notice_is_one_session_message() {
