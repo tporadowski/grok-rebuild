@@ -1239,7 +1239,8 @@ pub(super) fn default_actions(
             label: "next session",
             description: "Next session",
             default_key: key!(']', CONTROL),
-            alt_keys: vec![],
+            // Classic C0 GS (0x1d): without KKP, Ctrl+] arrives as Char('5')+CONTROL.
+            alt_keys: vec![key!('5', CONTROL)],
             category: Category::Dashboard,
             context: When::DashboardOverlay,
             hint_priority: None,

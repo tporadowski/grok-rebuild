@@ -1132,6 +1132,35 @@ mod tests {
         );
     }
 
+    // Crossterm maps C0 GS (physical Ctrl+]) to Char('5')+CONTROL without KKP.
+    #[test]
+    fn next_session_accepts_legacy_ctrl_5_encoding() {
+        let registry = ActionRegistry::defaults();
+        let ctrl_rbracket = KeyEvent::new(KeyCode::Char(']'), KeyModifiers::CONTROL);
+        let ctrl_5 = KeyEvent::new(KeyCode::Char('5'), KeyModifiers::CONTROL);
+        let shifted_ctrl_5 = KeyEvent::new(
+            KeyCode::Char('5'),
+            KeyModifiers::CONTROL | KeyModifiers::SHIFT,
+        );
+        let bare_5 = KeyEvent::new(KeyCode::Char('5'), KeyModifiers::NONE);
+
+        assert_eq!(
+            registry.lookup(&ctrl_rbracket, When::DashboardOverlay),
+            Some(ActionId::DashboardOverlayNext)
+        );
+        assert_eq!(
+            registry.lookup(&ctrl_5, When::DashboardOverlay),
+            Some(ActionId::DashboardOverlayNext)
+        );
+        assert_eq!(
+            registry.lookup(&shifted_ctrl_5, When::DashboardOverlay),
+            Some(ActionId::DashboardOverlayNext)
+        );
+        assert_eq!(registry.lookup(&ctrl_5, When::Always), None);
+        assert_eq!(registry.lookup(&ctrl_5, When::AgentScreen), None);
+        assert_eq!(registry.lookup(&bare_5, When::DashboardOverlay), None);
+    }
+
     #[test]
     fn shortcuts_help_registered_with_ctrl_dot_and_ctrl_x() {
         let registry = ActionRegistry::defaults();

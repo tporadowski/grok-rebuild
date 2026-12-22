@@ -5268,6 +5268,41 @@ fn ctrl_bracket_switches_to_a_fresh_session_with_no_typed_content() {
     assert_eq!(app.active_view, ActiveView::Agent(AgentId(0)));
 }
 
+/// Terminals without the kitty keyboard protocol deliver physical Ctrl+] as Char('5')+CONTROL.
+#[serial_test::serial(GROK_AGENT_DASHBOARD)]
+#[test]
+fn ctrl_5_switches_to_the_next_session_like_ctrl_bracket() {
+    let mut app = test_app_with_agent();
+    mark_agent_nonempty(&mut app, AgentId(0));
+    let fresh = AgentId(1);
+    let session = make_test_agent_session(&app, fresh, "fresh");
+    app.agents
+        .insert(fresh, AgentView::new(session, ScrollbackState::new()));
+    app.active_view = ActiveView::Agent(AgentId(0));
+
+    let bare_five = Event::Key(KeyEvent::new(KeyCode::Char('5'), KeyModifiers::NONE));
+    let bare_outcome = app.handle_input(&bare_five);
+    assert!(
+        !matches!(
+            bare_outcome,
+            InputOutcome::Action(Action::DashboardOverlayNext)
+        ),
+        "a bare 5 must not switch sessions, got {bare_outcome:?}",
+    );
+    assert_eq!(app.active_view, ActiveView::Agent(AgentId(0)));
+
+    let ctrl_5 = Event::Key(KeyEvent::new(KeyCode::Char('5'), KeyModifiers::CONTROL));
+    let outcome = app.handle_input(&ctrl_5);
+    assert!(
+        matches!(outcome, InputOutcome::Action(Action::DashboardOverlayNext)),
+        "Ctrl+5 in a non-overlay agent must route to DashboardOverlayNext, got {outcome:?}",
+    );
+    if let InputOutcome::Action(action) = outcome {
+        let _ = dispatch(action, &mut app);
+    }
+    assert_eq!(app.active_view, ActiveView::Agent(fresh));
+}
+
 fn insert_second_agent(app: &mut AppView) -> AgentId {
     let id = AgentId(1);
     let session = make_test_agent_session(app, id, "second");
