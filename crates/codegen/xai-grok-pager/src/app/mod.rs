@@ -1040,10 +1040,15 @@ pub async fn run(
             .reasoning_effort
             .as_deref()
             .and_then(xai_grok_shell::sampling::types::parse_canonical_effort_token),
-        permission_rules: crate::headless::parse_permission_rules_lenient(
-            &args.allow_rules,
-            &args.deny_rules,
-        ),
+        permission_rules: {
+            crate::headless::remember_cli_permission_notices(
+                crate::headless::invalid_permission_rule_notices(
+                    &args.allow_rules,
+                    &args.deny_rules,
+                ),
+            );
+            crate::headless::parse_permission_rules_lenient(&args.allow_rules, &args.deny_rules)
+        },
         cli_tools: args.joined_cli_tools(),
         cli_disallowed_tools: args.joined_cli_disallowed_tools(),
         default_yolo_mode: launch_yolo.yolo,

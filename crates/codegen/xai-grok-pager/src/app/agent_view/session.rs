@@ -348,6 +348,11 @@ impl AgentView {
     ) -> Self {
         let mut agent = Self::new(session, scrollback);
         agent.post_turn_plan_review = app.post_turn_plan_review;
+        for notice in crate::headless::cli_permission_notices() {
+            agent
+                .scrollback
+                .push_block(crate::scrollback::block::RenderBlock::system(notice));
+        }
         agent
     }
     /// Copy a delivered subagent send onto this session's transcript.
@@ -2543,6 +2548,31 @@ mod resolve_turn_activity_tests {
 mod status_window_tests {
     use super::super::test_agent_view;
     #[test]
+    fn a_rejected_cli_rule_is_a_line_in_the_session() {
+        crate::headless::remember_cli_permission_notices(vec![
+            "Invalid --deny rule \"EnterWorktree(foo)\": unknown tool".into(),
+        ]);
+        let app = crate::app::app_view::tests::test_app();
+        let seeded = test_agent_view(Some("s1"), std::path::PathBuf::from("/tmp"));
+        let agent = super::AgentView::from_app(&app, seeded.session, seeded.scrollback);
+        let lines: Vec<String> = (0..agent.scrollback.len())
+            .filter_map(|index| {
+                let entry = agent.scrollback.entry(index)?;
+                match &entry.block {
+                    crate::scrollback::block::RenderBlock::System(block) => {
+                        Some(block.text.clone())
+                    }
+                    _ => None,
+                }
+            })
+            .collect();
+        assert_eq!(
+            lines,
+            ["Invalid --deny rule \"EnterWorktree(foo)\": unknown tool"]
+        );
+        crate::headless::remember_cli_permission_notices(Vec::new());
+    }
+
     fn start_turn_boundary_enters_turn_running() {
         let mut agent = test_agent_view(Some("s1"), std::path::PathBuf::from("/tmp"));
         agent.pending_cancel_resend = Some(crate::app::agent_view::PendingCancelResend {

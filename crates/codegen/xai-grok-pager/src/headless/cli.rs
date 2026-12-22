@@ -409,6 +409,29 @@ pub fn parse_permission_rules_lenient(
     rules
 }
 
+/// Session lines for `--allow` and `--deny` values that did not parse.
+/// Valid rules still apply. The session shows each rejected one.
+pub fn invalid_permission_rule_notices(allow: &[String], deny: &[String]) -> Vec<String> {
+    parse_permission_rules_inner(allow, deny)
+        .1
+        .into_iter()
+        .map(|(flag, rule, err)| format!("Invalid {flag} rule \"{rule}\": {err}"))
+        .collect()
+}
+
+std::thread_local! {
+    static CLI_PERMISSION_NOTICES: std::cell::RefCell<Vec<String>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+pub fn remember_cli_permission_notices(notices: Vec<String>) {
+    CLI_PERMISSION_NOTICES.with(|cell| *cell.borrow_mut() = notices);
+}
+
+pub fn cli_permission_notices() -> Vec<String> {
+    CLI_PERMISSION_NOTICES.with(|cell| cell.borrow().clone())
+}
+
 // Deny before allow is cosmetic: the policy evaluator is order-independent (deny beats ask, ask beats allow)
 pub(crate) fn parse_permission_rules_inner(
     allow: &[String],

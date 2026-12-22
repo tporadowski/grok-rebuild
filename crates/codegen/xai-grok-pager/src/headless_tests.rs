@@ -737,6 +737,28 @@ fn strict_valid_rules_parse_deny_before_allow() {
 }
 
 #[test]
+fn invalid_rules_are_named_for_the_session() {
+    let notices = invalid_permission_rule_notices(
+        &[s("BadTool(x)")],
+        &[s("EnterWorktree(foo)"), s("Bash(rm*)")],
+    );
+    assert_eq!(notices.len(), 2, "{notices:?}");
+    assert!(
+        notices[0].starts_with("Invalid --deny rule \"EnterWorktree(foo)\":"),
+        "{}",
+        notices[0]
+    );
+    assert!(
+        notices[1].starts_with("Invalid --allow rule \"BadTool(x)\":"),
+        "{}",
+        notices[1]
+    );
+    assert!(
+        !notices.iter().any(|line| line.contains("Bash")),
+        "a valid rule is not a session warning: {notices:?}"
+    );
+}
+
 fn strict_invalid_rule_errors() {
     let result = parse_permission_rules_strict(&[], &[s("EnterWorktree(foo)")]);
     assert!(result.is_err());

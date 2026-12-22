@@ -49,8 +49,10 @@ use signals::HeadlessSignals;
 mod cli;
 pub(crate) use cli::parse_comma_list;
 pub use cli::{
-    HeadlessPrompt, OutputFormat, flag_follows_resume_token, headless_prompt_with_images,
-    launch_is_headless, parse_json_schema, parse_permission_rules_lenient,
+    HeadlessPrompt, OutputFormat, cli_permission_notices, flag_follows_resume_token,
+    headless_prompt_with_images,
+    invalid_permission_rule_notices, launch_is_headless, parse_json_schema,
+    parse_permission_rules_lenient, remember_cli_permission_notices,
     refuse_blank_headless_resume, refuse_headless_resume, refuse_show_thinking_without_json,
     refuse_stream_partial_on_text_json,
 };
