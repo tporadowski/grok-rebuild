@@ -1,5 +1,32 @@
 # Changelog
 
+# 1.0.106 — 2026-12-06
+
+## Features
+
+- **`gork`** is a command alias that runs the same Grok CLI.
+
+## Bug Fixes
+
+- **Ctrl+]** switches to the next session on terminals that send the key as Ctrl+5.
+- **On Windows in VS Code or Cursor**, a terminal version reply no longer types itself into the prompt.
+- **In Grok Build 2.0**, login refreshes no longer repeat on every rejected request when the local clock is ahead.
+- **Shift+Tab into Plan** restores your previous permission mode when you approve or leave the plan.
+- **In Grok Build 2.0**, sign-in works again after another Grok process writes a fresh login, without a restart.
+- **A drag** that starts and ends beside the same line of text no longer copies that line's nearest letter.
+- **In Grok Build 2.0**, a held login is not reused after you sign out in another terminal or correct the system clock.
+- **In Grok Build 2.0**, a session fork keeps a `/compact` typed on an imported chat.
+- **Session search** still finds a session after you open it, even when its imported copy has no date yet.
+- **In Grok Build 2.0**, a slash command sent right after a `!` shell command no longer appears before that command when you reload the session.
+- **In Grok Build 2.0**, `/loop` runs when you are signed in with an xAI API key or another model endpoint.
+- **In Grok Build 2.0**, a request retries over HTTP/1.1 when a proxy does not negotiate HTTP/2, instead of failing with a protocol error.
+- **In Grok Build 2.0**, long turns on third-party models compact before the context window fills, so the turn can continue.
+
+## Performance
+
+- **Repeated searches** of session contents are faster for sessions you have not opened.
+
+
 # 1.0.105 — 2026-12-05
 
 ## Bug Fixes
