@@ -1745,6 +1745,10 @@ mod prompt_mode_transition_tests;
 #[cfg(test)]
 #[path = "acp_session_tests/prompt_queue_actor_tests.rs"]
 mod prompt_queue_actor_tests;
+/// A slash typed after a finished `!` command reloads after that command.
+#[cfg(test)]
+#[path = "acp_session_tests/slash_after_bash_reload_tests.rs"]
+mod slash_after_bash_reload_tests;
 /// Regression coverage for the per-turn `record_token_usage` path.
 #[cfg(test)]
 #[path = "acp_session_tests/record_response_token_usage_tests.rs"]
