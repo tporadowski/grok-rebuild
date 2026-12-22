@@ -200,7 +200,8 @@ impl ExecutableId {
     }
 
     fn matches(&self, candidate: &Path) -> bool {
-        if let (Some(a), Ok(b)) = (self.canonical.as_ref(), dunce::canonicalize(candidate))
+        let candidate = proc_exe_path(candidate);
+        if let (Some(a), Ok(b)) = (self.canonical.as_ref(), dunce::canonicalize(candidate.as_ref()))
             && a == &b
         {
             return true;
@@ -208,7 +209,8 @@ impl ExecutableId {
         #[cfg(unix)]
         {
             use std::os::unix::fs::MetadataExt;
-            if let (Some((dev, ino)), Ok(meta)) = (self.dev_ino, std::fs::metadata(candidate))
+            if let (Some((dev, ino)), Ok(meta)) =
+                (self.dev_ino, std::fs::metadata(candidate.as_ref()))
                 && meta.dev() == dev
                 && meta.ino() == ino
             {
@@ -216,6 +218,16 @@ impl ExecutableId {
             }
         }
         false
+    }
+}
+
+/// `/proc/<pid>/exe` appends ` (deleted)` after an in-place upgrade unlinks the
+/// binary. The path before that suffix is still the executable commands are running.
+fn proc_exe_path(path: &Path) -> std::borrow::Cow<'_, Path> {
+    let text = path.to_string_lossy();
+    match text.strip_suffix(" (deleted)") {
+        Some(stripped) => std::borrow::Cow::Owned(PathBuf::from(stripped)),
+        None => std::borrow::Cow::Borrowed(path),
     }
 }
 

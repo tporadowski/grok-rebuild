@@ -405,12 +405,8 @@ pub(crate) fn bwrap_reexec_command_ex(
     if is_inside_bwrap() {
         return None;
     }
-    let self_exe = match std::env::current_exe() {
-        Ok(exe) => exe,
-        Err(e) => {
-            eprintln!("error: could not resolve the current executable for the bwrap re-exec: {e}");
-            return None;
-        }
+    let Some(self_exe) = reexec_program() else {
+        return None;
     };
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut cmd = std::process::Command::new("bwrap");
@@ -465,6 +461,48 @@ pub(crate) fn bwrap_reexec_command_ex(
     cmd.arg("--").arg(self_exe).args(args);
     Some(cmd)
 }
+
+/// The binary bwrap should exec.
+/// The on-disk path wins while it is still a file. An in-place upgrade unlinks
+/// that path (`current_exe` ends in ` (deleted)`); this process's own image is
+/// copied aside so the sandbox re-exec, and the commands it starts, still run.
+#[cfg(target_os = "linux")]
+fn reexec_program() -> Option<PathBuf> {
+    if let Ok(exe) = std::env::current_exe()
+        && exe.is_file()
+    {
+        return Some(exe);
+    }
+    let kept = paths::grok_home().join(format!(".grok-reexec-{}", std::process::id()));
+    match std::fs::copy("/proc/self/exe", &kept) {
+        Ok(_) => {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&kept, std::fs::Permissions::from_mode(0o700));
+            Some(kept)
+        }
+        Err(error) => {
+            eprintln!(
+                "error: could not keep the running Grok executable for the sandbox re-exec: {error}"
+            );
+            None
+        }
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn reexec_program() -> Option<PathBuf> {
+    std::env::current_exe().ok()
+}
+
+/// `on_disk` is `current_exe` when that path is still a file. `running` is the
+/// copy of this process's image, used after an upgrade replaced that path.
+fn choose_reexec_program(on_disk: Option<&Path>, running: Option<&Path>) -> Option<PathBuf> {
+    if let Some(path) = on_disk.filter(|path| path.is_file()) {
+        return Some(path.to_path_buf());
+    }
+    running.filter(|path| path.is_file()).map(Path::to_path_buf)
+}
+
 /// Choose file vs directory placeholder for a deny path (existing dirs need a dir bind).
 #[cfg(all(feature = "enforce", target_os = "linux"))]
 fn bwrap_blocked_source_for_path(path: &Path) -> Option<PathBuf> {
@@ -779,6 +817,28 @@ mod tests {
             "should return None when already inside bwrap"
         );
     }
+    #[test]
+    fn reexec_keeps_the_running_image_when_the_upgrade_replaced_it() {
+        let dir = std::env::temp_dir().join(format!("grok-reexec-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let gone = dir.join("grok (deleted)");
+        let running = dir.join("running-grok");
+        std::fs::write(&running, b"image").unwrap();
+        assert_eq!(
+            choose_reexec_program(Some(&gone), Some(&running)).as_deref(),
+            Some(running.as_path())
+        );
+        let live = dir.join("grok");
+        std::fs::write(&live, b"live").unwrap();
+        assert_eq!(
+            choose_reexec_program(Some(&live), Some(&running)).as_deref(),
+            Some(live.as_path())
+        );
+        assert!(choose_reexec_program(Some(&gone), None).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     #[serial(bwrap_env)]
     #[cfg(target_os = "linux")]

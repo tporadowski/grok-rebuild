@@ -47,6 +47,21 @@ fn a_stuck_process_scan_returns_before_the_deadline() {
 
 #[cfg(unix)]
 #[test]
+fn a_replaced_executable_still_matches_the_running_path() {
+    let dir = tempfile::tempdir().unwrap();
+    let bin = dir.path().join("grok-1.0.109-linux");
+    std::fs::write(&bin, b"new").unwrap();
+    let id = ExecutableId::from_path(&bin).unwrap();
+    let reported = PathBuf::from(format!("{} (deleted)", bin.display()));
+    assert!(
+        id.matches(&reported),
+        "a live command's deleted proc path must keep {}",
+        bin.display()
+    );
+}
+
+#[cfg(unix)]
+#[test]
 fn executable_is_in_use_matches_hardlink() {
     let exe = std::env::current_exe().expect("current_exe");
     let link = exe.with_file_name(format!(
