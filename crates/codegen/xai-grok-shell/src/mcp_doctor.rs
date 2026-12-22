@@ -427,6 +427,13 @@ fn tools_list_admission_check<'a>(
 
 fn format_mcp_error(label: &str, err: &mcp_servers::McpError) -> Check {
     use mcp_servers::McpError;
+    if err.is_auth_rejection() {
+        return Check::fail(
+            "sign-in required",
+            err.to_string(),
+            "sign in to this server and run grok mcp doctor again",
+        );
+    }
     match err {
         McpError::Timeout { timeout_secs, .. } => Check::fail(
             "server timed out",
@@ -1193,6 +1200,20 @@ mod tests {
                 .unwrap()
                 .contains("startup_timeout_sec")
         );
+    }
+
+    #[test]
+    fn sign_in_is_not_a_handshake_failure() {
+        let err = McpError::AuthRequired {
+            server: "linear".into(),
+        };
+        let check = format_mcp_error("handshake failed", &err);
+        assert_eq!(check.label, "sign-in required");
+        assert!(
+            check.detail.as_deref().is_some_and(|d| d.contains("linear")),
+            "{check:?}"
+        );
+        assert_ne!(check.label, "handshake failed");
     }
 
     #[test]
