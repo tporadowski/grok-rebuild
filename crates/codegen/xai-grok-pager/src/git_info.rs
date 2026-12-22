@@ -99,6 +99,21 @@ pub fn compute_cwd_git_info(cwd: &Path) -> Option<CwdGitInfo> {
     })
 }
 
+/// Compute this directory's branch now and keep it for the session list.
+/// The lazy refresh starts empty, so a new session would otherwise appear
+/// without a branch until that refresh lands.
+pub fn remember_cwd_git_info(cwd: &Path) -> Option<CwdGitInfo> {
+    let info = compute_cwd_git_info(cwd);
+    if let Ok(mut cache) = CWD_GIT_CACHE.lock() {
+        cwd_cache_insert(
+            &mut cache,
+            cwd.to_path_buf(),
+            (info.clone(), Instant::now()),
+        );
+    }
+    info
+}
+
 fn is_cwd_worktree(main_repo: Option<&str>, worktree_label: Option<&str>) -> bool {
     main_repo.is_some() || worktree_label.is_some_and(|s| !s.is_empty())
 }
@@ -433,6 +448,20 @@ mod tests {
     /// `cwd_git_info_lazy` returns `None` for a non-repo path and never panics when called without a tokio runtime (no refresh spawns).
     /// Uses a unique path so it doesn't race the shared cache with other tests.
     #[test]
+    fn a_new_session_directory_keeps_its_branch_for_the_list() {
+        let dir = std::env::temp_dir().join(format!("grok-branch-now-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        crate::test_util::init_git_repo_on_branch(&dir, "feature/list");
+        let info = remember_cwd_git_info(&dir).expect("repo");
+        assert_eq!(info.branch.as_deref(), Some("feature/list"));
+        assert_eq!(
+            cwd_git_info_lazy(&dir).and_then(|info| info.branch),
+            Some("feature/list".into()),
+            "the session list can read the branch before the background refresh"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     fn cwd_git_info_lazy_non_repo_is_none() {
         let p = Path::new("/nonexistent-xai-git-info-lazy-test-zzz");
         assert!(cwd_git_info_lazy(p).is_none());

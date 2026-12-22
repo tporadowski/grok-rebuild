@@ -1428,6 +1428,28 @@ pub(in crate::app::dispatch) fn note_broken_project_config(agent: &mut AgentView
     }
 }
 
+/// The session list reads `current_branch` and the cached git info. Fill both
+/// before the first paint so a new session names its branch immediately.
+fn show_git_branch_now(agent: &mut crate::app::agent_view::AgentView) {
+    let Some(info) = crate::git_info::remember_cwd_git_info(&agent.session.cwd) else {
+        return;
+    };
+    if agent
+        .current_branch
+        .as_deref()
+        .is_none_or(|branch| branch.is_empty())
+    {
+        agent.current_branch = info.branch.filter(|branch| !branch.is_empty());
+    }
+    agent.is_worktree = info.is_worktree || agent.session.is_worktree || agent.is_worktree;
+    if agent.main_repo.is_none() {
+        agent.main_repo = info.main_repo;
+    }
+    if agent.worktree_label.is_none() {
+        agent.worktree_label = info.worktree_label;
+    }
+}
+
 pub(in crate::app::dispatch) fn handle_session_created(
     app: &mut AppView,
     agent_id: AgentId,
@@ -1460,10 +1482,10 @@ pub(in crate::app::dispatch) fn handle_session_created(
         }
         note_broken_project_config(agent);
         agent.bind_session_id(session_id);
+        show_git_branch_now(agent);
         if let Some(m) = new_models {
             let created_via_new = agent.session.created_via_new;
-            agent.session.models =
-                install_new_session_models(&mut app.models, created_via_new, m);
+            agent.session.models = install_new_session_models(&mut app.models, created_via_new, m);
         }
         agent.apply_session_modes(modes);
         let deferred = apply_deferred_model_switch(agent, app.cli_effort_token.as_deref());
@@ -1591,11 +1613,10 @@ pub(in crate::app::dispatch) fn handle_worktree_session_created(
         agent.current_branch = None;
         agent.main_repo = None;
         agent.is_worktree = true;
-        crate::git_info::populate_from_cwd_async(session_cwd.clone());
+        show_git_branch_now(agent);
         if let Some(m) = new_models {
             let created_via_new = agent.session.created_via_new;
-            agent.session.models =
-                install_new_session_models(&mut app.models, created_via_new, m);
+            agent.session.models = install_new_session_models(&mut app.models, created_via_new, m);
         }
         agent.apply_session_modes(modes);
         agent.prompt.file_search.retarget(&session_cwd);
