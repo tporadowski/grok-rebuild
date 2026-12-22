@@ -17,7 +17,8 @@ enum RequiredRangeDecision {
 pub(crate) enum VersionPolicyError {
     #[error(
         "Cannot install Grok {target}: the minimum allowed version is {minimum}. \
-         Run `grok update` to install the latest allowed version."
+         Run `grok update` to install the latest allowed version.\n\
+         Your current Grok installation remains usable."
     )]
     TargetBelowFloor { target: String, minimum: String },
 }
@@ -132,10 +133,16 @@ mod tests {
         assert!(check_install_target(&pol(Some("0.2.100"), None, None, None), "0.2.50").is_ok());
         let hard = pol(None, None, Some("0.1.100"), None);
         assert!(check_install_target(&hard, "0.1.150").is_ok());
+        let refused = check_install_target(&hard, "0.1.50").unwrap_err();
         assert!(matches!(
-            check_install_target(&hard, "0.1.50").unwrap_err(),
+            refused,
             VersionPolicyError::TargetBelowFloor { .. }
         ));
+        let text = refused.to_string();
+        assert!(
+            text.contains(crate::version::CURRENT_INSTALL_REMAINS_USABLE),
+            "{text}"
+        );
         assert!(matches!(
             check_install_target(&hard, "garbage").unwrap_err(),
             VersionPolicyError::TargetBelowFloor { .. }

@@ -1,6 +1,22 @@
 use super::*;
 
 #[test]
+fn a_skipped_update_says_the_installed_grok_still_runs() {
+    let notice = skipped_update_notice("1.0.109", "1.0.108");
+    assert!(notice.contains("is not an allowed update"), "{notice}");
+    assert!(
+        notice.contains(crate::version::CURRENT_INSTALL_REMAINS_USABLE),
+        "{notice}"
+    );
+    let err = unavailable_update_error("1.0.108", "1.0.109");
+    let text = err.to_string();
+    assert!(
+        text.contains(crate::version::CURRENT_INSTALL_REMAINS_USABLE),
+        "{text}"
+    );
+}
+
+#[test]
 fn update_channel_error_names_no_config_file_or_experiment() {
     let message = unsupported_channel_message("nightly", "1.0.88", "1.0.89");
     assert!(message.contains("nightly"));

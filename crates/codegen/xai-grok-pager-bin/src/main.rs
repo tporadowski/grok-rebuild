@@ -2408,8 +2408,11 @@ async fn async_main(mut args: PagerArgs) -> Result<()> {
         UpdateUnderSandbox::SkipSandbox => {}
         UpdateUnderSandbox::RefuseConfined => {
             eprintln!(
-                "error: `grok update` cannot run while this process is sandboxed. \
-                 Run `grok update` outside the sandbox."
+                "{}",
+                xai_grok_update::explain_update_refusal(
+                    "error: `grok update` cannot run while this process is sandboxed. \
+                     Run `grok update` outside the sandbox."
+                )
             );
             std::process::exit(1);
         }
@@ -2422,7 +2425,10 @@ async fn async_main(mut args: PagerArgs) -> Result<()> {
         && should_check_for_updates(args.no_auto_update)
     {
         eprintln!(
-            "Grok is sandboxed and will not update itself. Run `grok update` outside the sandbox."
+            "{}",
+            xai_grok_update::explain_update_refusal(
+                "Grok is sandboxed and will not update itself. Run `grok update` outside the sandbox."
+            )
         );
     }
     if let Some(identity) = process_identity(args.command.as_ref(), is_interactive) {

@@ -18,6 +18,20 @@ pub(crate) const NPM_NOT_ON_PATH: &str = "npm was not found on your PATH. Grok C
 /// What `grok update` says when the npm registry rejects the credentials it was given.
 pub(crate) const NPM_CREDENTIALS_REJECTED: &str = "The npm registry rejected these credentials. Run `npm login`, or set `NPM_TOKEN` to a token that registry accepts, then run `grok update` again.";
 
+/// Appended to a message that refuses an update. The installed Grok keeps working.
+pub const CURRENT_INSTALL_REMAINS_USABLE: &str =
+    "Your current Grok installation remains usable.";
+
+/// A refusal to update, plus the sentence that the installed Grok still runs.
+pub fn explain_update_refusal(detail: impl std::fmt::Display) -> String {
+    let detail = detail.to_string();
+    if detail.contains(CURRENT_INSTALL_REMAINS_USABLE) {
+        detail
+    } else {
+        format!("{detail}\n{CURRENT_INSTALL_REMAINS_USABLE}")
+    }
+}
+
 /// Reinstall step for an npm signature or integrity failure.
 pub(crate) const NPM_SIGNATURE_REINSTALL: &str =
     "Please reinstall via npm:\n  npm i -g @xai-official/grok";
@@ -632,7 +646,16 @@ pub fn channel_label() -> &'static str {
 
 #[cfg(test)]
 mod tests {
-    use super::cached_stable_version;
+    use super::{cached_stable_version, explain_update_refusal, CURRENT_INSTALL_REMAINS_USABLE};
+
+    #[test]
+    fn an_update_refusal_says_the_installed_grok_still_runs() {
+        let text = explain_update_refusal("The latest release (1.0.109) is not an allowed update.");
+        assert!(text.contains("is not an allowed update"), "{text}");
+        assert!(text.contains(CURRENT_INSTALL_REMAINS_USABLE), "{text}");
+        assert_eq!(explain_update_refusal(&text), text);
+    }
+
 
     struct RestoreEnv {
         key: &'static str,

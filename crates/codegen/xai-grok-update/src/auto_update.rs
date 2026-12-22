@@ -446,17 +446,17 @@ fn unsupported_channel_message(channel: &str, current: &str, target: &str) -> St
 }
 
 fn skipped_update_notice(latest: &str, current: &str) -> String {
-    format!(
+    crate::version::explain_update_refusal(format!(
         "The latest release ({latest}) is not an allowed update; \
          keeping the current version ({current})."
-    )
+    ))
 }
 
 fn unavailable_update_error(latest: &str, target: &str) -> anyhow::Error {
-    anyhow::anyhow!(
+    anyhow::anyhow!(crate::version::explain_update_refusal(format!(
         "The required minimum version ({target}) is newer than the latest \
          available release ({latest}). Contact your administrator."
-    )
+    )))
 }
 
 async fn fetch_update_plan(
