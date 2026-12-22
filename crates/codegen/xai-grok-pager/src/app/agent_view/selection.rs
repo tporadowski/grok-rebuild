@@ -613,7 +613,8 @@ impl AgentView {
 
     /// One-way deferred-anchor conversion.
     /// A scrollback press with no selectable text under it arms [`AgentView::deferred_text_press`] alongside the normal block-drag latch.
-    /// A gesture that never enters text leaves the block drag to run unchanged.
+    /// A gesture that never enters a glyph leaves the block drag to run unchanged.
+    /// The pointer must be on a glyph. Entering the blank part of a later row does not convert, because snapping would copy the nearest letter.
     /// A press on the blank part of a row that already has text does not convert: that drag must not become a text selection.
     fn convert_deferred_text_press(&mut self, mouse: &MouseEvent) -> bool {
         let Some((press_col, press_row)) = self.deferred_text_press else {
@@ -627,9 +628,10 @@ impl AgentView {
         ) {
             return false;
         }
+        // Exact cell only. `hit_test_selectable_range` snaps padding to the edge letter, and equal anchor and head then copy that letter.
         let Some(hit) = self
             .last_scrollback_selection_model
-            .hit_test_selectable_range(mouse.column, mouse.row)
+            .hit_test_text_exact(mouse.column, mouse.row)
         else {
             return false;
         };
@@ -640,7 +642,7 @@ impl AgentView {
             col = mouse.column,
             row = mouse.row,
             hit = ?hit,
-            "deferred press entered text"
+            "deferred press entered a glyph"
         );
         self.deferred_text_press = None;
         self.pending_block_drag = None;
@@ -718,7 +720,8 @@ impl AgentView {
                 InputOutcome::Unchanged
             };
         }
-        // Anchor-less press: convert to a text drag the moment the pointer enters selectable text
+        // Anchor-less press: convert to a text drag the moment the pointer is on a glyph.
+        // Padding beside a line is not a glyph, so that pass does not copy the nearest letter.
         // A miss falls through to the block-drag branches unchanged
         if self.convert_deferred_text_press(mouse) {
             return InputOutcome::Changed;
@@ -3525,6 +3528,146 @@ mod tests {
             "anchored at the entry row/col"
         );
         assert_eq!(drag.anchor_content_width, Some(46));
+    }
+
+    /// "hello" paints at screen columns 4..9. Column 1 and column 20 are the padding beside that line.
+    /// Row 4 is chrome inside the block. Row 7 is a dead gap, so a press there arms only the deferred latch.
+    fn agent_with_line_tight_to_glyphs() -> AgentView {
+        let mut agent = make_agent();
+        agent.pane_areas.scrollback = Rect::new(0, 0, 80, 24);
+        agent.active_pane = AgentPane::Scrollback;
+        let mut model = ResolvedSelectionModel::default();
+        model.push_line(ResolvedSelectableLine {
+            entry_idx: 0,
+            range_id: 0,
+            block_line_idx: 0,
+            screen_y: 5,
+            screen_x: 4,
+            selectable_cols: 0..5,
+            text: "hello".to_string(),
+            painted_region: None,
+            joiner_to_previous: None,
+        });
+        model.visible_blocks.push(VisibleBlockGeometry {
+            entry_idx: 0,
+            area: Rect::new(0, 4, 40, 2),
+            content_area: Rect::new(0, 4, 40, 2),
+            selection_area: Rect::new(0, 4, 40, 2),
+            content_width: 40,
+            top_clipped: false,
+            bottom_clipped: false,
+            drag_startable: true,
+        });
+        agent.last_scrollback_selection_model = model;
+        agent
+    }
+
+    /// A gap press that only touches the padding beside one line must not copy that line's nearest letter.
+    /// The selectable span matches the glyphs, so a snap would land on "h" or "o" and the release would copy it.
+    #[test]
+    fn drag_beside_one_line_does_not_copy_its_nearest_letter() {
+        let _capture = TitleCopyCapture::arm();
+        let reg = ActionRegistry::defaults();
+
+        for (beside_col, letter) in [(1u16, "h"), (20u16, "o")] {
+            let mut agent = agent_with_line_tight_to_glyphs();
+            let _ = agent.handle_input(&Event::Mouse(mouse_down(6, 7)), &reg);
+            assert_eq!(agent.deferred_text_press, Some((6, 7)));
+            assert!(
+                agent.pending_block_drag.is_none(),
+                "gap is outside the block"
+            );
+
+            let _ = agent.handle_input(&Event::Mouse(mouse_drag(beside_col, 5)), &reg);
+            assert!(
+                agent.drag_selection.is_none(),
+                "padding beside the line is not a glyph, so the drag must not arm on {letter}"
+            );
+
+            let _ = agent.handle_input(&Event::Mouse(mouse_up(beside_col, 5)), &reg);
+            assert!(agent.drag_selection.is_none());
+            assert!(agent.persistent_text_selection.is_none());
+            let copied = crate::clipboard::take_captured_copy();
+            assert!(
+                copied.is_none(),
+                "a drag that starts and ends beside the line must not copy {letter}, got {copied:?}"
+            );
+        }
+    }
+
+    /// Missing the padding does not stick. The same gesture anchors at the glyph it actually enters.
+    #[test]
+    fn deferred_drag_onto_a_glyph_anchors_at_that_cell() {
+        let mut agent = agent_with_line_tight_to_glyphs();
+        let reg = ActionRegistry::defaults();
+
+        let _ = agent.handle_input(&Event::Mouse(mouse_down(6, 7)), &reg);
+        let _ = agent.handle_input(&Event::Mouse(mouse_drag(20, 5)), &reg);
+        assert!(
+            agent.drag_selection.is_none(),
+            "the pass over the padding must not snap to the last letter"
+        );
+
+        // screen_x 4 plus column 2 is the glyph "l".
+        let _ = agent.handle_input(&Event::Mouse(mouse_drag(6, 5)), &reg);
+        let drag = agent
+            .drag_selection
+            .expect("converted when the pointer reached a glyph");
+        assert_eq!(
+            drag.anchor,
+            RangeHit {
+                entry_idx: 0,
+                range_id: 0,
+                block_line_idx: 0,
+                col_within_range: 2,
+            },
+            "anchor is the glyph under the pointer, not the letter the padding would have snapped to"
+        );
+        assert_eq!(drag.head, drag.anchor);
+    }
+
+    /// Chrome has no glyphs. Moving from it into the padding must not start a text drag on the edge letter.
+    #[test]
+    fn chrome_press_drag_beside_a_line_does_not_snap_to_its_letter() {
+        let mut agent = agent_with_line_tight_to_glyphs();
+        let reg = ActionRegistry::defaults();
+
+        let _ = agent.handle_input(&Event::Mouse(mouse_down(6, 4)), &reg);
+        assert!(
+            agent.pending_block_drag.is_some(),
+            "chrome arms a block drag"
+        );
+        let _ = agent.handle_input(&Event::Mouse(mouse_drag(20, 5)), &reg);
+        assert!(
+            agent.drag_selection.is_none(),
+            "padding beside the line must not convert to a text drag"
+        );
+        assert!(
+            agent.deferred_text_press.is_some(),
+            "the latch stays until a glyph is entered"
+        );
+    }
+
+    /// A drag that starts on a glyph and ends in the padding still copies through the last letter.
+    #[test]
+    fn drag_from_a_glyph_past_the_line_copies_through_the_last_letter() {
+        let _capture = TitleCopyCapture::arm();
+        let mut agent = agent_with_line_tight_to_glyphs();
+        let reg = ActionRegistry::defaults();
+
+        let _ = agent.handle_input(&Event::Mouse(mouse_down(4, 5)), &reg);
+        assert!(
+            agent.pending_text_drag.is_some(),
+            "the press is on the first letter"
+        );
+        let _ = agent.handle_input(&Event::Mouse(mouse_drag(20, 5)), &reg);
+        let _ = agent.handle_input(&Event::Mouse(mouse_up(20, 5)), &reg);
+
+        assert_eq!(
+            crate::clipboard::take_captured_copy().as_deref(),
+            Some("hello"),
+            "a glyph drag that ends beside the line copies through the last letter"
+        );
     }
 
     /// Press then release with no motion is a plain click: no selection of any kind, and the click cascade still consumes the press.
