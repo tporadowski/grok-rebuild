@@ -3657,11 +3657,19 @@ fn set_session_mode_failed_clears_abandoned_intent() {
         .session_id
         .clone()
         .expect("session");
+    app.agents
+        .get_mut(&id)
+        .expect("agent")
+        .show_mode_switch_banner("Normal");
     let _ = dispatch(
         Action::TaskComplete(TaskResult::SetSessionModeFailed { session_id }),
         &mut app,
     );
     let agent = agent_ref(&app, id);
+    assert!(
+        agent.mode_switch_banner.is_none(),
+        "a failed switch drops the banner that claimed the new mode"
+    );
     assert!(agent.plan_mode_pending.is_none());
     assert!(
         agent.pending_post_turn_commit.is_none(),

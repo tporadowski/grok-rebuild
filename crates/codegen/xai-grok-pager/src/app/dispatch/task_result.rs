@@ -995,6 +995,8 @@ pub(super) fn dispatch_task_result(result: TaskResult, app: &mut AppView) -> Vec
                 agent.plan_mode_pending = None;
                 agent.session_mode_pending = None;
                 agent.pending_post_turn_commit = None;
+                // The cycle already painted "Switched to mode: …". That claim is stale once the switch fails.
+                agent.mode_switch_banner = None;
                 agent.show_toast(&notice);
                 agent
                     .scrollback
