@@ -140,14 +140,22 @@ fn write_denied_sentence(os_message: &str) -> String {
 /// User-facing `grok update` failure. A write denial replaces the raw io chain.
 /// A download failure, a missing npm, and any other activate error stay as `{:#}`.
 fn format_auto_update_failure(installer: &str, channel: &str, err: &anyhow::Error) -> String {
-    let detail = match write_denied_os_message(err) {
+    let mut detail = match write_denied_os_message(err) {
         Some(os_message) => write_denied_sentence(&os_message),
         None => format!("{err:#}"),
     };
-    format!(
-        "Auto-update failed: {detail}\n\n{}",
-        reinstall_hint(installer, channel)
-    )
+    if crate::version::npm_signature_failure(&detail) && !detail.contains("failed its signature check")
+    {
+        detail = format!(
+            "{}\n{detail}",
+            crate::version::signature_check_sentence(&get_installed_grok_version())
+        );
+    }
+    let body = format!("Auto-update failed: {detail}");
+    if detail.contains("Please reinstall") || detail.contains("Update with WinGet:") {
+        return body;
+    }
+    format!("{body}\n\n{}", reinstall_hint(installer, channel))
 }
 
 /// True when this process is an x86_64 build translated by Rosetta on an Apple Silicon host. `hw.optional.arm64` is 1 on
@@ -1975,6 +1983,13 @@ async fn download_verified_from_base(
     if let Err(fail) = smoke_result {
         let _ = tokio::fs::remove_file(&staged.delete_on_failure).await;
         // No prefix: run_install_script's wrap adds "Auto-update failed:".
+        let message = fail.to_string();
+        if crate::version::npm_signature_failure(&message) {
+            return Err(anyhow::anyhow!(
+                "{}\n{message}",
+                crate::version::signature_check_sentence(&version)
+            ));
+        }
         return Err(fail.into());
     }
     if let Some(live) = staged.promote_to.as_deref() {
@@ -2845,10 +2860,13 @@ fn install_npm(target: Option<&str>, channel: &str, npm_registry: Option<&str>) 
     let detail = stderr.trim();
 
     if !output.status.success() {
-        if crate::version::npm_credentials_rejected(detail) {
-            return Err(crate::version::explain_npm_failure(
+        if crate::version::npm_credentials_rejected(detail)
+            || crate::version::npm_signature_failure(detail)
+        {
+            return Err(crate::version::explain_npm_failure_for(
                 "npm install failed",
                 detail,
+                target,
             ));
         }
         if !detail.is_empty() {

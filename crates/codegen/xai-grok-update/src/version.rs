@@ -18,6 +18,15 @@ pub(crate) const NPM_NOT_ON_PATH: &str = "npm was not found on your PATH. Grok C
 /// What `grok update` says when the npm registry rejects the credentials it was given.
 pub(crate) const NPM_CREDENTIALS_REJECTED: &str = "The npm registry rejected these credentials. Run `npm login`, or set `NPM_TOKEN` to a token that registry accepts, then run `grok update` again.";
 
+/// Reinstall step for an npm signature or integrity failure.
+pub(crate) const NPM_SIGNATURE_REINSTALL: &str =
+    "Please reinstall via npm:\n  npm i -g @xai-official/grok";
+
+/// Names the Grok version whose update failed the signature check.
+pub(crate) fn signature_check_sentence(version: &str) -> String {
+    format!("Grok {version} failed its signature check.")
+}
+
 /// A missing `npm` binary is NotFound. Other spawn errors stay unchanged.
 pub(crate) fn explain_npm_spawn(err: std::io::Error) -> anyhow::Error {
     if err.kind() == std::io::ErrorKind::NotFound {
@@ -37,12 +46,37 @@ pub(crate) fn npm_credentials_rejected(text: &str) -> bool {
         || lower.contains("need auth")
 }
 
+/// True when npm, or a downloaded binary, reports a signature or integrity failure.
+pub(crate) fn npm_signature_failure(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    lower.contains("signature") || lower.contains("eintegrity") || lower.contains("esignature")
+}
+
 /// `prefix` is `npm view @latest failed` or `npm install failed`. The npm text stays in front.
-/// A rejected login adds the next step. Every other failure stays the npm text alone.
+/// A rejected login adds the next step. A signature failure names the Grok version and
+/// the reinstall step. `version` is the release being installed; otherwise the
+/// installed version is named. Every other failure stays the npm text alone.
 pub(crate) fn explain_npm_failure(prefix: &str, stderr: &str) -> anyhow::Error {
+    explain_npm_failure_for(prefix, stderr, None)
+}
+
+pub(crate) fn explain_npm_failure_for(
+    prefix: &str,
+    stderr: &str,
+    version: Option<&str>,
+) -> anyhow::Error {
     let detail = stderr.trim();
     if npm_credentials_rejected(detail) {
         anyhow::anyhow!("{prefix}: {detail}\n{NPM_CREDENTIALS_REJECTED}")
+    } else if npm_signature_failure(detail) {
+        let version = version
+            .filter(|version| !version.is_empty())
+            .map(str::to_owned)
+            .unwrap_or_else(get_installed_grok_version);
+        anyhow::anyhow!(
+            "{prefix}: {detail}\n{}\n{NPM_SIGNATURE_REINSTALL}",
+            signature_check_sentence(&version)
+        )
     } else {
         anyhow::anyhow!("{prefix}: {detail}")
     }

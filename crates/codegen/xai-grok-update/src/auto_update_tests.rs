@@ -1253,6 +1253,22 @@ fn test_reinstall_hint_unknown_falls_back_to_internal() {
 }
 
 #[test]
+fn signature_failure_names_the_downloaded_version_and_one_reinstall_step() {
+    let err = anyhow::anyhow!(
+        "{}\ndownloaded binary failed to run (could not start: code signature invalid).\nYour current version is unchanged.",
+        crate::version::signature_check_sentence("1.0.109")
+    );
+    let msg = format_auto_update_failure("internal", "stable", &err);
+    assert!(
+        msg.contains("Grok 1.0.109 failed its signature check."),
+        "{msg}"
+    );
+    assert_eq!(msg.matches("failed its signature check").count(), 1, "{msg}");
+    assert!(msg.contains("Please reinstall via:"), "{msg}");
+    assert!(msg.starts_with("Auto-update failed:"), "{msg}");
+}
+
+#[test]
 fn test_reinstall_hint_empty_falls_back_to_internal() {
     let hint = reinstall_hint("", "stable");
     assert_eq!(hint, reinstall_hint("internal", "stable"));

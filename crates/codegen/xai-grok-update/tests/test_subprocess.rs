@@ -432,6 +432,55 @@ async fn grok_update_names_the_next_step_when_npm_rejects_credentials() {
     );
 }
 
+/// A signature or integrity failure names the Grok version and the npm reinstall step.
+#[tokio::test]
+#[serial]
+async fn grok_update_names_the_version_when_the_signature_check_fails() {
+    let _ = test_home();
+    reset_home();
+    set_test_version("1.0.108");
+    unsafe { std::env::set_var("GROK_INSTALLER", "npm") };
+    let g = FakeBinGuard::install_npm();
+    g.set_exit_code(1);
+    g.set_stderr(
+        "npm error code EINTEGRITY\n\
+         npm error sha512-abc integrity checksum failed when using sha512: wanted sha512-AAA but got sha512-BBB.\n\
+         npm error A complete log of this run can be found in: /tmp/npm.log\n",
+    );
+
+    let view_err = fetch_npm_tag_for_test("latest", None).await.unwrap_err();
+    let view_msg = format!("{view_err:#}");
+    assert!(view_msg.contains("EINTEGRITY"), "{view_msg}");
+    assert!(
+        view_msg.contains("Grok 1.0.108 failed its signature check."),
+        "{view_msg}"
+    );
+    assert!(
+        view_msg.contains("Please reinstall via npm:\n  npm i -g @xai-official/grok"),
+        "{view_msg}"
+    );
+
+    g.set_stderr("npm error code ESIGNATURE\nnpm error signature verification failed\n");
+    let install_err = install_npm_for_test(Some("1.0.109"), "stable", None).unwrap_err();
+    let install_msg = format!("{install_err:#}");
+    assert!(
+        install_msg.contains("Grok 1.0.109 failed its signature check."),
+        "{install_msg}"
+    );
+    assert!(
+        install_msg.contains("signature verification failed"),
+        "{install_msg}"
+    );
+    assert!(
+        install_msg.contains("Please reinstall via npm"),
+        "{install_msg}"
+    );
+    assert!(
+        !install_msg.contains("Please reinstall via npm:\n  npm i -g @xai-official/grok\n\nPlease reinstall"),
+        "the reinstall step is not repeated: {install_msg}"
+    );
+}
+
 /// A corporate mirror's E403 is not a rejected login. The raw npm text stays, with no login step.
 #[tokio::test]
 #[serial]
