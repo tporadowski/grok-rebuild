@@ -44,6 +44,38 @@ pub(super) fn minimal_auth_hint(
     has_access: bool,
     is_zdr_blocked: bool,
 ) -> MinimalAuthHint {
+    minimal_auth_hint_with_failure(auth, trust, has_access, is_zdr_blocked, None)
+}
+
+/// The session-create failure recorded for the welcome banner, when that is why no session is open.
+pub(super) fn session_create_failure_message(
+    warnings: &[xai_grok_pager::startup::StartupWarning],
+) -> Option<&str> {
+    warnings.iter().find_map(|warning| {
+        let message = warning.message.as_str();
+        if message.starts_with("Session creation failed:")
+            || message.starts_with("Couldn't start the session:")
+            || message.starts_with("Cannot create worktree:")
+        {
+            Some(message)
+        } else {
+            None
+        }
+    })
+}
+
+pub(super) fn minimal_auth_hint_with_failure(
+    auth: &AuthState,
+    trust: &TrustState,
+    has_access: bool,
+    is_zdr_blocked: bool,
+    create_failure: Option<&str>,
+) -> MinimalAuthHint {
+    if let Some(message) = create_failure.map(str::trim).filter(|message| !message.is_empty())
+        && matches!(auth, AuthState::Done)
+    {
+        return MinimalAuthHint::Failed(message.to_string());
+    }
     match auth {
         AuthState::Authenticating {
             mode: xai_grok_pager::app::app_view::AuthMode::Pending,
@@ -536,6 +568,48 @@ mod tests {
             minimal_auth_hint(&AuthState::Pending { error: None }, &trust, true, false),
             MinimalAuthHint::Connecting
         ));
+    }
+
+    #[test]
+    fn a_failed_new_session_names_the_reason_instead_of_starting() {
+        let trust = TrustState::Done;
+        let reason = "Session creation failed: No space left on device";
+        match minimal_auth_hint_with_failure(&AuthState::Done, &trust, true, false, Some(reason))
+        {
+            MinimalAuthHint::Failed(message) => assert_eq!(message, reason),
+            _ => panic!("expected the create failure"),
+        }
+        assert!(matches!(
+            minimal_auth_hint_with_failure(&AuthState::Done, &trust, true, false, None),
+            MinimalAuthHint::Starting
+        ));
+        let warnings = [xai_grok_pager::startup::StartupWarning {
+            severity: xai_grok_pager::startup::WarningSeverity::Warning,
+            message: reason.to_string(),
+            action: None,
+        }];
+        assert_eq!(session_create_failure_message(&warnings), Some(reason));
+        assert_eq!(
+            session_create_failure_message(&[xai_grok_pager::startup::StartupWarning {
+                severity: xai_grok_pager::startup::WarningSeverity::Warning,
+                message: "tmux is not running".into(),
+                action: None,
+            }]),
+            None
+        );
+
+        let theme = Theme::current();
+        let area = Rect::new(0, 0, 80, 3);
+        let mut buf = Buffer::empty(area);
+        render_auth(
+            &mut buf,
+            area,
+            &theme,
+            &MinimalAuthHint::Failed(reason.to_string()),
+        );
+        let text = crate::buffer_text(&buf);
+        assert!(text.contains("No space left on device"), "{text:?}");
+        assert!(!text.contains("starting your session"), "{text:?}");
     }
 
     #[test]
