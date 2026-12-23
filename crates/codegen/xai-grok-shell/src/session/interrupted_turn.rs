@@ -88,6 +88,12 @@ impl InterruptedTurn {
     }
 }
 
+/// A live session that is still inside the turn keeps it running.
+/// An idle session, including a reconnect whose result never landed, closes that turn.
+pub(crate) fn close_lost_turn_on_load(live_session_busy: bool) -> bool {
+    !live_session_busy
+}
+
 /// `Some` when the newest turn in `session_dir` started but never ended and `summary` still names it.
 pub(crate) fn detect_interrupted_turn(
     session_dir: &Path,
@@ -144,4 +150,49 @@ fn open_turn_started_at(tail: &str) -> Option<Option<String>> {
         }
     }
     open
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_idle_reconnect_closes_a_lost_turn_and_a_live_turn_stays_running() {
+        assert!(close_lost_turn_on_load(false));
+        assert!(!close_lost_turn_on_load(true));
+    }
+
+    #[test]
+    fn an_open_turn_is_the_lost_result_and_a_closed_turn_is_not() {
+        let dir = tempfile::tempdir().unwrap();
+        let info = crate::session::info::Info {
+            id: agent_client_protocol::SessionId::new("s"),
+            cwd: dir.path().display().to_string(),
+        };
+        let mut summary = crate::session::persistence::Summary::new(
+            &info,
+            agent_client_protocol::ModelId::new("grok"),
+        )
+        .unwrap();
+        summary.request_id = Some("prompt-1".into());
+        summary.next_trace_turn = 2;
+        std::fs::write(
+            dir.path().join("events.jsonl"),
+            "{\"type\":\"turn_started\",\"ts\":\"2026-01-01T00:00:00Z\"}\n",
+        )
+        .unwrap();
+        let open = detect_interrupted_turn(dir.path(), &summary).expect("open turn");
+        assert_eq!(open.prompt_id, "prompt-1");
+        assert_eq!(open.trace_turn, 1);
+        assert_eq!(
+            open.started_at.as_deref(),
+            Some("2026-01-01T00:00:00Z")
+        );
+        std::fs::write(
+            dir.path().join("events.jsonl"),
+            "{\"type\":\"turn_started\",\"ts\":\"2026-01-01T00:00:00Z\"}\n{\"type\":\"turn_ended\"}\n",
+        )
+        .unwrap();
+        assert!(detect_interrupted_turn(dir.path(), &summary).is_none());
+    }
 }

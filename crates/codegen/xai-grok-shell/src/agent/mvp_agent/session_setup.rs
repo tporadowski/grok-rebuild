@@ -1196,17 +1196,23 @@ impl MvpAgent {
                 .emit_local_background_tasks
                 .store(false, std::sync::atomic::Ordering::Release);
         }
-        let interrupted_turn = if self.is_resident(&session_id) {
-            None
+        let live_session_busy = if let Some(handle) = self.resident_handle(&session_id) {
+            handle.is_busy().await
         } else {
-            self.record_interrupted_turn(
-                &session_id,
-                &summary,
-                updates_file_path.as_deref(),
-                &persistence,
-            )
-            .await
+            false
         };
+        let interrupted_turn =
+            if crate::session::interrupted_turn::close_lost_turn_on_load(live_session_busy) {
+                self.record_interrupted_turn(
+                    &session_id,
+                    &summary,
+                    updates_file_path.as_deref(),
+                    &persistence,
+                )
+                .await
+            } else {
+                None
+            };
         let (initial_total_tokens, unfinished_subagents) = self
             .replay_transcript_gate(
                 &session_id,
@@ -1337,6 +1343,16 @@ impl MvpAgent {
             }
             true
         } else {
+            if let Some(turn) = interrupted_turn.as_ref()
+                && let Some(handle) = self.resident_handle(&session_id)
+                && let Ok(mut current) = handle.current_prompt_id.lock()
+                && current.as_deref() == Some(turn.prompt_id.as_str())
+            {
+                *current = None;
+            }
+            if let Some(turn) = interrupted_turn {
+                self.finish_interrupted_turn(&session_id, turn).await;
+            }
             self.await_adopted_identity_stamp(&session_id).await?;
             tracing::info!(
                 session_id = %session_id.0,
