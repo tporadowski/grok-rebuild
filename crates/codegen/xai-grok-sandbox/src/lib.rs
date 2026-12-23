@@ -91,6 +91,7 @@ struct GlobalSandboxState {
     profile: String,
     logger: SandboxLogger,
     applied: bool,
+    restrict_network: bool,
     restrict_network_at_known_linux_launches: bool,
 }
 /// The per-spawn seccomp filter is self-contained: it needs neither Landlock nor bwrap, so it keys on the resolved `restrict_network` alone.
@@ -246,6 +247,25 @@ pub fn profile_name() -> Option<&'static str> {
         .filter(|s| s.applied)
         .map(|s| s.profile.as_str())
 }
+/// How the active profile holds a command's network access.
+/// `None` when the sandbox is not applied.
+pub fn command_network_hold() -> Option<&'static str> {
+    let state = SANDBOX.get().filter(|state| state.applied)?;
+    Some(command_network_hold_line(
+        &state.profile,
+        state.restrict_network,
+    ))
+}
+/// The sentence `/session-info` appends to the sandbox profile.
+pub fn command_network_hold_line(profile: &str, restrict_network: bool) -> &'static str {
+    if restrict_network {
+        "commands cannot open network connections"
+    } else if profile == "off" || profile == "none" {
+        "the sandbox is off, so commands use this process's network"
+    } else {
+        "commands can open network connections"
+    }
+}
 /// The violation is flushed to disk immediately. No-op if sandbox is not active.
 pub fn log_violation(target: &str, operation: &str) {
     if let Some(state) = SANDBOX.get() {
@@ -366,6 +386,7 @@ impl SandboxManager {
             profile: self.profile.to_string(),
             logger: self.logger,
             applied: self.applied,
+            restrict_network: self.net_restricted,
             restrict_network_at_known_linux_launches: restrict_network_at_known_linux_launches(
                 self.net_restricted,
             ),
@@ -1141,6 +1162,20 @@ mod tests {
         assert!(!super::sandbox_blocks_browser_open());
     }
     #[test]
+    fn command_network_hold_names_a_block_and_an_open_profile() {
+        assert_eq!(
+            command_network_hold_line("strict", true),
+            "commands cannot open network connections"
+        );
+        assert_eq!(
+            command_network_hold_line("workspace", false),
+            "commands can open network connections"
+        );
+        assert_eq!(
+            command_network_hold_line("off", false),
+            "the sandbox is off, so commands use this process's network"
+        );
+    }
     fn known_launch_guard_keys_on_config_not_apply_state() {
         assert_eq!(
             restrict_network_at_known_linux_launches(true),

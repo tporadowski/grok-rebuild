@@ -3053,6 +3053,22 @@ fn format_session_info(
 }
 
 #[test]
+fn format_session_info_names_how_the_sandbox_holds_network() {
+    let blocked = super::format_sandbox_session_info(
+        "strict",
+        Some(xai_grok_sandbox::command_network_hold_line("strict", true)),
+    );
+    assert_eq!(
+        blocked,
+        "strict (commands cannot open network connections)"
+    );
+    let open = super::format_sandbox_session_info(
+        "workspace",
+        Some(xai_grok_sandbox::command_network_hold_line("workspace", false)),
+    );
+    assert_eq!(open, "workspace (commands can open network connections)");
+}
+
 fn format_session_info_names_the_session_team() {
     let info = make_session_info("auto", None, 1000, 10000);
     let text = super::format_session_info(&info, None, false, false, false, Some("Acme Corp"));

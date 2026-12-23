@@ -5492,7 +5492,7 @@ fn session_info_fields(
         push("API Backend", b.to_string(), true);
     }
     if let Some(profile) = xai_grok_sandbox::profile_name() {
-        push("Sandbox", profile.to_string(), true);
+        push("Sandbox", sandbox_session_info_value(profile), true);
     }
     push("Turn", info.data.turn_index.to_string(), true);
     let ctx = &info.data.context;
@@ -5502,6 +5502,16 @@ fn session_info_fields(
         true,
     );
     fields
+}
+/// Profile name plus how that profile holds a command's network access.
+fn sandbox_session_info_value(profile: &str) -> String {
+    format_sandbox_session_info(profile, xai_grok_sandbox::command_network_hold())
+}
+fn format_sandbox_session_info(profile: &str, hold: Option<&str>) -> String {
+    match hold {
+        Some(hold) => format!("{profile} ({hold})"),
+        None => profile.to_string(),
+    }
 }
 /// The `/session-info` block as a plain string for minimal-mode scrollback.
 /// Built from [`session_info_fields`] (one `  Label: value` line each) with the auth prose spliced in after the shell version.
