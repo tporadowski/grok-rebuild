@@ -56,6 +56,10 @@ Never decompile the official `grok` binary and never paste recovered pseudocode 
 
 Append new entries as `D-019`, `D-020`, and so on. Do not renumber.
 
+### D-567 — Token and API-key sign-in have no team sandbox fetch
+
+`v112-x04`. A team that turns sandboxing off should leave Grok without that profile when the sign-in is a token file or an API key. `resolve_profile` (`crates/codegen/xai-grok-shell/src/agent/config.rs`) already lets a requirements `[sandbox] profile` of `off` win for every sign-in (`v110-x14`). Nothing reads a team sandbox setting from a token file or `XAI_API_KEY`, and there is no team-settings fetch to consult (`v112-x03`). The next pending row is `v112-x14`.
+
 ### D-566 — No profile allow list for git over SSH
 
 `v112-f02`. On Linux, git over SSH should reach hosts a sandbox profile's network allow list permits. A profile has `restrict_network` and no host list (`ProfileConfig` in `crates/codegen/xai-grok-sandbox/src/profiles.rs`). The command sandbox's allow rows are `NetHost` grants, and its kernel policy is loopback to the egress proxy or no network (`NetworkPolicy` in `crates/codegen/xai-grok-sandbox/src/command/policy.rs`). That proxy accepts `CONNECT` and then a TLS client hello (`crates/codegen/xai-grok-egress-proxy/src/connect.rs`). OpenSSH does not speak that, and child seccomp blocks a direct connect when the profile restricts network. There is no SSH path to open. The next pending row is `v112-x04`.
@@ -1018,7 +1022,7 @@ On 19 December 2026 alpha was 1.0.117 and stable was 1.0.116. The package was 1.
 
 1.0.95 adds 9 (9 pending, 0 deferred) 1.0.96 adds 1 (1 pending, 0 deferred) 1.0.97 adds 23 (23 pending, 0 deferred) 1.0.98 adds 9 (9 pending, 0 deferred) 1.0.99 adds 25 (18 pending, 7 deferred) 1.0.100 adds 10 (10 pending, 0 deferred) 1.0.101 adds 11 (11 pending, 0 deferred) 1.0.102 adds 18 (18 pending, 0 deferred) 1.0.103 adds 12 (12 pending, 0 deferred) 1.0.104 adds 12 (12 pending, 0 deferred) 1.0.105 adds 2 (2 pending, 0 deferred) 1.0.106 adds 15 (15 pending, 0 deferred) 1.0.107 adds 13 (11 pending, 2 deferred) 1.0.108 adds 29 (28 pending, 1 deferred) 1.0.109 adds 30 (23 pending, 7 deferred) 1.0.110 adds 29 (24 pending, 5 deferred) 1.0.111 adds 28 (17 pending, 11 deferred) 1.0.112 adds 35 (17 pending, 18 deferred) 1.0.113 adds 23 (23 pending, 0 deferred) 1.0.114 adds 6 (6 pending, 0 deferred) 1.0.115 adds 5 (4 pending, 1 deferred) 1.0.116 adds 6 (4 pending, 2 deferred) 1.0.117 adds 1 (0 pending, 1 deferred). Pending: 297. Already: 0. Skipped: 0. Deferred: 55.
 
-Deferred because the subsystem or protocol is not in this tree. Do not invent it. No Remote Control screen or device-to-device session protocol (`is_daemon_or_remote_control_row` is always false): `v99-x14`, `v108-b01`, `v109-x11`, `v109-x15`, `v109-x17`, `v110-x12`, `v110-x16`, `v110-x18`, `v111-f03`, `v111-x12`, `v111-x13`, `v112-f01`, `v112-x20`. No cloud-send client; `&` and `grok cloud send` are not commands here: `v99-x08`, `v99-x11`, `v99-x12`, `v99-p02`. No `/team`, `grok team`, or account-server team-switch API: `v109-f01`, `v109-f02`, `v109-f04`, `v109-f05`, `v110-f02`, `v111-x15`, `v111-x16`, `v112-f04`, `v112-x03`, `v112-x05`, `v112-x06`, `v112-x17`, `v112-x08`, `v112-x09`, `v112-x10`, `v112-x11`, `v112-x12`, `v112-x15`, `v112-x22`, `v112-x24`, `v112-x27`, `v112-x30`. No SuperGrok sign-in path, route choice, or account-unification card: `v107-x01`, `v107-x03`, `v111-f02`, `v111-f04`, `v111-x04`, `v112-x01`, `v112-x26`. No project dock: `v116-x01`, `v117-x01`. No Node.js background service: `v99-x06`, `v99-x10`, `v110-x23`, `v111-x18`, `v111-x20`, `v111-x21`. No session sidebar (the timeline rail is a different surface): `v115-f01`, `v116-f01`.
+Deferred because the subsystem or protocol is not in this tree. Do not invent it. No Remote Control screen or device-to-device session protocol (`is_daemon_or_remote_control_row` is always false): `v99-x14`, `v108-b01`, `v109-x11`, `v109-x15`, `v109-x17`, `v110-x12`, `v110-x16`, `v110-x18`, `v111-f03`, `v111-x12`, `v111-x13`, `v112-f01`, `v112-x20`. No cloud-send client; `&` and `grok cloud send` are not commands here: `v99-x08`, `v99-x11`, `v99-x12`, `v99-p02`. No `/team`, `grok team`, or account-server team-switch API: `v109-f01`, `v109-f02`, `v109-f04`, `v109-f05`, `v110-f02`, `v111-x15`, `v111-x16`, `v112-f04`, `v112-x03`, `v112-x04`, `v112-x05`, `v112-x06`, `v112-x17`, `v112-x08`, `v112-x09`, `v112-x10`, `v112-x11`, `v112-x12`, `v112-x15`, `v112-x22`, `v112-x24`, `v112-x27`, `v112-x30`. No SuperGrok sign-in path, route choice, or account-unification card: `v107-x01`, `v107-x03`, `v111-f02`, `v111-f04`, `v111-x04`, `v112-x01`, `v112-x26`. No project dock: `v116-x01`, `v117-x01`. No Node.js background service: `v99-x06`, `v99-x10`, `v110-x23`, `v111-x18`, `v111-x20`, `v111-x21`. No session sidebar (the timeline rail is a different surface): `v115-f01`, `v116-f01`.
 
 Wave is the subsystem the note names. Headless `stream-json` rows are W11. A pager symptom that names no earlier subsystem is W14. None of these notes remove a protected fork behavior.
 
@@ -2538,7 +2542,7 @@ Refresh these numbers at the end of a session.
 |---|---|---:|---:|---:|---:|---:|
 | W1 | Breaking changes | 0 | 0 | 6 | 0 | 2 |
 | W2 | CLI surface | 5 | 0 | 56 | 22 | 23 |
-| W3 | Permissions, sandbox, and config | 7 | 0 | 50 | 18 | 17 |
+| W3 | Permissions, sandbox, and config | 6 | 0 | 50 | 18 | 18 |
 | W6 | Memory | 0 | 0 | 6 | 1 | 0 |
 | W4 | Hooks | 2 | 0 | 32 | 10 | 4 |
 | W5 | Workflows and goals | 0 | 0 | 38 | 7 | 0 |
@@ -2554,9 +2558,9 @@ Refresh these numbers at the end of a session.
 | W15 | Performance | 3 | 0 | 27 | 7 | 5 |
 | W16 | Fork regression | 0 | 0 | 9 | 0 | 0 |
 
-Catalog rows: 1287. Pending: 50. Skipped: 10. Done: 937. Already: 160. Deferred: 130.
+Catalog rows: 1287. Pending: 49. Skipped: 10. Done: 937. Already: 160. Deferred: 131.
 
-**Next:** `v112-x04`.
+**Next:** `v112-x14`.
 
 ## Waves
 
@@ -2570,7 +2574,7 @@ Pending: 5. Done: 56 (`v111-x08`; `v109-x23`; `v109-x20`, D-508; `v109-x14`, D-5
 
 ### W3 — Permissions, sandbox, and config
 
-Pending: 7. Done: 50 (`v111-x17`, D-552; `v110-x19`, D-533; `v110-x15`, D-532; `v110-x04`, D-530; `v110-x01`, D-527; `v109-x13`, D-513; `v109-x09`, D-512; `v109-x07`, D-511; `v109-x06`; `v109-x03`, D-510; `v109-x01`; `v108-x25`, D-489; `v108-x22`, D-488; `v108-x03`, D-487; `v108-x02`, D-486; `v106-x04`; `v95-x04`; `v95-x03`; `v95-x02`; `v95-x01`; `v94-x06`; `v94-x05`; `v92-x01`; `v90-x17`; `v90-x16`; `v90-x09`; `v90-x06`; `v89-x10`; `v89-x02`; `v88-x12`, `v88-x19`, `v88-x30`, `v88-x35`, `v88-x55`, `v88-x56`). Already: 18 (`v111-x14`, D-551; `v111-x03`, D-550; `v110-x14`, D-531; `v110-x02`, D-528; `v99-x02`, D-389; `v94-f02`, D-357). Deferred: 17 (`v112-f02`, D-566; `v110-x25`, D-535; `v110-x21`, D-534; `v110-x03`, D-529; `v99-x10`; `v112-x03`; `v112-x08`; `v112-x12`; `v94-x01`, D-357; D-026, D-224, D-245). A bottom click on a question scrollbar, with the freeform row showing, stops on the last option. The click uses the same options-only total as the painted bar (`bottom_scrollbar_click_keeps_the_last_option_when_freeform_is_shown`). Look first: `xai-grok-permission-rules`, `xai-grok-workspace/src/permission`, and config types under `xai-grok-config` / `xai-grok-config-types`. Auto-review is the name this tree already uses for auto mode. Rejecting or cancelling a permission prompt leaves queued follow-ups in the queue for the next turn (`v84-x08`).
+Pending: 6. Done: 50 (`v111-x17`, D-552; `v110-x19`, D-533; `v110-x15`, D-532; `v110-x04`, D-530; `v110-x01`, D-527; `v109-x13`, D-513; `v109-x09`, D-512; `v109-x07`, D-511; `v109-x06`; `v109-x03`, D-510; `v109-x01`; `v108-x25`, D-489; `v108-x22`, D-488; `v108-x03`, D-487; `v108-x02`, D-486; `v106-x04`; `v95-x04`; `v95-x03`; `v95-x02`; `v95-x01`; `v94-x06`; `v94-x05`; `v92-x01`; `v90-x17`; `v90-x16`; `v90-x09`; `v90-x06`; `v89-x10`; `v89-x02`; `v88-x12`, `v88-x19`, `v88-x30`, `v88-x35`, `v88-x55`, `v88-x56`). Already: 18 (`v111-x14`, D-551; `v111-x03`, D-550; `v110-x14`, D-531; `v110-x02`, D-528; `v99-x02`, D-389; `v94-f02`, D-357). Deferred: 18 (`v112-x04`, D-567; `v112-f02`, D-566; `v110-x25`, D-535; `v110-x21`, D-534; `v110-x03`, D-529; `v99-x10`; `v112-x03`; `v112-x08`; `v112-x12`; `v94-x01`, D-357; D-026, D-224, D-245). A bottom click on a question scrollbar, with the freeform row showing, stops on the last option. The click uses the same options-only total as the painted bar (`bottom_scrollbar_click_keeps_the_last_option_when_freeform_is_shown`). Look first: `xai-grok-permission-rules`, `xai-grok-workspace/src/permission`, and config types under `xai-grok-config` / `xai-grok-config-types`. Auto-review is the name this tree already uses for auto mode. Rejecting or cancelling a permission prompt leaves queued follow-ups in the queue for the next turn (`v84-x08`).
 
 ### W6 — Memory
 
@@ -3449,7 +3453,7 @@ id | status | wave | kind | flag | covered | note
 - v111-x17 | done | W3 | Bug Fixes |  |  | **Sandbox notices** now correctly show folder names containing invisible characters.
 - v112-f02 | deferred | W3 | Features | no SSH allow path |  | **On Linux, git over SSH** can reach the hosts a sandbox profile's network allow list permits.
 - v112-x03 | deferred | W3 | Bug Fixes |  |  | **Session startup** works for teams that turned sandboxing off when a settings read is slow or fails.
-- v112-x04 | pending | W3 | Bug Fixes |  |  | **When a team turns sandboxing off**, Grok starts without that sandbox profile if you sign in with a token file or an API key.
+- v112-x04 | deferred | W3 | Bug Fixes | no team sandbox fetch |  | **When a team turns sandboxing off**, Grok starts without that sandbox profile if you sign in with a token file or an API key.
 - v112-x08 | deferred | W3 | Bug Fixes |  |  | **`grok team switch`** runs under the strict and minimal sandbox profiles.
 - v112-x12 | deferred | W3 | Bug Fixes |  |  | **`/team`** shows accurate guidance when a sandbox change requires restarting Grok.
 - v112-x14 | pending | W3 | Bug Fixes |  |  | **`/fork`** succeeds under the minimal sandbox profile when a custom TMPDIR cannot be read.
