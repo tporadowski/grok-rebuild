@@ -361,7 +361,18 @@ fn insert_match(
     max_matches: usize,
 ) -> Result<(), String> {
     let mut paths = vec![path.to_path_buf()];
-    if let Ok(canonical) = dunce::canonicalize(path)
+    let symlink = std::fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink());
+    if symlink {
+        let Ok(canonical) = dunce::canonicalize(path) else {
+            return Err(format!(
+                "deny pattern {globs:?} matches the symlink {}. It does not point at a file this process can open. Remove that pattern from sandbox.toml, or replace the symlink with the file you meant to deny.",
+                path.display()
+            ));
+        };
+        if canonical.as_path() != path {
+            paths.push(canonical);
+        }
+    } else if let Ok(canonical) = dunce::canonicalize(path)
         && canonical.as_path() != path
     {
         paths.push(canonical);
@@ -1053,6 +1064,35 @@ mod tests {
             assert!(
                 expand_deny_globs(&workspace, &["**/*.pem".to_string()], caps(64, 2, 200_000))
                     .is_ok()
+            );
+        }
+
+        #[test]
+        fn a_dangling_symlink_match_names_the_pattern_and_the_fix() {
+            let workspace = tmp_tree("symlink-dangling");
+            let _workspace_guard = TmpTree(workspace.clone());
+            std::os::unix::fs::symlink(
+                workspace.join("missing.pem"),
+                workspace.join("link.pem"),
+            )
+            .unwrap();
+            let error = expand_deny_globs(
+                &workspace,
+                &["**/*.pem".to_string()],
+                DENY_GLOB_CAPS,
+            )
+            .expect_err("a dangling symlink match is an error");
+            assert!(
+                error.contains("**/*.pem"),
+                "the pattern is named: {error}"
+            );
+            assert!(
+                error.contains("link.pem"),
+                "the symlink is named: {error}"
+            );
+            assert!(
+                error.contains("sandbox.toml"),
+                "the fix names the file: {error}"
             );
         }
 
