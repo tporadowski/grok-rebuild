@@ -290,11 +290,13 @@ pub(crate) fn resolve_deny_paths(workspace: &Path, deny: &[PathBuf]) -> Vec<Path
 
 /// Collapse `.` and `..`, then follow a symlink to the path bwrap can bind.
 /// A spelled `..` or a symlink is not a destination bubblewrap will mount over.
+#[cfg(all(feature = "enforce", unix))]
 fn normalize_deny_spelling(path: &Path) -> PathBuf {
     let lexical = lexical_deny_path(path);
     dunce::canonicalize(&lexical).unwrap_or(lexical)
 }
 
+#[cfg(all(feature = "enforce", unix))]
 fn lexical_deny_path(path: &Path) -> PathBuf {
     use std::path::Component;
     let mut out = PathBuf::new();
