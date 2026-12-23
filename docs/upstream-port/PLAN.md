@@ -56,6 +56,10 @@ Never decompile the official `grok` binary and never paste recovered pseudocode 
 
 Append new entries as `D-019`, `D-020`, and so on. Do not renumber.
 
+### D-555 — Opening the dashboard has no full-screen frame to remove
+
+`v111-x02`. Opening the dashboard should not flash a full-screen view first. `Action::OpenDashboard` is applied and then presented once (`crates/codegen/xai-grok-pager/src/app/event_loop.rs`). A screen clear is already avoided so the frame is not blank. The note does not name which full-screen view appears. There is no earlier full-screen paint on that action to skip. The next pending row is `v111-x06`.
+
 ### D-554 — A worktree removal refusal names the full path
 
 `v111-x07`. `refuse_unforced_removal` (`crates/codegen/xai-fast-worktree/src/api/rm_guard.rs`) now ends with `grok worktree rm -f` and the absolute path, single-quoted. Copying that command removes the worktree that was refused. The next pending row is `v111-x02`.
@@ -2495,7 +2499,7 @@ Refresh these numbers at the end of a session.
 | W4 | Hooks | 2 | 0 | 32 | 10 | 4 |
 | W5 | Workflows and goals | 0 | 0 | 38 | 7 | 0 |
 | W7 | Worktrees | 1 | 0 | 42 | 4 | 0 |
-| W8 | Sessions, resume, and dashboard | 2 | 0 | 100 | 17 | 7 |
+| W8 | Sessions, resume, and dashboard | 1 | 0 | 100 | 17 | 8 |
 | W9 | Prompt, mentions, and keyboard | 5 | 0 | 69 | 9 | 3 |
 | W10 | Transcript, density, and copy | 1 | 0 | 81 | 4 | 0 |
 | W11 | Headless mode and tools | 1 | 0 | 55 | 9 | 1 |
@@ -2506,9 +2510,9 @@ Refresh these numbers at the end of a session.
 | W15 | Performance | 4 | 0 | 26 | 7 | 5 |
 | W16 | Fork regression | 0 | 0 | 9 | 0 | 0 |
 
-Catalog rows: 1287. Pending: 62. Skipped: 10. Done: 932. Already: 158. Deferred: 125.
+Catalog rows: 1287. Pending: 61. Skipped: 10. Done: 932. Already: 158. Deferred: 126.
 
-**Next:** `v111-x02`.
+**Next:** `v111-x06`.
 
 ## Waves
 
@@ -2542,7 +2546,7 @@ Pending: 1. Done: 42 (`v111-x07`, D-554; `v110-x20`, D-537; `v108-x01`, D-493; `
 
 ### W8 — Sessions, resume, and dashboard
 
-Pending: 2. Done: 100 (`v110-x07`, D-538; `v109-x04`, D-514; `v108-x17`, D-495; `v108-x04`, D-494; `v107-x07`, D-471; `v105-x01`, D-456; `v104-x07`; `v102-x09`; `v101-x10`; `v99-f06`, D-391; `v95-x07`; `v95-x05`; `v91-x05`; `v91-f05`; `v91-f02`; `v90-x18`; `v90-x15`; `v90-x14`; `v90-x12`; `v90-x10`; `v90-x05`; `v90-f04`; `v90-f03`; `v89-f01`; `v88-x58`; `v88-x54`; `v88-x53`; `v88-x52`; `v88-x51`; `v88-x45`; `v88-x43`; `v88-x41`; `v88-x39`; `v88-x38`; `v88-x25`; `v88-x15`; `v88-x07`; `v88-x05`; `v88-x01`; `v88-f01`; `v87-x19`; `v87-x10`, D-308; `v86-x46`, D-273; `v86-x29`, D-271; `v86-x28`, D-270; `v86-x18`; `v86-x03`; `v86-x02`, D-268; `v51-f11`, D-096; `v51-f17`, D-097; `v51-x10`, D-098; `v51-x22`, D-099; `v51-x24`, D-100; `v51-x36`, D-101; `v51-x49`, D-102; `v51-x54`, D-103; `v51-x97`, D-104; `v51-x108`, D-105; `v59-f01`, D-106; `v60-x02`, D-107; `v61-f02`, D-108; `v61-x01`, D-109; `v62-x02`, D-110; `v64-f03`, D-111; `v65-f01`, D-112; `v66-x01`, D-113; `v69-f01`, D-115; `v69-f02`, D-116; `v73-f06`, D-118; `v74-x04`, D-119; `v74-x22`, D-120; `v74-x23`, D-121; `v75-x04`, D-122; `v77-x05`, D-123). Already: 17 (`v104-x03`, D-450; `v89-x04`, D-336; `v86-x45`, D-272; `v68-x02`, D-114; `v72-x04`, D-117; `v85-f02`, `v85-x08`, D-245). Deferred: 7 (`v115-f01`; `v116-f01`; `v92-x03`, D-346; `v89-x15`, D-332; `v87-x15`, D-309; `v86-x26`, D-269; `v81-x19`, D-228). Look first: `/resume`, dashboard, and session list in `xai-grok-pager` and `xai-grok-shell` session storage. Title matching grows across 1.0.59, 1.0.60, 1.0.61, 1.0.65, and 1.0.69. Implement the latest rule: exact id, then separator-insensitive title, then fuzzy words, other folders included, current folder first. The usage credit bar shortens so the percentage stays on the row, and a billing URL wraps instead of being cut off (`v80-x05`). Resume-picker errors already use a few sentence shapes, and the note does not name the wording to converge on (`v81-x19`, D-228). An empty session list says "No sessions in this directory", an empty directory listing says "No subfolders", and that line is clipped to the content width (`v81-x25`).
+Pending: 1. Done: 100 (`v110-x07`, D-538; `v109-x04`, D-514; `v108-x17`, D-495; `v108-x04`, D-494; `v107-x07`, D-471; `v105-x01`, D-456; `v104-x07`; `v102-x09`; `v101-x10`; `v99-f06`, D-391; `v95-x07`; `v95-x05`; `v91-x05`; `v91-f05`; `v91-f02`; `v90-x18`; `v90-x15`; `v90-x14`; `v90-x12`; `v90-x10`; `v90-x05`; `v90-f04`; `v90-f03`; `v89-f01`; `v88-x58`; `v88-x54`; `v88-x53`; `v88-x52`; `v88-x51`; `v88-x45`; `v88-x43`; `v88-x41`; `v88-x39`; `v88-x38`; `v88-x25`; `v88-x15`; `v88-x07`; `v88-x05`; `v88-x01`; `v88-f01`; `v87-x19`; `v87-x10`, D-308; `v86-x46`, D-273; `v86-x29`, D-271; `v86-x28`, D-270; `v86-x18`; `v86-x03`; `v86-x02`, D-268; `v51-f11`, D-096; `v51-f17`, D-097; `v51-x10`, D-098; `v51-x22`, D-099; `v51-x24`, D-100; `v51-x36`, D-101; `v51-x49`, D-102; `v51-x54`, D-103; `v51-x97`, D-104; `v51-x108`, D-105; `v59-f01`, D-106; `v60-x02`, D-107; `v61-f02`, D-108; `v61-x01`, D-109; `v62-x02`, D-110; `v64-f03`, D-111; `v65-f01`, D-112; `v66-x01`, D-113; `v69-f01`, D-115; `v69-f02`, D-116; `v73-f06`, D-118; `v74-x04`, D-119; `v74-x22`, D-120; `v74-x23`, D-121; `v75-x04`, D-122; `v77-x05`, D-123). Already: 17 (`v104-x03`, D-450; `v89-x04`, D-336; `v86-x45`, D-272; `v68-x02`, D-114; `v72-x04`, D-117; `v85-f02`, `v85-x08`, D-245). Deferred: 8 (`v111-x02`, D-555; `v115-f01`; `v116-f01`; `v92-x03`, D-346; `v89-x15`, D-332; `v87-x15`, D-309; `v86-x26`, D-269; `v81-x19`, D-228). Look first: `/resume`, dashboard, and session list in `xai-grok-pager` and `xai-grok-shell` session storage. Title matching grows across 1.0.59, 1.0.60, 1.0.61, 1.0.65, and 1.0.69. Implement the latest rule: exact id, then separator-insensitive title, then fuzzy words, other folders included, current folder first. The usage credit bar shortens so the percentage stays on the row, and a billing URL wraps instead of being cut off (`v80-x05`). Resume-picker errors already use a few sentence shapes, and the note does not name the wording to converge on (`v81-x19`, D-228). An empty session list says "No sessions in this directory", an empty directory listing says "No subfolders", and that line is clipped to the content width (`v81-x25`).
 
 ### W9 — Prompt, mentions, and keyboard
 
@@ -3813,7 +3817,7 @@ id | status | wave | kind | flag | covered | note
 - v108-x17 | done | W8 | Bug Fixes |  |  | **Resume and session list** work from folders whose path contains non-UTF-8 characters.
 - v109-x04 | done | W8 | Bug Fixes |  |  | **Bare slash commands** such as `/loop` show their usage message on the dashboard and welcome screen.
 - v110-x07 | done | W8 | Bug Fixes |  |  | In Grok Build 2.0, a new session shows its git branch in the session list right away.
-- v111-x02 | pending | W8 | Bug Fixes |  |  | **Opening the dashboard** no longer flashes a full-screen view first.
+- v111-x02 | deferred | W8 | Bug Fixes | no full-screen frame on open |  | **Opening the dashboard** no longer flashes a full-screen view first.
 - v111-x06 | pending | W8 | Bug Fixes |  |  | **In Grok Build 2.0**, session lists show the branch for a titled session created on that branch before its first turn.
 - v115-f01 | deferred | W8 | Features |  |  | **Sidebar** now shows more sessions by default on tall terminals to fill available space.
 - v116-f01 | deferred | W8 | Features |  |  | **"Open sidebar by default"** setting in `/settings` controls whether the sidebar opens on startup for wide terminals.
