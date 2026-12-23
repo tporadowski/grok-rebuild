@@ -310,4 +310,67 @@ mod tests {
             "finished stdout leaked into the export"
         );
     }
+
+    fn host_user(text: &str) -> String {
+        let chunk = acp::ContentChunk::new(acp::ContentBlock::Text(acp::TextContent::new(text)))
+            .meta(serde_json::json!({ "hostTurn": true }).as_object().cloned());
+        envelope(acp::SessionUpdate::UserMessageChunk(chunk))
+    }
+
+    fn user_at(text: &str, prompt_index: u64) -> String {
+        let chunk = acp::ContentChunk::new(acp::ContentBlock::Text(acp::TextContent::new(text)))
+            .meta(serde_json::json!({ "promptIndex": prompt_index }).as_object().cloned());
+        envelope(acp::SessionUpdate::UserMessageChunk(chunk))
+    }
+
+    /// A forked transcript still has the rewind marker. Export lists the built-in
+    /// commands that survived, in the order they were sent.
+    #[test]
+    fn export_after_rewind_keeps_builtin_commands_in_send_order() {
+        let home = tempfile::tempdir().expect("temp grok home");
+        let session_id = "sess-fork-rewind";
+        let dir = home
+            .path()
+            .join("sessions")
+            .join("cwd-bucket")
+            .join(session_id);
+        std::fs::create_dir_all(&dir).expect("session dir");
+        std::fs::write(dir.join("summary.json"), "{}").expect("summary");
+        let rewind = serde_json::json!({
+            "timestamp": 1,
+            "method": "_x.ai/session/update",
+            "params": {
+                "sessionId": "s",
+                "update": {
+                    "sessionUpdate": "rewind_marker",
+                    "target_prompt_index": 1,
+                    "created_at": "2026-01-01T00:00:00Z"
+                }
+            }
+        })
+        .to_string();
+        let lines = [
+            user_at("keep", 0),
+            host_user("/context"),
+            user_at("drop", 1),
+            host_user("/compact-before"),
+            rewind,
+            host_user("/session-info"),
+            host_user("/compact"),
+        ];
+        std::fs::write(dir.join("updates.jsonl"), lines.join("\n")).expect("updates");
+
+        let loaded = load_export(session_id, home.path()).expect("export");
+        let commands: Vec<&str> = loaded
+            .markdown
+            .lines()
+            .filter(|line| line.starts_with('/'))
+            .collect();
+        assert_eq!(
+            commands,
+            vec!["/context", "/session-info", "/compact"],
+            "export order:\n{}",
+            loaded.markdown
+        );
+    }
 }

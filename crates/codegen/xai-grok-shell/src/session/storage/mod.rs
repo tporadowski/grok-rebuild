@@ -3384,6 +3384,51 @@ mod tests {
         assert!(kept_lines.iter().all(|line| !line.contains("\"drop\"")));
     }
 
+    /// A rewind keeps built-in commands in the order they were sent, and drops
+    /// the ones that sat in the discarded branch.
+    #[test]
+    fn rewind_keeps_builtin_commands_in_send_order() {
+        let updates = vec![
+            user_chunk("keep", Some(0)),
+            agent_chunk("a0"),
+            host_turn_user_chunk("/context"),
+            host_turn_agent_chunk("context ready"),
+            user_chunk("drop", Some(1)),
+            host_turn_user_chunk("/compact-before"),
+            SessionUpdate::Xai(Box::new(
+                crate::extensions::notification::SessionNotification {
+                    session_id: acp::SessionId::new("s"),
+                    update: crate::extensions::notification::SessionUpdate::RewindMarker {
+                        target_prompt_index: 1,
+                        created_at: "2026-01-01T00:00:00Z".to_string(),
+                    },
+                    meta: None,
+                },
+            )),
+            host_turn_user_chunk("/session-info"),
+            host_turn_agent_chunk("session ready"),
+            host_turn_user_chunk("/compact"),
+            host_turn_agent_chunk("compact ready"),
+        ];
+        let kept = filter_rewind_updates(updates);
+        let texts: Vec<&str> = kept.iter().filter_map(user_chunk_text).collect();
+        assert_eq!(
+            texts,
+            vec!["keep", "/context", "/session-info", "/compact"]
+        );
+    }
+
+    fn host_turn_agent_chunk(text: &str) -> SessionUpdate {
+        let chunk = acp::ContentChunk::new(acp::ContentBlock::Text(acp::TextContent::new(
+            text.to_string(),
+        )))
+        .meta(serde_json::json!({ "hostTurn": true }).as_object().cloned());
+        SessionUpdate::Acp(Box::new(acp::SessionNotification::new(
+            acp::SessionId::new("s"),
+            acp::SessionUpdate::AgentMessageChunk(chunk),
+        )))
+    }
+
     #[test]
     fn updates_truncate_ignores_unmarked_phantoms_when_markers_present() {
         let updates = vec![
