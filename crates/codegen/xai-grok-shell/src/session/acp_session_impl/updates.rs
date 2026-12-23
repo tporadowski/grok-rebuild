@@ -655,8 +655,6 @@ impl SessionActor {
             XaiSessionUpdate::SubagentSpawned {
                 subagent_id,
                 attempt_id,
-                subagent_type,
-                description,
                 resumed_from,
                 model,
                 ..
@@ -723,26 +721,7 @@ impl SessionActor {
                         finished_marginal,
                     );
                 }
-                let envelope = self.fire_hook(
-                    xai_grok_hooks::event::HookEventName::SubagentStart,
-                    None,
-                    xai_grok_hooks::event::HookPayload::SubagentStart {
-                        subagent_id: subagent_id.clone(),
-                        subagent_type: subagent_type.clone(),
-                        description: Some(description.clone()),
-                    },
-                );
-                let hook_registry_snapshot = self.hook_registry.borrow().clone();
-                if let Some(registry) = hook_registry_snapshot {
-                    let ctx = self.hook_run_ctx();
-                    let _ = xai_grok_hooks::dispatcher::dispatch_non_blocking(
-                        &registry,
-                        xai_grok_hooks::event::HookEventName::SubagentStart,
-                        &envelope,
-                        &ctx,
-                    )
-                    .await;
-                }
+                // SubagentStart runs while the child is spawned, before its first request.
             }
             XaiSessionUpdate::SubagentFinished {
                 subagent_id,

@@ -56,6 +56,10 @@ Never decompile the official `grok` binary and never paste recovered pseudocode 
 
 Append new entries as `D-019`, `D-020`, and so on. Do not renumber.
 
+### D-588 — SubagentStart context is in the child before its first request
+
+`v113-f02`. `SubagentStart` used to run after the parent saw the spawn, and the result was dropped. It now runs from the parent's hook registry while the child is built (`subagent_start_context`). Context from a hook that exits 0 is a system reminder ahead of the child's first request. A deny, a failure, and a non-zero exit add no context and do not stop the spawn. The next pending row is `v113-x02`.
+
 ### D-587 — Session info names the profile's network hold
 
 `v113-x07`. `/session-info` already names the applied sandbox profile. It now also says whether that profile lets a command open network connections (`command_network_hold` in `crates/codegen/xai-grok-sandbox/src/lib.rs`). A blocking profile says commands cannot open them. An open profile says they can. `off` says commands use this process's network. The modal and the minimal scrollback both use `session_info_fields`. The next pending row is `v113-f02`.
@@ -2624,7 +2628,7 @@ Refresh these numbers at the end of a session.
 | W2 | CLI surface | 1 | 0 | 60 | 22 | 23 |
 | W3 | Permissions, sandbox, and config | 0 | 0 | 54 | 18 | 20 |
 | W6 | Memory | 0 | 0 | 6 | 1 | 0 |
-| W4 | Hooks | 1 | 0 | 33 | 10 | 4 |
+| W4 | Hooks | 0 | 0 | 34 | 10 | 4 |
 | W5 | Workflows and goals | 0 | 0 | 38 | 7 | 0 |
 | W7 | Worktrees | 1 | 0 | 42 | 4 | 0 |
 | W8 | Sessions, resume, and dashboard | 0 | 0 | 101 | 17 | 8 |
@@ -2638,9 +2642,9 @@ Refresh these numbers at the end of a session.
 | W15 | Performance | 2 | 0 | 27 | 8 | 5 |
 | W16 | Fork regression | 0 | 0 | 9 | 0 | 0 |
 
-Catalog rows: 1287. Pending: 31. Skipped: 10. Done: 947. Already: 163. Deferred: 136.
+Catalog rows: 1287. Pending: 30. Skipped: 10. Done: 948. Already: 163. Deferred: 136.
 
-**Next:** `v113-f02`.
+**Next:** `v113-x02`.
 
 ## Waves
 
@@ -2662,7 +2666,7 @@ Pending: 0. Done: 6. Already: 1 (`v73-x12`, D-056). Look first: Do this after W1
 
 ### W4 — Hooks
 
-Pending: 1. Done: 33 (`v112-f03`, D-572; `v110-x06`, D-536; `v108-x24`, D-491; `v108-x23`, D-490; `v100-x09`, D-407; `v92-x04`; `v91-x02`; `v89-f03`; `v88-x21`). Already: 10. Deferred: 4 (`v111-x22`, D-553; `v51-x37`, `v52-x17`, D-041; `v82-x02`, D-232). Look first: Search `xai-grok-hooks` and the shell hook loader. `fail_closed` already exists for managed requirements; hook JSON `failClosed` is a different flag until you find it in the hook schema. Nothing names Grok's own Node settings, and a batch start still shares its outcome identity on purpose (`v82-x02`, D-232).
+Pending: 0. Done: 34 (`v113-f02`, D-588; `v112-f03`, D-572; `v110-x06`, D-536; `v108-x24`, D-491; `v108-x23`, D-490; `v100-x09`, D-407; `v92-x04`; `v91-x02`; `v89-f03`; `v88-x21`). Already: 10. Deferred: 4 (`v111-x22`, D-553; `v51-x37`, `v52-x17`, D-041; `v82-x02`, D-232). Look first: Search `xai-grok-hooks` and the shell hook loader. `fail_closed` already exists for managed requirements; hook JSON `failClosed` is a different flag until you find it in the hook schema. Nothing names Grok's own Node settings, and a batch start still shares its outcome identity on purpose (`v82-x02`, D-232).
 
 ### W5 — Workflows and goals
 
@@ -2817,7 +2821,7 @@ id | status | wave | kind | flag | covered | note
 - v110-x06 | done | W4 | Bug Fixes |  |  | In Grok Build 2.0, user and plugin hooks run in a session you start in another folder, such as with `grok -w`.
 - v111-x22 | deferred | W4 | Bug Fixes | no hook proxy endpoint |  | **Hooks under network profiles** now correctly use sandbox proxy settings instead of their own.
 - v112-f03 | done | W4 | Features |  |  | **Hook load errors** are shown when starting a session or reloading hooks.
-- v113-f02 | pending | W4 | Features |  |  | **SubagentStart hooks** can add context to a subagent before its first request, and a non-zero exit never blocks the subagent.
+- v113-f02 | done | W4 | Features |  |  | **SubagentStart hooks** can add context to a subagent before its first request, and a non-zero exit never blocks the subagent.
 - v47-x02 | done | W5 | Bug Fixes |  |  | **Clicking the Goal chip** now opens the goal panel even when workflow runs are present.
 - v50-x28 | done | W5 | Bug Fixes |  |  | A workflow file that fails to parse now reports the exact file and parse error instead of 'unknown workflow'.
 - v51-f02 | done | W5 | Features |  |  | Headless `grok -p` now waits for background goals to finish and reports their outcome.

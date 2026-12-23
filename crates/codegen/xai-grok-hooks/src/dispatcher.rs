@@ -1210,6 +1210,60 @@ async fn run_notification_chains(
     results
 }
 
+/// Text a `SubagentStart` hook asked to add. A deny, a failure, and a non-zero exit add nothing and do not stop the subagent.
+pub(crate) fn subagent_start_note(result: &crate::runner::HookRunnerResult) -> Option<String> {
+    match result {
+        crate::runner::HookRunnerResult::Allow {
+            additional_context, ..
+        }
+        | crate::runner::HookRunnerResult::Ask {
+            additional_context, ..
+        } => additional_context
+            .as_ref()
+            .map(|text| text.trim().to_string())
+            .filter(|text| !text.is_empty()),
+        crate::runner::HookRunnerResult::Deny { .. }
+        | crate::runner::HookRunnerResult::Failed(_)
+        | crate::runner::HookRunnerResult::Defer
+        | crate::runner::HookRunnerResult::Block { .. }
+        | crate::runner::HookRunnerResult::Stop(_)
+        | crate::runner::HookRunnerResult::PostToolUse { .. }
+        | crate::runner::HookRunnerResult::Success => None,
+    }
+}
+
+/// Run `SubagentStart` hooks and collect context for the child. A non-zero exit is a failed hook, not a block.
+pub async fn subagent_start_context(
+    registry: &HookRegistry,
+    envelope: &HookEventEnvelope,
+    ctx: &RunContext<'_>,
+) -> Vec<String> {
+    let hooks = registry.hooks_for_canonical(HookEventName::SubagentStart);
+    if hooks.is_empty() {
+        return Vec::new();
+    }
+    let match_value = envelope.payload.match_value().map(str::to_string);
+    let mut notes = Vec::new();
+    let mut results = Vec::new();
+    let mut ran = std::collections::HashSet::new();
+    for spec in hooks {
+        if !eligible_or_record_skip(
+            spec,
+            match_value.as_deref(),
+            &mut results,
+            ctx.disabled(),
+            &mut ran,
+        ) {
+            continue;
+        }
+        let (result, _, _, _) = runner::run_hook(spec, envelope, ctx, GateKind::Observe).await;
+        if let Some(note) = subagent_start_note(&result) {
+            notes.push(note);
+        }
+    }
+    notes
+}
+
 pub async fn dispatch_non_blocking(
     registry: &HookRegistry,
     event: HookEventName,
@@ -1299,6 +1353,26 @@ mod tests {
     use crate::matcher::HookMatcher;
     use std::collections::HashMap;
     use std::path::PathBuf;
+
+    #[test]
+    fn subagent_start_keeps_context_and_a_failure_adds_none() {
+        let note = subagent_start_note(&crate::runner::HookRunnerResult::Allow {
+            updated_input: None,
+            additional_context: Some("  look at the tests  ".into()),
+        });
+        assert_eq!(note.as_deref(), Some("look at the tests"));
+        assert!(
+            subagent_start_note(&crate::runner::HookRunnerResult::Failed("exit 1".into()))
+                .is_none()
+        );
+        assert!(
+            subagent_start_note(&crate::runner::HookRunnerResult::Deny {
+                reason: "no".into(),
+                hook_name: "h".into(),
+            })
+            .is_none()
+        );
+    }
 
     fn pre_tool_use_envelope(tool_name: &str) -> HookEventEnvelope {
         HookEventEnvelope {

@@ -345,6 +345,48 @@ pub(super) fn admit_explicit_tool_model(
         }
     }
 }
+async fn subagent_start_notes(
+    ctx: &SubagentSpawnContext,
+    subagent_id: &str,
+    subagent_type: &str,
+    description: &str,
+    child_session_id: &str,
+) -> Vec<String> {
+    let Some(registry) = ctx.hook_registry.as_ref() else {
+        return Vec::new();
+    };
+    let workspace = ctx.parent_cwd.to_string_lossy().into_owned();
+    let envelope = xai_grok_hooks::event::HookEventEnvelope {
+        hook_event_name: xai_grok_hooks::event::HookEventName::SubagentStart,
+        session_id: child_session_id.to_string(),
+        cwd: workspace.clone(),
+        workspace_root: workspace.clone(),
+        timestamp: chrono::Utc::now().to_rfc3339(),
+        transcript_path: None,
+        client_identifier: None,
+        prompt_id: None,
+        permission_mode: None,
+        payload: xai_grok_hooks::event::HookPayload::SubagentStart {
+            subagent_id: subagent_id.to_string(),
+            subagent_type: subagent_type.to_string(),
+            description: Some(description.to_string()),
+        },
+    };
+    let disabled = std::sync::Arc::new(
+        xai_grok_workspace::permission::resolution::disabled_hooks_snapshot(
+            xai_grok_workspace::permission::resolution::managed_settings(),
+            xai_grok_config::user_grok_home().as_deref(),
+        ),
+    );
+    let run_ctx = xai_grok_hooks::runner::RunContext {
+        session_id: child_session_id,
+        workspace_root: &workspace,
+        process_scope: ctx.process_scope.clone(),
+        disabled,
+    };
+    xai_grok_hooks::dispatcher::subagent_start_context(registry, &envelope, &run_ctx).await
+}
+
 #[tracing::instrument(
     name = "subagent.handle_request",
     skip_all,
@@ -1248,7 +1290,8 @@ pub(crate) async fn run_shell_child(
     let parent_traceparent = xai_grok_otel::current_traceparent();
     let tracker_child_cwd = child_session_info.cwd.clone();
     let tracker_model_id = effective_model_id.0.to_string();
-    let initial_child_tokens = xai_chat_state::estimate_conversation_tokens(&forked_conversation);
+    let mut initial_child_tokens =
+        xai_chat_state::estimate_conversation_tokens(&forked_conversation);
     let model_entry = crate::agent::config::find_model_by_id(
         &ctx.available_models,
         effective_model_id.0.as_ref(),
@@ -1489,6 +1532,26 @@ pub(crate) async fn run_shell_child(
     let spawn_phase_parent = session_bootstrap_span.span().clone();
     let bootstrap_started_at = std::time::Instant::now();
     let pins = ctx.compaction_pins_for_child(&definition.user_message_template);
+    let hook_notes = subagent_start_notes(
+        &ctx,
+        &request.id,
+        &request.subagent_type,
+        &request.description,
+        &child_session_id.0,
+    )
+    .await;
+    if !hook_notes.is_empty() {
+        let reminder = xai_grok_sampling_types::conversation::ConversationItem::system_reminder(
+            format!(
+                "<system-reminder>\n{}\n</system-reminder>",
+                hook_notes.join("\n\n")
+            ),
+        );
+        let insert_at = inherited_prefix_len.min(forked_conversation.len());
+        forked_conversation.insert(insert_at, reminder);
+        inherited_prefix_len += 1;
+        initial_child_tokens = xai_chat_state::estimate_conversation_tokens(&forked_conversation);
+    }
     let spawn_result = session::spawn_session_on_thread(
         child_session_info,
         gateway.clone(),
