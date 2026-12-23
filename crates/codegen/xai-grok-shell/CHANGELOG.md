@@ -1,5 +1,45 @@
 # Changelog
 
+# 1.0.111 — 2026-12-10
+
+## Features
+
+- **The shortcuts footer** collapses to a clickable `Shortcuts Ctrl+.` hint by default in Grok Build 2.0.
+- **Grok remembers** your SuperGrok route choice and skips the account unification card on later launches.
+- **`/rc` and `/remote-control`** open the same Remote Control dialog as `/remote`.
+- Users on the saved SuperGrok route now see a launch note explaining the /unify command and how to switch plans.
+
+## Bug Fixes
+
+- **Clicking the open dock tab** folds it and returns focus to the chat.
+- **Opening the dashboard** no longer flashes a full-screen view first.
+- **Starting a session** in a folder the sandbox profile cannot write shows a notice that names that folder.
+- **Logging out now clears** SuperGrok sign-in state so the next launch starts on the default route.
+- **In Grok Build 2.0**, a forked session keeps built-in slash commands in the right order in history and exports after a rewind.
+- **In Grok Build 2.0**, session lists show the branch for a titled session created on that branch before its first turn.
+- **Worktree removal refusal** now prints the full path so the suggested recovery command succeeds.
+- **Startup errors** when another process holds Grok now name the file to stop.
+- **Long session-creation error messages** are now shown in full instead of being cut off.
+- **Error messages** about folders now show the correct folder name.
+- **In Grok Build 2.0**, built-in commands typed before the first prompt in a loaded session now appear in history and exports.
+- **Remote Control** calls to a chat whose tab was just closed are no longer refused after that chat restarts.
+- **Goal turns** started in a Remote Control chat now wait for the phone instead of being answered by the window.
+- **Fixed handling of unreadable Claude settings files** so users now see warnings when permission rules cannot be loaded.
+- **`grok whoami` and `grok team list`** now show the actual team in use when the picked team is inactive.
+- **Team switch** now fails cleanly when the account server does not return the expected links.
+- **Sandbox notices** now correctly show folder names containing invisible characters.
+- **Sessions** now fail promptly with an error instead of hanging when the background service is unresponsive.
+- **In Grok Build 2.0**, compaction rows now appear in history for turns that are too large to display fully.
+- **Fixed spurious "another program" errors** when the background service exits immediately after starting.
+- **Fixed misleading "another program" startup errors** when the background service crashes immediately after becoming ready.
+- **Hooks under network profiles** now correctly use sandbox proxy settings instead of their own.
+- **A command** with a very deep or very large brace expansion no longer stalls Grok.
+
+## Performance
+
+- **Sandbox startup** with many denied paths is now faster on Linux.
+
+
 # 1.0.110 — 2026-12-10
 
 ## Features
