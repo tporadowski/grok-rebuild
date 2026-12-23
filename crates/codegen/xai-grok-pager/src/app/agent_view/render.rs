@@ -3519,6 +3519,9 @@ impl AgentView {
         }
         if self.active_modal.is_some() {
             self.draw_active_modal(area, buf, theme, compact, open_sessions);
+            if let Some(hint) = pending_hint {
+                self.paint_quit_confirmation_in_modal(buf, hint);
+            }
             self.pane_areas = layout.pane_areas();
             return (None, crate::terminal::overlay::clear().map(Into::into));
         }

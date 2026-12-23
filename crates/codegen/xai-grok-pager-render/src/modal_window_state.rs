@@ -27,6 +27,8 @@ pub struct ModalWindowState {
     pub tabs_focused: bool,
 
     // -- Footer shortcuts --
+    /// Footer shortcut area from the last render. The quit confirmation replaces those shortcuts.
+    pub footer_area: Option<Rect>,
     /// Hit-test areas for clickable footer shortcuts.
     pub shortcut_hits: Vec<ShortcutHitArea>,
     /// Which footer shortcut (by index) is currently hovered.
@@ -43,6 +45,7 @@ impl ModalWindowState {
             active_tab: 0,
             tab_count: 0,
             tab_rects: Vec::new(),
+            footer_area: None,
             shortcut_hits: Vec::new(),
             hovered_shortcut: None,
             tabs_focused: false,

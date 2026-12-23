@@ -277,6 +277,7 @@ pub fn render_modal_window(
         // Clear stale hit-test rects so mouse handlers don't act on positions from a previous (larger) render
         state.popup_area = None;
         state.close_button_rect = None;
+        state.footer_area = None;
         state.shortcut_hits.clear();
         state.tab_rects.clear();
         paint_too_small_esc_hint(buf, area, theme);
@@ -410,6 +411,7 @@ pub fn render_modal_window(
         height: footer_height,
     };
 
+    state.footer_area = Some(footer_area);
     state.shortcut_hits = render_modal_shortcuts(
         buf,
         footer_area,

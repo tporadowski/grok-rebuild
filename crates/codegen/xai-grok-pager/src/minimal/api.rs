@@ -633,6 +633,11 @@ pub fn draw_active_modal(
     v.draw_active_modal(area, buf, theme, compact, open);
 }
 
+/// Blank the open centered modal's footer and return the row for a quit confirmation.
+pub fn blank_modal_confirmation_row(v: &mut AgentView, buf: &mut Buffer) -> Option<Rect> {
+    v.blank_modal_footer(buf)
+}
+
 /// [`AgentView::drain_blocked`].
 pub fn drain_blocked(v: &AgentView) -> bool {
     v.drain_blocked()

@@ -1712,6 +1712,69 @@ impl AgentView {
         self.show_toast(delivery.toast_message().as_ref());
     }
 
+    fn active_modal_window_mut(
+        &mut self,
+    ) -> Option<&mut crate::views::modal_window::ModalWindowState> {
+        match self.active_modal.as_mut()? {
+            ActiveModal::CommandPalette { window, .. }
+            | ActiveModal::ArgPicker { window, .. }
+            | ActiveModal::SessionPicker { window, .. }
+            | ActiveModal::DocPicker { window, .. }
+            | ActiveModal::DocViewer { window, .. }
+            | ActiveModal::ShortcutsHelp { window, .. }
+            | ActiveModal::RememberNoteReview { window, .. } => Some(window),
+            ActiveModal::MemoryBrowser { state } => Some(&mut state.window),
+            ActiveModal::Settings { state } => Some(&mut state.window),
+            ActiveModal::UsageInfo { state } => Some(&mut state.window),
+            ActiveModal::ResetSettingsConfirm { settings_state, .. } => {
+                Some(&mut settings_state.window)
+            }
+            ActiveModal::EditConfirm { .. } => None,
+        }
+    }
+
+    /// Blank the centered modal's footer and return its bottom row.
+    /// Footer shortcut hits are dropped so a click does not fire a shortcut under the confirmation.
+    pub(crate) fn blank_modal_footer(&mut self, buf: &mut Buffer) -> Option<Rect> {
+        let window = self.active_modal_window_mut()?;
+        let footer = window.footer_area?;
+        if footer.width == 0 || footer.height == 0 {
+            return None;
+        }
+        window.shortcut_hits.clear();
+        window.hovered_shortcut = None;
+        let theme = crate::theme::Theme::current();
+        let bg = ratatui::style::Style::default().bg(theme.bg_base);
+        for y in footer.y..footer.bottom() {
+            for x in footer.x..footer.right() {
+                if let Some(cell) = buf.cell_mut((x, y)) {
+                    cell.reset();
+                    cell.set_style(bg);
+                }
+            }
+        }
+        Some(Rect {
+            x: footer.x,
+            y: footer.bottom().saturating_sub(1),
+            width: footer.width,
+            height: 1,
+        })
+    }
+
+    /// Replace the centered modal's footer shortcuts with the double-press quit confirmation.
+    pub(crate) fn paint_quit_confirmation_in_modal(
+        &mut self,
+        buf: &mut Buffer,
+        hint: crate::views::shortcuts_bar::PendingHint,
+    ) {
+        let Some(row) = self.blank_modal_footer(buf) else {
+            return;
+        };
+        crate::views::shortcuts_bar::ShortcutsBar::new(&[])
+            .with_pending(Some(hint))
+            .render(row, buf);
+    }
+
     /// Draw the active modal overlay: the per-`ActiveModal`-variant render dispatch, called from `draw` which early-returns afterwards.
     /// `pub(crate)` so minimal mode's overlay host can reuse the exact same centered-popup rendering.
     /// Allow inherited from `draw`: covers the nested picker render helpers.
@@ -3403,6 +3466,8 @@ mod command_palette_vim_input_tests {
     use crate::views::modal::ActiveModal;
     use crate::views::picker::PickerState;
     use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
+    use ratatui::buffer::Buffer;
+    use ratatui::layout::Rect;
 
     // Open the command palette exactly as the Ctrl+P handler does: type-to-find INPUT mode (`input_active`) over the full palette entries
     fn open_command_palette(agent: &mut AgentView) {
@@ -3716,6 +3781,68 @@ mod command_palette_vim_input_tests {
             "unfocused command palette should show the `/ to search` placeholder, got {unfocused_text:?}",
         );
     }
+
+    fn buffer_text(buf: &ratatui::buffer::Buffer) -> String {
+        (0..buf.area.height).fold(String::new(), |mut text, y| {
+            for x in 0..buf.area.width {
+                if let Some(cell) = buf.cell((x, y)) {
+                    text.push_str(cell.symbol());
+                }
+            }
+            text.push('\n');
+            text
+        })
+    }
+
+    fn quit_hint() -> crate::views::shortcuts_bar::PendingHint {
+        crate::views::shortcuts_bar::PendingHint {
+            shortcut: crate::input::key::KeyShortcut::new(
+                KeyCode::Char('q'),
+                KeyModifiers::CONTROL,
+            ),
+            label: "quit",
+        }
+    }
+
+    #[test]
+    fn quit_confirmation_replaces_the_command_palette_footer() {
+        let mut agent = make_agent();
+        open_command_palette(&mut agent);
+        let area = Rect::new(0, 0, 80, 24);
+        let mut buf = Buffer::empty(area);
+        agent.draw_active_modal(
+            area,
+            &mut buf,
+            crate::theme::Theme::current(),
+            false,
+            crate::views::session_picker::OpenSessionRows::none(),
+        );
+        let before = buffer_text(&buf);
+        assert!(before.contains("Esc close"), "{before}");
+        let popup = match agent.active_modal.as_ref() {
+            Some(ActiveModal::CommandPalette { window, .. }) => {
+                window.popup_area.expect("palette paints")
+            }
+            _ => panic!("expected an open command palette"),
+        };
+        agent.paint_quit_confirmation_in_modal(&mut buf, quit_hint());
+        let after = buffer_text(&buf);
+        assert!(after.contains("press again to quit"), "{after}");
+        assert!(!after.contains("Esc close"), "{after}");
+        let mut inside = false;
+        for y in popup.y..popup.bottom() {
+            let mut row = String::new();
+            for x in popup.x..popup.right() {
+                if let Some(cell) = buf.cell((x, y)) {
+                    row.push_str(cell.symbol());
+                }
+            }
+            if row.contains("press again to quit") {
+                inside = true;
+            }
+        }
+        assert!(inside, "confirmation stays inside the palette, got {after}");
+    }
 }
 
 #[cfg(test)]
@@ -3826,6 +3953,48 @@ mod palette_width_tests {
                 PagerLocalSnapshot::default(),
             )),
         });
+    }
+
+    #[test]
+    fn quit_confirmation_replaces_the_settings_footer() {
+        let mut agent = make_agent();
+        open_settings(&mut agent);
+        let area = Rect::new(0, 0, 100, 30);
+        let mut buf = Buffer::empty(area);
+        agent.draw_active_modal(
+            area,
+            &mut buf,
+            Theme::current(),
+            false,
+            crate::views::session_picker::OpenSessionRows::none(),
+        );
+        let popup = match agent.active_modal.as_ref() {
+            Some(ActiveModal::Settings { state }) => state.window.popup_area.expect("settings paints"),
+            _ => panic!("expected settings"),
+        };
+        agent.paint_quit_confirmation_in_modal(
+            &mut buf,
+            crate::views::shortcuts_bar::PendingHint {
+                shortcut: crate::input::key::KeyShortcut::new(
+                    KeyCode::Char('q'),
+                    KeyModifiers::CONTROL,
+                ),
+                label: "quit",
+            },
+        );
+        let mut inside = false;
+        for y in popup.y..popup.bottom() {
+            let mut row = String::new();
+            for x in popup.x..popup.right() {
+                if let Some(cell) = buf.cell((x, y)) {
+                    row.push_str(cell.symbol());
+                }
+            }
+            if row.contains("press again to quit") {
+                inside = true;
+            }
+        }
+        assert!(inside, "confirmation stays inside settings");
     }
 
     fn seed_model(agent: &mut AgentView) {

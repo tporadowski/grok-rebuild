@@ -166,6 +166,12 @@ pub fn draw_live(app: &mut AppView, terminal: &mut PagerTerminal, ctx: &Terminal
             }
             if super::overlay::app_modal_active(agent) {
                 super::overlay::render_app_modal(frame.buffer_mut(), area, agent, compact);
+                if let Some(hint) = pending_hint.as_deref()
+                    && let Some(row) =
+                        minimal_api::blank_modal_confirmation_row(agent, frame.buffer_mut())
+                {
+                    render_warning_hint(frame.buffer_mut(), row, &theme, hint);
+                }
                 return (None, None);
             }
             if let Some(modal) = minimal_api::feedback_modal_mut(agent) {
