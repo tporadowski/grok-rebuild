@@ -3290,6 +3290,21 @@ async fn authenticate_failure_keeps_a_plain_next_step() {
 }
 
 #[test]
+fn session_create_error_shows_the_whole_reason() {
+    let middle = "cause-sits-in-the-middle";
+    let tail = "end-of-the-reason";
+    let raw = format!(
+        "ACP error: session/new failed: {} {middle} {tail}",
+        "x".repeat(240)
+    );
+    assert!(raw.chars().count() > 200, "fixture must exceed the shared cap");
+    let shown = session_create_error_text(&raw);
+    assert!(shown.contains(middle), "{shown}");
+    assert!(shown.contains(tail), "{shown}");
+    assert!(!shown.contains("ACP error:"), "{shown}");
+    assert!(!shown.ends_with("..."), "{shown}");
+}
+#[test]
 fn session_load_error_shows_the_whole_reason() {
     let middle = "cause-sits-in-the-middle";
     let tail = "end-of-the-reason";

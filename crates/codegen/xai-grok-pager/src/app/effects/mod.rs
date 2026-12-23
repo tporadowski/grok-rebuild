@@ -288,7 +288,7 @@ pub(crate) fn execute(
                         ) {
                             return TaskResult::SessionFailed {
                                 agent_id,
-                                error: sanitize_user_error(&e.to_string()),
+                                error: session_create_error_text(&e.to_string()),
                                 timed_out: false,
                             };
                         }
@@ -349,7 +349,7 @@ pub(crate) fn execute(
                             );
                             TaskResult::SessionFailed {
                                 agent_id,
-                                error: sanitize_user_error(&error),
+                                error: session_create_error_text(&error),
                                 timed_out,
                             }
                         }
@@ -472,7 +472,7 @@ pub(crate) fn execute(
                         ) {
                             return TaskResult::WorktreeSessionFailed {
                                 agent_id,
-                                error: sanitize_user_error(&e.to_string()),
+                                error: session_create_error_text(&e.to_string()),
                                 orphaned_worktree_root: Some(worktree_root),
                                 timed_out: false,
                             };
@@ -507,9 +507,9 @@ pub(crate) fn execute(
                         Err(e) => {
                             TaskResult::WorktreeSessionFailed {
                                 agent_id,
-                                error: sanitize_user_error(
-                                    &format!("couldn't create session in worktree: {e}"),
-                                ),
+                                error: session_create_error_text(&format!(
+                                    "couldn't create session in worktree: {e}"
+                                )),
                                 orphaned_worktree_root: Some(worktree_root),
                                 timed_out: e.timed_out(),
                             }

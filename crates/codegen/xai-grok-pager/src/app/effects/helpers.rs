@@ -468,6 +468,10 @@ pub(crate) fn sanitize_user_error(raw: &str) -> String {
 pub(crate) fn session_load_error_text(raw: &str) -> String {
     sanitize_user_error_inner(raw, false)
 }
+/// Session-creation failures show the whole reason, same as a load failure.
+pub(crate) fn session_create_error_text(raw: &str) -> String {
+    sanitize_user_error_inner(raw, false)
+}
 /// Reason text for a failed `x.ai/session/delete`.
 /// The shell puts that reason in ACP `data`. `Display` adds `Internal error:` and JSON quotes.
 /// The 200-character cap would drop the tail before the toast ever sees it.
