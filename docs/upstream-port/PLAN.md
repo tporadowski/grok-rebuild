@@ -56,6 +56,10 @@ Never decompile the official `grok` binary and never paste recovered pseudocode 
 
 Append new entries as `D-019`, `D-020`, and so on. Do not renumber.
 
+### D-589 — A worktree stops when the git folder cannot be written
+
+`v113-x02`. `git worktree add` writes the new registration under the source repository's git folder. That write is checked before checkout (`ensure_source_git_folder_writable` in `crates/codegen/xai-fast-worktree/src/git/worktree.rs`). A folder that cannot take the file is named: `Cannot create a worktree: the git folder <path> cannot be written`. The same check runs on the plain checkout path. The next pending row is `v113-f03`.
+
 ### D-588 — SubagentStart context is in the child before its first request
 
 `v113-f02`. `SubagentStart` used to run after the parent saw the spawn, and the result was dropped. It now runs from the parent's hook registry while the child is built (`subagent_start_context`). Context from a hook that exits 0 is a system reminder ahead of the child's first request. A deny, a failure, and a non-zero exit add no context and do not stop the spawn. The next pending row is `v113-x02`.
@@ -2630,7 +2634,7 @@ Refresh these numbers at the end of a session.
 | W6 | Memory | 0 | 0 | 6 | 1 | 0 |
 | W4 | Hooks | 0 | 0 | 34 | 10 | 4 |
 | W5 | Workflows and goals | 0 | 0 | 38 | 7 | 0 |
-| W7 | Worktrees | 1 | 0 | 42 | 4 | 0 |
+| W7 | Worktrees | 0 | 0 | 43 | 4 | 0 |
 | W8 | Sessions, resume, and dashboard | 0 | 0 | 101 | 17 | 8 |
 | W9 | Prompt, mentions, and keyboard | 3 | 0 | 70 | 10 | 3 |
 | W10 | Transcript, density, and copy | 1 | 0 | 81 | 4 | 0 |
@@ -2642,9 +2646,9 @@ Refresh these numbers at the end of a session.
 | W15 | Performance | 2 | 0 | 27 | 8 | 5 |
 | W16 | Fork regression | 0 | 0 | 9 | 0 | 0 |
 
-Catalog rows: 1287. Pending: 30. Skipped: 10. Done: 948. Already: 163. Deferred: 136.
+Catalog rows: 1287. Pending: 29. Skipped: 10. Done: 949. Already: 163. Deferred: 136.
 
-**Next:** `v113-x02`.
+**Next:** `v113-f03`.
 
 ## Waves
 
@@ -2674,7 +2678,7 @@ Pending: 0. Done: 38 (`v108-x14`, D-492; `v107-x08`, D-470; `v90-x07`; `v89-x12`
 
 ### W7 — Worktrees
 
-Pending: 1. Done: 42 (`v111-x07`, D-554; `v110-x20`, D-537; `v108-x01`, D-493; `v90-x13`; `v51-x96`, with `v50-b01`, D-023; `v50-x30`, D-058; `v50-x50`, D-059; `v50-x51`, D-060; `v50-x53`, D-062; `v50-x57`, D-063; `v50-x58`, D-064; `v50-x62`, D-065; `v51-f13` and `v51-f15`, D-066; `v51-f16`, D-067; `v51-f26`, D-068; `v51-x34`, D-069; `v51-x42`, D-070; `v51-x55`, D-071; `v51-x56`, D-072; `v51-x59`, D-073; `v51-x68`, D-074; `v51-x79`, D-075; `v51-x98`, D-076; `v52-x06`, D-077; `v52-x11`, D-078; `v53-x01`, D-079; `v54-x06`, D-080; `v63-f02`, D-082; `v63-x03`, D-083; `v64-f01`, D-084; `v64-x01`, D-085; `v64-x04`, D-086; `v64-x05`, D-087; `v64-x06`, D-088; `v67-f01`, D-089; `v68-f01`, D-090; `v68-x01`, D-091; `v69-f04`, D-092; `v73-x08`, D-093; `v73-x13`, D-094; `v75-x01`, D-095). Already: 4 (`v101-x05`, D-418; `v50-f11`, D-057; `v50-x52`, D-061; `v59-x02`, D-081). Look first: Subcommands such as `detach` and `salvage` already exist. This wave is safety, Jujutsu, missing-folder reporting, and copy behavior, not a new command tree.
+Pending: 0. Done: 43 (`v113-x02`, D-589; `v111-x07`, D-554; `v110-x20`, D-537; `v108-x01`, D-493; `v90-x13`; `v51-x96`, with `v50-b01`, D-023; `v50-x30`, D-058; `v50-x50`, D-059; `v50-x51`, D-060; `v50-x53`, D-062; `v50-x57`, D-063; `v50-x58`, D-064; `v50-x62`, D-065; `v51-f13` and `v51-f15`, D-066; `v51-f16`, D-067; `v51-f26`, D-068; `v51-x34`, D-069; `v51-x42`, D-070; `v51-x55`, D-071; `v51-x56`, D-072; `v51-x59`, D-073; `v51-x68`, D-074; `v51-x79`, D-075; `v51-x98`, D-076; `v52-x06`, D-077; `v52-x11`, D-078; `v53-x01`, D-079; `v54-x06`, D-080; `v63-f02`, D-082; `v63-x03`, D-083; `v64-f01`, D-084; `v64-x01`, D-085; `v64-x04`, D-086; `v64-x05`, D-087; `v64-x06`, D-088; `v67-f01`, D-089; `v68-f01`, D-090; `v68-x01`, D-091; `v69-f04`, D-092; `v73-x08`, D-093; `v73-x13`, D-094; `v75-x01`, D-095). Already: 4 (`v101-x05`, D-418; `v50-f11`, D-057; `v50-x52`, D-061; `v59-x02`, D-081). Look first: Subcommands such as `detach` and `salvage` already exist. This wave is safety, Jujutsu, missing-folder reporting, and copy behavior, not a new command tree.
 
 ### W8 — Sessions, resume, and dashboard
 
@@ -2902,7 +2906,7 @@ id | status | wave | kind | flag | covered | note
 - v108-x01 | done | W7 | Bug Fixes |  |  | **Git commit and add** work inside git worktrees when using the workspace sandbox profile.
 - v110-x20 | done | W7 | Bug Fixes |  |  | On Linux, `grok worktree rm` leaves a worktree in place when a sandbox profile is hiding a file in it.
 - v111-x07 | done | W7 | Bug Fixes |  |  | **Worktree removal refusal** now prints the full path so the suggested recovery command succeeds.
-- v113-x02 | pending | W7 | Bug Fixes |  |  | **Creating a worktree** now fails early with a clear message when the git folder cannot be written.
+- v113-x02 | done | W7 | Bug Fixes |  |  | **Creating a worktree** now fails early with a clear message when the git folder cannot be written.
 - v51-f11 | done | W8 | Features |  |  | **Pinned sessions** on the dashboard now stay in the order you pinned or reordered them.
 - v51-f17 | done | W8 | Features |  |  | **/exit** (and aliases) in a dashboard details view now closes only that session instead of quitting Grok.
 - v51-x10 | done | W8 | Bug Fixes |  |  | Foreground subagent activity now appears correctly after resume.

@@ -49,6 +49,7 @@ pub(crate) fn worktree_add_no_checkout(source: &Path, dest: &str, git_ref: &str)
     if git_ref.trim().starts_with('-') {
         anyhow::bail!("worktree ref must not start with '-'");
     }
+    ensure_source_git_folder_writable(source)?;
     let dest_path = Path::new(dest);
     // A folder deleted by hand leaves `.git/worktrees/<name>`. Drop that
     // registration so the same typed name can be added again.
@@ -74,6 +75,56 @@ pub(crate) fn worktree_add_no_checkout(source: &Path, dest: &str, git_ref: &str)
     }
 
     Ok(())
+}
+
+/// The source repository's git folder, where `git worktree add` writes the new registration.
+fn git_common_dir(source: &Path) -> Option<PathBuf> {
+    let output = git_command()
+        .current_dir(source)
+        .args(["rev-parse", "--git-common-dir"])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let path = PathBuf::from(String::from_utf8_lossy(&output.stdout).trim());
+    if path.as_os_str().is_empty() {
+        return None;
+    }
+    let path = if path.is_absolute() {
+        path
+    } else {
+        source.join(path)
+    };
+    Some(path)
+}
+
+/// `git worktree add` writes `.git/worktrees/<name>` in the source repository.
+/// A folder that cannot take that write fails here, before checkout starts.
+pub(crate) fn ensure_source_git_folder_writable(source: &Path) -> Result<()> {
+    let Some(folder) = git_common_dir(source) else {
+        return Ok(());
+    };
+    refuse_unwritable_git_folder(&folder)
+}
+
+pub(crate) fn refuse_unwritable_git_folder(folder: &Path) -> Result<()> {
+    let probe = folder.join(format!(".grok-write-probe-{}", std::process::id()));
+    match std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&probe)
+    {
+        Ok(file) => {
+            drop(file);
+            let _ = std::fs::remove_file(&probe);
+            Ok(())
+        }
+        Err(err) => anyhow::bail!(
+            "Cannot create a worktree: the git folder {} cannot be written ({err}).",
+            folder.display()
+        ),
+    }
 }
 
 /// Which stale registrations [`remove_stale_worktree_registrations`] removes.
@@ -275,6 +326,21 @@ mod tests {
         let err = worktree_add_no_checkout(Path::new("/tmp/not-a-repo"), "/tmp/dest", "-main")
             .expect_err("a ref that starts with - is refused");
         assert!(err.to_string().contains("must not start with '-'"), "{err}");
+    }
+
+    #[test]
+    fn an_unwritable_git_folder_is_named_before_the_worktree_is_created() {
+        let tmp = tempfile::tempdir().unwrap();
+        let folder = tmp.path().join(".git");
+        std::fs::write(&folder, b"not a git directory\n").unwrap();
+        let err = refuse_unwritable_git_folder(&folder).expect_err("a file is not a writable folder");
+        let message = err.to_string();
+        assert!(
+            message.contains("Cannot create a worktree") && message.contains("cannot be written"),
+            "{message}"
+        );
+        let shown = folder.display().to_string();
+        assert!(message.contains(shown.as_str()), "{message}");
     }
 
     /// Hermetic git (pinned binary, masked global/system config) so a

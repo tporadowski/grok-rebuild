@@ -1201,6 +1201,7 @@ fn execute_git_checkout_worktree(plan: WorktreePlan) -> Result<CreateWorktreeRes
     let workers = plan.effective_parallelism();
     let source_root = git::find_worktree_root(source)
         .with_context(|| format!("failed to find git root for {}", source.display()))?;
+    git::ensure_source_git_folder_writable(&source_root)?;
     tracing::info!(
         source = %source.display(),
         source_root = %source_root.display(),
