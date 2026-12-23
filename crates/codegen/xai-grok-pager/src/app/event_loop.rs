@@ -2477,11 +2477,16 @@ pub(crate) async fn run(
                     );
                     let latest = update.latest_version;
                     app.pending_update_version = Some(latest.clone());
+                    app.pending_update_installing = update.installing;
                     // The full TUI shows this on the welcome screen, which minimal has none of Commit a one-line update notice into native scrollback instead `app`, not `term_state`: the mode can switch at runtime
                     // Commit a one-line update notice into native scrollback instead
                     // `app`, not `term_state`: the mode can switch at runtime
                     if app.screen_mode.is_minimal() {
-                        dispatch::commit_minimal_update_notice(&mut app, &latest);
+                        dispatch::commit_minimal_update_notice(
+                            &mut app,
+                            &latest,
+                            update.installing,
+                        );
                     }
                     presenter.request(false);
                 }

@@ -764,6 +764,8 @@ fn installer_allows_downgrade(installer: &str) -> bool {
 pub struct UpdateAvailable {
     /// The latest version string (e.g. "0.1.200").
     pub latest_version: String,
+    /// The background download is still running. False when that version is already on disk.
+    pub installing: bool,
 }
 
 /// Outcome of [`check_update_background`].
@@ -850,7 +852,8 @@ pub async fn check_update_background(update_config: &UpdateConfig) -> Background
     };
 
     // Kick off a non-blocking download so the binary is ready when the user restarts (or accepts the in-TUI restart prompt)
-    let download = if disk_needs_download {
+    let installing = disk_needs_download;
+    let download = if installing {
         match run_update_subcommand(UpdateRunMode::NonBlocking, CliUpdateTrigger::AutoBackground)
             .await
         {
@@ -871,6 +874,7 @@ pub async fn check_update_background(update_config: &UpdateConfig) -> Background
     BackgroundUpdateCheck {
         update: Some(UpdateAvailable {
             latest_version: target_version,
+            installing,
         }),
         download,
     }

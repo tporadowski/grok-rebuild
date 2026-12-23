@@ -738,6 +738,8 @@ pub struct WelcomeRenderParams<'a> {
     pub pending_hint: Option<crate::views::shortcuts_bar::PendingHint>,
     pub startup_warnings: &'a [StartupWarning],
     pub pending_update_version: Option<&'a str>,
+    /// The pending version is still downloading. False when it is already on disk.
+    pub pending_update_installing: bool,
     /// Recent foreign session offered on Ctrl+U, suppressed by a pending update.
     pub foreign_resume_hint: Option<&'a xai_grok_foreign_sessions::RecentForeignSession>,
     pub is_api_key_auth: bool,
@@ -2378,7 +2380,11 @@ fn render_welcome_done(
                         .add_modifier(Modifier::BOLD),
                 ),
                 Span::styled(
-                    format!("v{ver} available, press {key_name} to restart"),
+                    if p.pending_update_installing {
+                        format!("v{ver} is installing")
+                    } else {
+                        format!("v{ver} is already installed, press {key_name} to restart")
+                    },
                     Style::default().fg(theme.accent_user),
                 ),
             ]);
@@ -3193,6 +3199,7 @@ mod tests {
             pending_hint: None,
             startup_warnings: &[],
             pending_update_version: None,
+            pending_update_installing: false,
             foreign_resume_hint: None,
             is_api_key_auth: false,
             session_picker_content_results: None,
@@ -3750,7 +3757,7 @@ mod tests {
         params.pending_update_version = Some("9.9.9");
 
         let text = render_done_text(&params);
-        assert!(text.contains("v9.9.9 available"), "{text}");
+        assert!(text.contains("v9.9.9 is already installed"), "{text}");
         assert!(!text.contains("Coming from Cursor?"), "{text}");
     }
 

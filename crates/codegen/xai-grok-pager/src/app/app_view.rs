@@ -1198,6 +1198,8 @@ pub struct AppView {
     /// Latest version string from a background update check.
     /// Set when a newer version is detected; rendered as a notification on the welcome screen.
     pub pending_update_version: Option<String>,
+    /// The pending version is still downloading. False when it is already on disk.
+    pub pending_update_installing: bool,
     /// When true, the event loop should exit so the user can relaunch to pick up the downloaded update.
     pub quit_for_update: bool,
     /// [`ShellExitPhase`] for `AGENT_CLI_EXIT_ON_COMPLETION`.
@@ -1848,6 +1850,7 @@ impl AppView {
             startup_warnings: Vec::new(),
             is_api_key_auth: false,
             pending_update_version: None,
+            pending_update_installing: false,
             foreign_resume_launch_generation: 0,
             foreign_resume_launch: None,
             pending_other_window_fork: None,
@@ -5183,6 +5186,7 @@ impl AppView {
                                 pending_hint,
                                 startup_warnings: &self.startup_warnings,
                                 pending_update_version: self.pending_update_version.as_deref(),
+                                pending_update_installing: self.pending_update_installing,
                                 foreign_resume_hint: foreign_resume_hint.as_ref(),
                                 session_picker_content_results: self
                                     .session_picker_content_results

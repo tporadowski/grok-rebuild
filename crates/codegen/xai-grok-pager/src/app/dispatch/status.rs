@@ -580,13 +580,20 @@ pub(super) fn dispatch_manage_billing(app: &mut AppView) -> Vec<Effect> {
 /// Commit a one-line "update available" notice into the active agent's scrollback.
 /// Minimal mode has no welcome screen (where the full TUI shows updates), so the background update check's result is shown here instead.
 /// No-op when there is no active agent.
-pub(crate) fn commit_minimal_update_notice(app: &mut AppView, latest_version: &str) {
+pub(crate) fn commit_minimal_update_notice(
+    app: &mut AppView,
+    latest_version: &str,
+    installing: bool,
+) {
     if let ActiveView::Agent(id) = app.active_view
         && let Some(agent) = app.agents.get_mut(&id)
     {
-        agent.scrollback.push_block(RenderBlock::system(format!(
-            "Update available: v{latest_version}. Restart to apply."
-        )));
+        let text = if installing {
+            format!("Update: v{latest_version} is installing.")
+        } else {
+            format!("Update: v{latest_version} is already installed. Restart to apply.")
+        };
+        agent.scrollback.push_block(RenderBlock::system(text));
     }
 }
 
