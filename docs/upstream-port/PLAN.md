@@ -56,6 +56,10 @@ Never decompile the official `grok` binary and never paste recovered pseudocode 
 
 Append new entries as `D-019`, `D-020`, and so on. Do not renumber.
 
+### D-570 — No Windows UI-library sandbox to start in
+
+`v112-x21`. On Windows, Grok should start inside a sandbox that has disabled the Windows UI libraries. This tree's sandbox is Landlock and bubblewrap on Linux, and Seatbelt on macOS (`crates/codegen/xai-grok-sandbox`). Nothing here disables Win32 UI libraries or starts a Windows sandbox. There is no profile to enter. Windows itself was not run. The next pending row is `v112-x23`.
+
 ### D-569 — A deny spelling with .. or a symlink still starts
 
 `v112-x19`. A deny path is collapsed and, when it exists, followed to the real path before the profile binds it (`normalize_deny_spelling` in `crates/codegen/xai-grok-sandbox/src/deny/mod.rs`). Bubblewrap gets a destination with no `..` and no symlink to mount over. `a_deny_spelled_through_dotdot_or_a_symlink_is_a_real_path` covers both spellings. The next pending row is `v112-x21`.
@@ -2550,7 +2554,7 @@ Refresh these numbers at the end of a session.
 |---|---|---:|---:|---:|---:|---:|
 | W1 | Breaking changes | 0 | 0 | 6 | 0 | 2 |
 | W2 | CLI surface | 5 | 0 | 56 | 22 | 23 |
-| W3 | Permissions, sandbox, and config | 4 | 0 | 52 | 18 | 18 |
+| W3 | Permissions, sandbox, and config | 3 | 0 | 52 | 18 | 19 |
 | W6 | Memory | 0 | 0 | 6 | 1 | 0 |
 | W4 | Hooks | 2 | 0 | 32 | 10 | 4 |
 | W5 | Workflows and goals | 0 | 0 | 38 | 7 | 0 |
@@ -2566,9 +2570,9 @@ Refresh these numbers at the end of a session.
 | W15 | Performance | 3 | 0 | 27 | 7 | 5 |
 | W16 | Fork regression | 0 | 0 | 9 | 0 | 0 |
 
-Catalog rows: 1287. Pending: 47. Skipped: 10. Done: 939. Already: 160. Deferred: 131.
+Catalog rows: 1287. Pending: 46. Skipped: 10. Done: 939. Already: 160. Deferred: 132.
 
-**Next:** `v112-x21`.
+**Next:** `v112-x23`.
 
 ## Waves
 
@@ -2582,7 +2586,7 @@ Pending: 5. Done: 56 (`v111-x08`; `v109-x23`; `v109-x20`, D-508; `v109-x14`, D-5
 
 ### W3 — Permissions, sandbox, and config
 
-Pending: 4. Done: 52 (`v112-x19`, D-569; `v112-x14`, D-568; `v111-x17`, D-552; `v110-x19`, D-533; `v110-x15`, D-532; `v110-x04`, D-530; `v110-x01`, D-527; `v109-x13`, D-513; `v109-x09`, D-512; `v109-x07`, D-511; `v109-x06`; `v109-x03`, D-510; `v109-x01`; `v108-x25`, D-489; `v108-x22`, D-488; `v108-x03`, D-487; `v108-x02`, D-486; `v106-x04`; `v95-x04`; `v95-x03`; `v95-x02`; `v95-x01`; `v94-x06`; `v94-x05`; `v92-x01`; `v90-x17`; `v90-x16`; `v90-x09`; `v90-x06`; `v89-x10`; `v89-x02`; `v88-x12`, `v88-x19`, `v88-x30`, `v88-x35`, `v88-x55`, `v88-x56`). Already: 18 (`v111-x14`, D-551; `v111-x03`, D-550; `v110-x14`, D-531; `v110-x02`, D-528; `v99-x02`, D-389; `v94-f02`, D-357). Deferred: 18 (`v112-x04`, D-567; `v112-f02`, D-566; `v110-x25`, D-535; `v110-x21`, D-534; `v110-x03`, D-529; `v99-x10`; `v112-x03`; `v112-x08`; `v112-x12`; `v94-x01`, D-357; D-026, D-224, D-245). A bottom click on a question scrollbar, with the freeform row showing, stops on the last option. The click uses the same options-only total as the painted bar (`bottom_scrollbar_click_keeps_the_last_option_when_freeform_is_shown`). Look first: `xai-grok-permission-rules`, `xai-grok-workspace/src/permission`, and config types under `xai-grok-config` / `xai-grok-config-types`. Auto-review is the name this tree already uses for auto mode. Rejecting or cancelling a permission prompt leaves queued follow-ups in the queue for the next turn (`v84-x08`).
+Pending: 3. Done: 52 (`v112-x19`, D-569; `v112-x14`, D-568; `v111-x17`, D-552; `v110-x19`, D-533; `v110-x15`, D-532; `v110-x04`, D-530; `v110-x01`, D-527; `v109-x13`, D-513; `v109-x09`, D-512; `v109-x07`, D-511; `v109-x06`; `v109-x03`, D-510; `v109-x01`; `v108-x25`, D-489; `v108-x22`, D-488; `v108-x03`, D-487; `v108-x02`, D-486; `v106-x04`; `v95-x04`; `v95-x03`; `v95-x02`; `v95-x01`; `v94-x06`; `v94-x05`; `v92-x01`; `v90-x17`; `v90-x16`; `v90-x09`; `v90-x06`; `v89-x10`; `v89-x02`; `v88-x12`, `v88-x19`, `v88-x30`, `v88-x35`, `v88-x55`, `v88-x56`). Already: 18 (`v111-x14`, D-551; `v111-x03`, D-550; `v110-x14`, D-531; `v110-x02`, D-528; `v99-x02`, D-389; `v94-f02`, D-357). Deferred: 19 (`v112-x21`, D-570; `v112-x04`, D-567; `v112-f02`, D-566; `v110-x25`, D-535; `v110-x21`, D-534; `v110-x03`, D-529; `v99-x10`; `v112-x03`; `v112-x08`; `v112-x12`; `v94-x01`, D-357; D-026, D-224, D-245). A bottom click on a question scrollbar, with the freeform row showing, stops on the last option. The click uses the same options-only total as the painted bar (`bottom_scrollbar_click_keeps_the_last_option_when_freeform_is_shown`). Look first: `xai-grok-permission-rules`, `xai-grok-workspace/src/permission`, and config types under `xai-grok-config` / `xai-grok-config-types`. Auto-review is the name this tree already uses for auto mode. Rejecting or cancelling a permission prompt leaves queued follow-ups in the queue for the next turn (`v84-x08`).
 
 ### W6 — Memory
 
@@ -3466,7 +3470,7 @@ id | status | wave | kind | flag | covered | note
 - v112-x12 | deferred | W3 | Bug Fixes |  |  | **`/team`** shows accurate guidance when a sandbox change requires restarting Grok.
 - v112-x14 | done | W3 | Bug Fixes |  |  | **`/fork`** succeeds under the minimal sandbox profile when a custom TMPDIR cannot be read.
 - v112-x19 | done | W3 | Bug Fixes |  |  | **Sandbox profiles** start when a denied path is spelled through a symlink or `..`.
-- v112-x21 | pending | W3 | Bug Fixes |  |  | **On Windows, Grok starts** in a sandbox that has disabled the Windows UI libraries.
+- v112-x21 | deferred | W3 | Bug Fixes | no Windows UI sandbox |  | **On Windows, Grok starts** in a sandbox that has disabled the Windows UI libraries.
 - v112-x23 | pending | W3 | Bug Fixes |  |  | **A sandbox error** for a deny pattern that matches a symlink names the pattern and how to fix it.
 - v113-x01 | pending | W3 | Bug Fixes |  |  | **Auto-review notes** show again on permission cards that a team is holding.
 - v113-x07 | pending | W3 | Bug Fixes |  |  | **/session-info** shows how the sandbox profile holds a command's network access.
