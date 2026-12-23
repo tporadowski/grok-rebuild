@@ -1419,6 +1419,17 @@ pub(in crate::app::dispatch) fn refuse_chat_mode_build_agent(app: &mut AppView, 
         }
     }
 }
+/// A Read, Edit, or Grep rule that matches nothing on disk is unused. Say so in the session.
+pub(in crate::app::dispatch) fn note_unmatched_path_rules(agent: &mut AgentView) {
+    for line in
+        xai_grok_workspace::permission::resolution::session_unmatched_path_rule_warnings(
+            &agent.session.cwd,
+        )
+    {
+        agent.scrollback.push_block(RenderBlock::system(line));
+    }
+}
+
 /// A broken project `.grok/config.toml` drops its rules. Say so in the session.
 pub(in crate::app::dispatch) fn note_broken_project_config(agent: &mut AgentView) {
     for line in xai_grok_workspace::permission::resolution::broken_project_config_warnings(
@@ -1481,6 +1492,7 @@ pub(in crate::app::dispatch) fn handle_session_created(
             )));
         }
         note_broken_project_config(agent);
+        note_unmatched_path_rules(agent);
         agent.bind_session_id(session_id);
         show_git_branch_now(agent);
         if let Some(m) = new_models {
@@ -1629,6 +1641,7 @@ pub(in crate::app::dispatch) fn handle_worktree_session_created(
             agent.scrollback.push_block(RenderBlock::system(summary));
         }
         note_broken_project_config(agent);
+        note_unmatched_path_rules(agent);
         let deferred = apply_deferred_model_switch(agent, app.cli_effort_token.as_deref());
         let deferred_mode = agent.deferred_session_mode.take();
         let deferred_permission = agent.deferred_permission_mode.take();

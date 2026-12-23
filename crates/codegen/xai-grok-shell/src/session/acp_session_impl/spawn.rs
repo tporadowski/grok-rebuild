@@ -432,6 +432,15 @@ pub(crate) async fn spawn_session_actor(
                 startup_hints.permission_mode.as_deref(),
                 yolo_pin,
             );
+            if let Some(config) = permission_config.as_ref() {
+                for line in permission_resolution::unmatched_path_rule_warnings(
+                    tool_context.cwd.as_path(),
+                    &config.rules,
+                ) {
+                    tracing::warn!("{line}");
+                    eprintln!("{line}");
+                }
+            }
             let deny_read_globs = permission_config
                 .as_ref()
                 .map(permission_resolution::deny_read_globs_from_config)

@@ -423,6 +423,35 @@ pub async fn resolve_pinned_permission_load(
     }
 }
 
+/// Lines for Read, Edit, and Grep rules whose path pattern matches nothing under `cwd`.
+/// Tool-wide rules are omitted. The session prints these; the library itself does not.
+pub fn unmatched_path_rule_warnings(cwd: &Path, rules: &[PermissionRule]) -> Vec<String> {
+    crate::policy::unmatched_path_rule_warnings(cwd, rules)
+}
+
+/// File-backed Read, Edit, and Grep rules that match no path, for a session opening `cwd`.
+/// Project `.grok/config.toml` rules are included. Claude settings are included until import.
+pub fn session_unmatched_path_rule_warnings(cwd: &Path) -> Vec<String> {
+    let mut rules = Vec::new();
+    rules.extend(
+        load_config_toml_permissions(cwd, true)
+            .rules
+            .into_iter()
+            .map(|sourced| sourced.value),
+    );
+    if !is_claude_import_marked_with_log("session_unmatched_path_rule_warnings")
+        && let Some((config, _, _)) = resolve_claude_settings_inner(
+            cwd,
+            true,
+            None,
+            UserDefaultModeLoad::SkipManagedOwns,
+        )
+    {
+        rules.extend(config.rules);
+    }
+    unmatched_path_rule_warnings(cwd, &rules)
+}
+
 /// User-visible line for a rule or settings file that did not load.
 pub fn skipped_permission_warning(skipped: &SkippedPermission) -> String {
     format!(

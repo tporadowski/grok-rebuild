@@ -10,6 +10,9 @@ use crate::types::{
 
 mod bash_commands;
 mod path_match;
+mod unmatched;
+
+pub use unmatched::unmatched_path_rule_warnings;
 
 pub use crate::policy::path_match::resolve_following_symlinks;
 pub(crate) use crate::policy::path_match::{
@@ -843,6 +846,10 @@ fn domain_matches(pattern: &str, url: &str) -> bool {
     let domain = normalize_domain(host);
     let normalized_pattern = normalize_domain(pattern);
     domain == normalized_pattern || domain.ends_with(&format!(".{}", normalized_pattern))
+}
+
+pub(crate) fn path_glob_matches(text: &str, pat: &glob::Pattern) -> bool {
+    glob_matches(text, MatchContext::Path, Some(pat))
 }
 
 fn glob_matches(text: &str, ctx: MatchContext, pat: Option<&glob::Pattern>) -> bool {

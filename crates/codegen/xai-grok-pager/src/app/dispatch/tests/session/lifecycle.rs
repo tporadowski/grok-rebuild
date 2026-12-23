@@ -23,6 +23,35 @@ fn pending_trust_workspace() -> (tempfile::TempDir, std::path::PathBuf, AppView)
     (repo, workspace, app)
 }
 #[test]
+fn a_path_rule_that_matches_nothing_warns_when_the_session_starts() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join(".grok")).unwrap();
+    std::fs::write(
+        dir.path().join(".grok/config.toml"),
+        "[permission]\nallow = [\"Read(missing/**/*.rs)\"]\n",
+    )
+    .unwrap();
+    std::fs::write(dir.path().join("kept.rs"), "fn kept() {}\n").unwrap();
+    let mut app = test_app_with_agent();
+    let id = AgentId(0);
+    app.agents.get_mut(&id).unwrap().session.cwd = dir.path().to_path_buf();
+    crate::app::dispatch::session::lifecycle::note_unmatched_path_rules(
+        app.agents.get_mut(&id).unwrap(),
+    );
+    let agent = expect_agent(&app, id);
+    assert!(
+        (0..agent.scrollback.len()).any(|index| {
+            matches!(
+                agent.scrollback.entry(index).map(|entry| &entry.block),
+                Some(crate::scrollback::block::RenderBlock::System(block))
+                    if block.text.contains("permission rule matches no path")
+                        && block.text.contains("Read(missing/**/*.rs)")
+            )
+        }),
+        "a Read rule that matches nothing must warn in the session"
+    );
+}
+
 fn a_broken_project_config_warns_in_the_session() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(dir.path().join(".grok")).unwrap();
