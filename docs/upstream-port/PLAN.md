@@ -56,6 +56,10 @@ Never decompile the official `grok` binary and never paste recovered pseudocode 
 
 Append new entries as `D-019`, `D-020`, and so on. Do not renumber.
 
+### D-566 — No profile allow list for git over SSH
+
+`v112-f02`. On Linux, git over SSH should reach hosts a sandbox profile's network allow list permits. A profile has `restrict_network` and no host list (`ProfileConfig` in `crates/codegen/xai-grok-sandbox/src/profiles.rs`). The command sandbox's allow rows are `NetHost` grants, and its kernel policy is loopback to the egress proxy or no network (`NetworkPolicy` in `crates/codegen/xai-grok-sandbox/src/command/policy.rs`). That proxy accepts `CONNECT` and then a TLS client hello (`crates/codegen/xai-grok-egress-proxy/src/connect.rs`). OpenSSH does not speak that, and child seccomp blocks a direct connect when the profile restricts network. There is no SSH path to open. The next pending row is `v112-x04`.
+
 ### D-565 — A prompt-cut fork keeps a compact typed during a goal
 
 `v112-x18`. A host-turn `/compact` is not a prompt boundary (`rewind_step_for_line` in `crates/codegen/xai-grok-shell/src/session/storage/mod.rs`). A fork cut at a prompt keeps every line until the next counted user turn (`surviving_line_indexes` in `crates/codegen/xai-grok-shell/src/session/storage/jsonl/copy.rs`), including a `/compact` typed while goal rounds are in the transcript. Reload and export walk that copied transcript. Goal status events are not the compact line. The next pending row is `v112-f02`.
@@ -2534,7 +2538,7 @@ Refresh these numbers at the end of a session.
 |---|---|---:|---:|---:|---:|---:|
 | W1 | Breaking changes | 0 | 0 | 6 | 0 | 2 |
 | W2 | CLI surface | 5 | 0 | 56 | 22 | 23 |
-| W3 | Permissions, sandbox, and config | 8 | 0 | 50 | 18 | 16 |
+| W3 | Permissions, sandbox, and config | 7 | 0 | 50 | 18 | 17 |
 | W6 | Memory | 0 | 0 | 6 | 1 | 0 |
 | W4 | Hooks | 2 | 0 | 32 | 10 | 4 |
 | W5 | Workflows and goals | 0 | 0 | 38 | 7 | 0 |
@@ -2550,9 +2554,9 @@ Refresh these numbers at the end of a session.
 | W15 | Performance | 3 | 0 | 27 | 7 | 5 |
 | W16 | Fork regression | 0 | 0 | 9 | 0 | 0 |
 
-Catalog rows: 1287. Pending: 51. Skipped: 10. Done: 937. Already: 160. Deferred: 129.
+Catalog rows: 1287. Pending: 50. Skipped: 10. Done: 937. Already: 160. Deferred: 130.
 
-**Next:** `v112-f02`.
+**Next:** `v112-x04`.
 
 ## Waves
 
@@ -2566,7 +2570,7 @@ Pending: 5. Done: 56 (`v111-x08`; `v109-x23`; `v109-x20`, D-508; `v109-x14`, D-5
 
 ### W3 — Permissions, sandbox, and config
 
-Pending: 8. Done: 50 (`v111-x17`, D-552; `v110-x19`, D-533; `v110-x15`, D-532; `v110-x04`, D-530; `v110-x01`, D-527; `v109-x13`, D-513; `v109-x09`, D-512; `v109-x07`, D-511; `v109-x06`; `v109-x03`, D-510; `v109-x01`; `v108-x25`, D-489; `v108-x22`, D-488; `v108-x03`, D-487; `v108-x02`, D-486; `v106-x04`; `v95-x04`; `v95-x03`; `v95-x02`; `v95-x01`; `v94-x06`; `v94-x05`; `v92-x01`; `v90-x17`; `v90-x16`; `v90-x09`; `v90-x06`; `v89-x10`; `v89-x02`; `v88-x12`, `v88-x19`, `v88-x30`, `v88-x35`, `v88-x55`, `v88-x56`). Already: 18 (`v111-x14`, D-551; `v111-x03`, D-550; `v110-x14`, D-531; `v110-x02`, D-528; `v99-x02`, D-389; `v94-f02`, D-357). Deferred: 16 (`v110-x25`, D-535; `v110-x21`, D-534; `v110-x03`, D-529; `v99-x10`; `v112-x03`; `v112-x08`; `v112-x12`; `v94-x01`, D-357; D-026, D-224, D-245). A bottom click on a question scrollbar, with the freeform row showing, stops on the last option. The click uses the same options-only total as the painted bar (`bottom_scrollbar_click_keeps_the_last_option_when_freeform_is_shown`). Look first: `xai-grok-permission-rules`, `xai-grok-workspace/src/permission`, and config types under `xai-grok-config` / `xai-grok-config-types`. Auto-review is the name this tree already uses for auto mode. Rejecting or cancelling a permission prompt leaves queued follow-ups in the queue for the next turn (`v84-x08`).
+Pending: 7. Done: 50 (`v111-x17`, D-552; `v110-x19`, D-533; `v110-x15`, D-532; `v110-x04`, D-530; `v110-x01`, D-527; `v109-x13`, D-513; `v109-x09`, D-512; `v109-x07`, D-511; `v109-x06`; `v109-x03`, D-510; `v109-x01`; `v108-x25`, D-489; `v108-x22`, D-488; `v108-x03`, D-487; `v108-x02`, D-486; `v106-x04`; `v95-x04`; `v95-x03`; `v95-x02`; `v95-x01`; `v94-x06`; `v94-x05`; `v92-x01`; `v90-x17`; `v90-x16`; `v90-x09`; `v90-x06`; `v89-x10`; `v89-x02`; `v88-x12`, `v88-x19`, `v88-x30`, `v88-x35`, `v88-x55`, `v88-x56`). Already: 18 (`v111-x14`, D-551; `v111-x03`, D-550; `v110-x14`, D-531; `v110-x02`, D-528; `v99-x02`, D-389; `v94-f02`, D-357). Deferred: 17 (`v112-f02`, D-566; `v110-x25`, D-535; `v110-x21`, D-534; `v110-x03`, D-529; `v99-x10`; `v112-x03`; `v112-x08`; `v112-x12`; `v94-x01`, D-357; D-026, D-224, D-245). A bottom click on a question scrollbar, with the freeform row showing, stops on the last option. The click uses the same options-only total as the painted bar (`bottom_scrollbar_click_keeps_the_last_option_when_freeform_is_shown`). Look first: `xai-grok-permission-rules`, `xai-grok-workspace/src/permission`, and config types under `xai-grok-config` / `xai-grok-config-types`. Auto-review is the name this tree already uses for auto mode. Rejecting or cancelling a permission prompt leaves queued follow-ups in the queue for the next turn (`v84-x08`).
 
 ### W6 — Memory
 
@@ -3443,7 +3447,7 @@ id | status | wave | kind | flag | covered | note
 - v111-x03 | already | W3 | Bug Fixes |  |  | **Starting a session** in a folder the sandbox profile cannot write shows a notice that names that folder.
 - v111-x14 | already | W3 | Bug Fixes |  |  | **Fixed handling of unreadable Claude settings files** so users now see warnings when permission rules cannot be loaded.
 - v111-x17 | done | W3 | Bug Fixes |  |  | **Sandbox notices** now correctly show folder names containing invisible characters.
-- v112-f02 | pending | W3 | Features |  |  | **On Linux, git over SSH** can reach the hosts a sandbox profile's network allow list permits.
+- v112-f02 | deferred | W3 | Features | no SSH allow path |  | **On Linux, git over SSH** can reach the hosts a sandbox profile's network allow list permits.
 - v112-x03 | deferred | W3 | Bug Fixes |  |  | **Session startup** works for teams that turned sandboxing off when a settings read is slow or fails.
 - v112-x04 | pending | W3 | Bug Fixes |  |  | **When a team turns sandboxing off**, Grok starts without that sandbox profile if you sign in with a token file or an API key.
 - v112-x08 | deferred | W3 | Bug Fixes |  |  | **`grok team switch`** runs under the strict and minimal sandbox profiles.
