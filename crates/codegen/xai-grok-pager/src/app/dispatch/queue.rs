@@ -341,6 +341,40 @@ pub(crate) fn drain_agent_queue(agent: &mut AgentView, notices: &mut Vec<String>
 }
 
 pub(super) fn maybe_drain_queue(agent: &mut AgentView, notices: &mut Vec<String>) -> QueueDrain {
+    let prelude = if agent.session.state.is_idle() {
+        paint_stopped_queued_compacts(agent)
+    } else {
+        Vec::new()
+    };
+    let mut drain = drain_local_queue(agent, notices);
+    if !prelude.is_empty() {
+        let mut effects = prelude;
+        effects.append(&mut drain.effects);
+        drain.effects = effects;
+    }
+    drain
+}
+
+/// A `/compact` the user stopped before it started opens its own turn, ahead of whatever prompt runs next.
+fn paint_stopped_queued_compacts(agent: &mut AgentView) -> Vec<Effect> {
+    let stopped = std::mem::take(&mut agent.stopped_queued_compacts);
+    let session_id = agent.chat_kind.then(|| agent.session.session_id.clone()).flatten();
+    let mut effects = Vec::new();
+    for text in stopped {
+        agent.scrollback.push_block(RenderBlock::UserPrompt(
+            crate::scrollback::blocks::UserPromptBlock::skill(text.clone()),
+        ));
+        agent
+            .scrollback
+            .push_block(RenderBlock::session_event(SessionEvent::CompactionCancelled));
+        if let Some(session_id) = session_id.clone() {
+            effects.push(Effect::RecordChatTypedCommand { session_id, text });
+        }
+    }
+    effects
+}
+
+fn drain_local_queue(agent: &mut AgentView, notices: &mut Vec<String>) -> QueueDrain {
     use crate::app::agent::QueueEntryKind;
     use crate::unified_log as ulog;
 

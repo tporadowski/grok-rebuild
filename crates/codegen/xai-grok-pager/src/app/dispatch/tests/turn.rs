@@ -12,6 +12,17 @@ fn get_agent(
     a
 }
 
+fn scrollback_turn_labels(agent: &crate::app::agent_view::AgentView) -> Vec<String> {
+    use crate::scrollback::block::RenderBlock;
+    (0..agent.scrollback.len())
+        .filter_map(|index| match agent.scrollback.entry(index).map(|entry| &entry.block) {
+            Some(RenderBlock::UserPrompt(prompt)) => Some(format!("user:{}", prompt.text)),
+            Some(RenderBlock::SessionEvent(event)) => Some(event.event.message()),
+            _ => None,
+        })
+        .collect()
+}
+
 fn nth<T>(xs: &[T], i: usize) -> &T {
     let Some(x) = xs.get(i) else {
         panic!("expected index {i}, len {}", xs.len());
@@ -946,6 +957,7 @@ fn ctrl_c_cancels_a_compact_queued_during_a_running_turn() {
         .collect();
     assert_eq!(rows, vec!["keep this", "/dream"]);
 
+    app.agents.get_mut(&id).unwrap().chat_kind = true;
     let effects = dispatch(
         Action::TaskComplete(TaskResult::PromptResponse {
             agent_id: id,
@@ -954,6 +966,12 @@ fn ctrl_c_cancels_a_compact_queued_during_a_running_turn() {
             prompt_id: None,
         }),
         &mut app,
+    );
+    assert!(
+        effects.iter().any(
+            |effect| matches!(effect, Effect::RecordChatTypedCommand { text, .. } if text == "/compact")
+        ),
+        "a Grok Build 2.0 chat records the stopped /compact, got {effects:?}"
     );
     assert!(
         effects.iter().any(
@@ -966,6 +984,23 @@ fn ctrl_c_cancels_a_compact_queued_during_a_running_turn() {
             .iter()
             .all(|effect| !matches!(effect, Effect::Compact { .. })),
         "the cancelled compact must not start when the turn ends, got {effects:?}"
+    );
+    let labels = scrollback_turn_labels(get_agent(&app, id));
+    let compact_at = labels
+        .iter()
+        .position(|label| label == "user:/compact")
+        .expect("the stopped /compact is shown");
+    let cancelled_at = labels
+        .iter()
+        .position(|label| label == "Compaction cancelled")
+        .expect("the stopped compact names the cancel");
+    let next_at = labels
+        .iter()
+        .position(|label| label == "user:keep this")
+        .expect("the following prompt still starts");
+    assert!(
+        compact_at < cancelled_at && cancelled_at < next_at,
+        "the stopped /compact opens its turn ahead of the next prompt, got {labels:?}"
     );
     assert_eq!(
         get_agent(&app, id)

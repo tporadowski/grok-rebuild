@@ -461,6 +461,7 @@ impl AgentView {
             status_context: None,
             last_status_line_size: None,
             chat_kind: false,
+            stopped_queued_compacts: Vec::new(),
             conversation_entry: false,
             app_chat_mode: false,
             #[cfg(feature = "local-workspace")]

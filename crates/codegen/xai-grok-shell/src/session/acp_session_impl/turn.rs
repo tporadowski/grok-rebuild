@@ -527,6 +527,17 @@ impl SessionActor {
     /// A chat still keeps that line, and `/goal status` when it arrives this way.
     /// A running turn writes the session-log echo only, so the live sample stays unchanged.
     pub(crate) async fn record_resume_visible_command(&self, text: &str) {
+        if typed_chat_history_command(text).is_some_and(|line| {
+            line.split_whitespace()
+                .next()
+                .is_some_and(|token| token.eq_ignore_ascii_case("/compact"))
+        }) {
+            // The compact never reached CompactSession. Record it once the turn is idle
+            // so the command opens the next turn instead of landing inside the one that stopped.
+            self.persist_typed_compact_prompt();
+            self.remember_chat_typed_command_when_idle(text).await;
+            return;
+        }
         if resume_visible_typed_command(text).is_none() {
             return;
         }

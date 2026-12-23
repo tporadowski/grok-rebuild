@@ -297,6 +297,11 @@ fn drop_queued_compact_commands(agent: &mut AgentView) {
         } => Some(*id),
         _ => None,
     };
+    for entry in agent.session.pending_prompts.iter() {
+        if queued_compact_command(entry) {
+            agent.stopped_queued_compacts.push(entry.text.clone());
+        }
+    }
     agent
         .session
         .pending_prompts

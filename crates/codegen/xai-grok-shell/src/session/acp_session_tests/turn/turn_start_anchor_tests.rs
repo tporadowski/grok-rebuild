@@ -287,6 +287,49 @@ fn chat_context_during_a_running_goal_lands_in_the_session_log() {
 }
 
 #[test]
+fn stopped_compact_records_a_host_turn_when_the_session_is_idle() {
+    block_on_session(|| {
+        current_thread_local(async {
+            let (gateway_tx, _gateway_rx) =
+                mpsc::unbounded_channel::<xai_acp_lib::AcpClientMessage>();
+            let (persistence_tx, mut persistence_rx) = mpsc::unbounded_channel::<PersistenceMsg>();
+            let mut actor =
+                create_test_actor(0, 256_000, 85, gateway_tx, persistence_tx).await;
+            actor.is_chat_kind = true;
+            let actor = Arc::new(actor);
+            while persistence_rx.try_recv().is_ok() {}
+            actor.record_resume_visible_command("/compact").await;
+            let message = persistence_rx
+                .try_recv()
+                .expect("stopped /compact persisted");
+            let PersistenceMsg::Update(crate::session::storage::SessionUpdate::Acp(
+                notification,
+            )) = message
+            else {
+                panic!("expected an ACP update, got {message:?}");
+            };
+            let acp::SessionUpdate::UserMessageChunk(chunk) = &notification.update else {
+                panic!("expected a user chunk, got {:?}", notification.update);
+            };
+            assert!(crate::session::storage::is_host_turn_chunk(chunk));
+            let acp::ContentBlock::Text(text) = &chunk.content else {
+                panic!("expected text, got {:?}", chunk.content);
+            };
+            assert_eq!(text.text, "/compact");
+            let texts: Vec<String> = actor
+                .chat_state_handle
+                .get_conversation()
+                .await
+                .iter()
+                .map(|item| item.text_content())
+                .filter(|text| text == "/compact")
+                .collect();
+            assert_eq!(texts, vec!["/compact".to_string()]);
+        });
+    });
+}
+
+#[test]
 fn typed_compact_persists_a_host_turn_prompt() {
     block_on_session(|| {
         current_thread_local(async {

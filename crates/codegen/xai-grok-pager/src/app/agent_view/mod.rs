@@ -951,6 +951,9 @@ pub struct AgentView {
     /// OR'd with sticky `--chat` for UI/focus matching (not the ACP rename
     /// `kind` bit); see [`Self::conversation_entry`].
     pub chat_kind: bool,
+    /// `/compact` rows removed because the user stopped the turn they were waiting on.
+    /// Painted when that turn is idle, before the next prompt, so each one opens its own turn.
+    pub(crate) stopped_queued_compacts: Vec<String>,
     /// Whether this session opened on the chat lane (ACP `kind=chat`).
     /// True for conversation-entry loads, `/chat` create, and sticky
     /// Build rows (those keep [`Self::chat_kind`] for UI only).
