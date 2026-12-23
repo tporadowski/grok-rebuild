@@ -209,6 +209,14 @@ fn read_holder(file: &mut File) -> LockHolder {
     }
 }
 
+/// A lock another process already holds.
+/// Unix `flock` reports that as [`io::ErrorKind::WouldBlock`].
+/// Windows `LockFileEx` reports `ERROR_LOCK_VIOLATION` (33), which is not `WouldBlock`,
+/// so login, renewal, and logout would otherwise fail instead of waiting.
+fn lock_is_held_by_another(err: &io::Error) -> bool {
+    err.kind() == io::ErrorKind::WouldBlock || err.raw_os_error() == Some(33)
+}
+
 enum LockAttempt {
     Acquired(File),
     Busy,
@@ -276,7 +284,7 @@ fn try_acquire_once(lock_path: &Path) -> LockAttempt {
             }
         }
 
-        Err(e) if e.kind() == io::ErrorKind::WouldBlock => LockAttempt::Busy,
+        Err(e) if lock_is_held_by_another(&e) => LockAttempt::Busy,
 
         Err(e) => {
             unified_log::warn(

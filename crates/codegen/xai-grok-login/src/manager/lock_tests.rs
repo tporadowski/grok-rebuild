@@ -12,6 +12,14 @@ fn inode_of(path: &Path) -> u64 {
 }
 
 #[test]
+fn a_windows_lock_violation_is_contention() {
+    let held = std::io::Error::from_raw_os_error(33);
+    assert!(lock_is_held_by_another(&held));
+    let other = std::io::Error::new(std::io::ErrorKind::PermissionDenied, "acl");
+    assert!(!lock_is_held_by_another(&other));
+}
+
+#[test]
 fn parse_holder_info_accepts_pid_ts_and_rejects_garbage() {
     assert_eq!(
         parse_holder_info("12345:1700000000"),
