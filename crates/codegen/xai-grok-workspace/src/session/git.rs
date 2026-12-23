@@ -1124,6 +1124,10 @@ struct DiffStatsResult {
     stats: HashMap<String, DiffFileStats>,
     paths: Vec<String>,
 }
+
+/// Blobs larger than this are treated as binary, so the changes panel does not
+/// line-diff them.
+const DIFF_MAX_TEXT_BYTES: i64 = 1_048_576;
 fn collect_diff_stats(
     repo: &Repository,
     from: &str,
@@ -1140,6 +1144,9 @@ fn collect_diff_stats(
             .recurse_untracked_dirs(true)
             .show_untracked_content(true);
     }
+    // A multi-megabyte text file otherwise gets a full line diff. The changes
+    // panel lists it as binary instead of hanging on that walk.
+    opts.max_size(DIFF_MAX_TEXT_BYTES);
     if let Some(specs) = pathspecs {
         for spec in specs {
             opts.pathspec(spec);

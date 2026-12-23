@@ -1218,6 +1218,34 @@ async fn test_status_with_split_index_falls_back_to_cli() {
 }
 
 #[tokio::test]
+async fn a_large_untracked_file_stays_listed_without_a_line_diff() {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = git2::Repository::init(tmp.path()).unwrap();
+    let sig = git2::Signature::now("test", "test@test.com").unwrap();
+    let tree_id = repo.index().unwrap().write_tree().unwrap();
+    let tree = repo.find_tree(tree_id).unwrap();
+    repo.commit(Some("HEAD"), &sig, &sig, "init", &tree, &[])
+        .unwrap();
+    let big = vec![b'a'; 2 * 1024 * 1024];
+    std::fs::write(tmp.path().join("big.txt"), big).unwrap();
+
+    let data = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        status(tmp.path(), true, true, false, true),
+    )
+    .await
+    .expect("a large untracked file must not hang the changes panel")
+    .expect("status");
+    let file = data
+        .unstaged
+        .iter()
+        .find(|f| f.path == "big.txt")
+        .expect("the large file stays in the list");
+    assert_eq!(file.additions, 0);
+    assert!(file.patch.as_ref().is_none_or(|patch| patch.len() < 4096));
+}
+
+#[tokio::test]
 async fn test_status_via_cli_on_real_repo() {
     if std::env::var("BAZEL_TEST").is_ok() {
         return;
