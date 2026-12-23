@@ -56,6 +56,10 @@ Never decompile the official `grok` binary and never paste recovered pseudocode 
 
 Append new entries as `D-019`, `D-020`, and so on. Do not renumber.
 
+### D-586 — No team holds a permission card
+
+`v113-x01`. Shell approval cards already name an Auto-review block or a missed review (`auto_review_notice`, `enqueue_permission`). The hub permission payload does not carry that notice (`request_permission_via_hub`). Searched permission cards, Auto-review meta, the dashboard peek, sandbox holds, and team policy. Nothing names a team that holds a permission card, so there is no missing note to put back. The next pending row is `v113-x07`.
+
 ### D-585 — Typed commands stay ahead of compaction lines
 
 `v113-x19`. A typed command is still in the persistence merge buffer when a compaction line is written. Rewind markers and compaction checkpoints already flushed that buffer. Compact start, completion, failure, and cancel now do too, so a reopen that contains goal rounds shows `/context` and `/compact` before `auto_compact_started`. A compaction line sent first still stays first. The next pending row is `v113-x01`.
@@ -2614,7 +2618,7 @@ Refresh these numbers at the end of a session.
 |---|---|---:|---:|---:|---:|---:|
 | W1 | Breaking changes | 0 | 0 | 6 | 0 | 2 |
 | W2 | CLI surface | 1 | 0 | 60 | 22 | 23 |
-| W3 | Permissions, sandbox, and config | 2 | 0 | 53 | 18 | 19 |
+| W3 | Permissions, sandbox, and config | 1 | 0 | 53 | 18 | 20 |
 | W6 | Memory | 0 | 0 | 6 | 1 | 0 |
 | W4 | Hooks | 1 | 0 | 33 | 10 | 4 |
 | W5 | Workflows and goals | 0 | 0 | 38 | 7 | 0 |
@@ -2630,9 +2634,9 @@ Refresh these numbers at the end of a session.
 | W15 | Performance | 2 | 0 | 27 | 8 | 5 |
 | W16 | Fork regression | 0 | 0 | 9 | 0 | 0 |
 
-Catalog rows: 1287. Pending: 33. Skipped: 10. Done: 946. Already: 163. Deferred: 135.
+Catalog rows: 1287. Pending: 32. Skipped: 10. Done: 946. Already: 163. Deferred: 136.
 
-**Next:** `v113-x01`.
+**Next:** `v113-x07`.
 
 ## Waves
 
@@ -2646,7 +2650,7 @@ Pending: 1. Done: 60 (`v113-x19`, D-585; `v113-x15`, D-584; `v113-x13`, D-583; `
 
 ### W3 — Permissions, sandbox, and config
 
-Pending: 2. Done: 53 (`v112-x23`, D-571; `v112-x19`, D-569; `v112-x14`, D-568; `v111-x17`, D-552; `v110-x19`, D-533; `v110-x15`, D-532; `v110-x04`, D-530; `v110-x01`, D-527; `v109-x13`, D-513; `v109-x09`, D-512; `v109-x07`, D-511; `v109-x06`; `v109-x03`, D-510; `v109-x01`; `v108-x25`, D-489; `v108-x22`, D-488; `v108-x03`, D-487; `v108-x02`, D-486; `v106-x04`; `v95-x04`; `v95-x03`; `v95-x02`; `v95-x01`; `v94-x06`; `v94-x05`; `v92-x01`; `v90-x17`; `v90-x16`; `v90-x09`; `v90-x06`; `v89-x10`; `v89-x02`; `v88-x12`, `v88-x19`, `v88-x30`, `v88-x35`, `v88-x55`, `v88-x56`). Already: 18 (`v111-x14`, D-551; `v111-x03`, D-550; `v110-x14`, D-531; `v110-x02`, D-528; `v99-x02`, D-389; `v94-f02`, D-357). Deferred: 19 (`v112-x21`, D-570; `v112-x04`, D-567; `v112-f02`, D-566; `v110-x25`, D-535; `v110-x21`, D-534; `v110-x03`, D-529; `v99-x10`; `v112-x03`; `v112-x08`; `v112-x12`; `v94-x01`, D-357; D-026, D-224, D-245). A bottom click on a question scrollbar, with the freeform row showing, stops on the last option. The click uses the same options-only total as the painted bar (`bottom_scrollbar_click_keeps_the_last_option_when_freeform_is_shown`). Look first: `xai-grok-permission-rules`, `xai-grok-workspace/src/permission`, and config types under `xai-grok-config` / `xai-grok-config-types`. Auto-review is the name this tree already uses for auto mode. Rejecting or cancelling a permission prompt leaves queued follow-ups in the queue for the next turn (`v84-x08`).
+Pending: 1. Done: 53 (`v112-x23`, D-571; `v112-x19`, D-569; `v112-x14`, D-568; `v111-x17`, D-552; `v110-x19`, D-533; `v110-x15`, D-532; `v110-x04`, D-530; `v110-x01`, D-527; `v109-x13`, D-513; `v109-x09`, D-512; `v109-x07`, D-511; `v109-x06`; `v109-x03`, D-510; `v109-x01`; `v108-x25`, D-489; `v108-x22`, D-488; `v108-x03`, D-487; `v108-x02`, D-486; `v106-x04`; `v95-x04`; `v95-x03`; `v95-x02`; `v95-x01`; `v94-x06`; `v94-x05`; `v92-x01`; `v90-x17`; `v90-x16`; `v90-x09`; `v90-x06`; `v89-x10`; `v89-x02`; `v88-x12`, `v88-x19`, `v88-x30`, `v88-x35`, `v88-x55`, `v88-x56`). Already: 18 (`v111-x14`, D-551; `v111-x03`, D-550; `v110-x14`, D-531; `v110-x02`, D-528; `v99-x02`, D-389; `v94-f02`, D-357). Deferred: 20 (`v113-x01`, D-586; `v112-x21`, D-570; `v112-x04`, D-567; `v112-f02`, D-566; `v110-x25`, D-535; `v110-x21`, D-534; `v110-x03`, D-529; `v99-x10`; `v112-x03`; `v112-x08`; `v112-x12`; `v94-x01`, D-357; D-026, D-224, D-245). A bottom click on a question scrollbar, with the freeform row showing, stops on the last option. The click uses the same options-only total as the painted bar (`bottom_scrollbar_click_keeps_the_last_option_when_freeform_is_shown`). Look first: `xai-grok-permission-rules`, `xai-grok-workspace/src/permission`, and config types under `xai-grok-config` / `xai-grok-config-types`. Auto-review is the name this tree already uses for auto mode. Rejecting or cancelling a permission prompt leaves queued follow-ups in the queue for the next turn (`v84-x08`).
 
 ### W6 — Memory
 
@@ -3532,7 +3536,7 @@ id | status | wave | kind | flag | covered | note
 - v112-x19 | done | W3 | Bug Fixes |  |  | **Sandbox profiles** start when a denied path is spelled through a symlink or `..`.
 - v112-x21 | deferred | W3 | Bug Fixes | no Windows UI sandbox |  | **On Windows, Grok starts** in a sandbox that has disabled the Windows UI libraries.
 - v112-x23 | done | W3 | Bug Fixes |  |  | **A sandbox error** for a deny pattern that matches a symlink names the pattern and how to fix it.
-- v113-x01 | pending | W3 | Bug Fixes |  |  | **Auto-review notes** show again on permission cards that a team is holding.
+- v113-x01 | deferred | W3 | Bug Fixes | no team-held card |  | **Auto-review notes** show again on permission cards that a team is holding.
 - v113-x07 | pending | W3 | Bug Fixes |  |  | **/session-info** shows how the sandbox profile holds a command's network access.
 - v86-x23 | done | W9 | Bug Fixes |  |  | The file-search and prompt-history panels no longer crash on very short terminals.
 - v86-x24 | done | W14 | Bug Fixes |  |  | Plan approval text in minimal mode matches the fullscreen version.
