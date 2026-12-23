@@ -917,7 +917,49 @@
             .collect()
     }
 
+    fn type_text(pw: &mut PromptWidget, text: &str) {
+        for ch in text.chars() {
+            pw.handle_key(&KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE));
+        }
+    }
+
     #[test]
+    fn paste_drops_a_prefix_just_typed_from_the_same_text() {
+        let mut pw = PromptWidget::new();
+        type_text(&mut pw, "hel");
+        assert_eq!(
+            pw.handle_paste("hello\nworld\nagain\nmore"),
+            PromptEvent::Edited
+        );
+        assert_eq!(pw.textarea.text(), "hello\nworld\nagain\nmore");
+        assert_eq!(paste_chip_label(&pw), "[Pasted: 4 lines]");
+    }
+
+    #[test]
+    fn paste_keeps_typed_text_that_is_not_its_prefix() {
+        let mut pw = PromptWidget::new();
+        type_text(&mut pw, "xy");
+        pw.handle_paste("hello\nworld\nagain\nmore");
+        assert!(
+            pw.textarea.text().starts_with("xyhello\n"),
+            "unrelated typing stays, got {:?}",
+            pw.textarea.text()
+        );
+    }
+
+    #[test]
+    fn paste_keeps_a_prefix_typed_before_the_leak_window() {
+        let mut pw = PromptWidget::new();
+        type_text(&mut pw, "hel");
+        pw.expire_rapid_typed();
+        pw.handle_paste("hello\nworld\nagain\nmore");
+        assert!(
+            pw.textarea.text().starts_with("helhello\n"),
+            "an older prefix stays typed, got {:?}",
+            pw.textarea.text()
+        );
+    }
+
     fn paste_paragraph_separators_create_chip() {
         // Rich-text clipboards (macOS voice memos) separate paragraphs with U+2029, which str::lines() does not split on
         let mut pw = PromptWidget::new();

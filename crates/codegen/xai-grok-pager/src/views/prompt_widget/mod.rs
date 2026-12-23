@@ -48,6 +48,17 @@ pub const KIND_IMAGE: ElementKind = ElementKind(3);
 
 /// Byte size at which a single-line paste is chipped (display only, not an offload threshold).
 const PASTE_CHIP_DISPLAY_BYTES: usize = 10_000;
+/// Keys inserted inside this window can still be the start of a paste the terminal also delivers as keys.
+const PASTE_LEAK_WINDOW: std::time::Duration = std::time::Duration::from_millis(100);
+/// Longer than this, the burst is typing, not the first characters of a paste.
+const PASTE_LEAK_MAX_BYTES: usize = 32;
+
+fn is_plain_char_key(key: &KeyEvent) -> bool {
+    matches!(key.code, KeyCode::Char(_))
+        && (key.modifiers.is_empty()
+            || key.modifiers == KeyModifiers::SHIFT
+            || crate::input::key::is_altgr(key.modifiers))
+}
 
 pub use crate::prompt_images::PROMPT_IMAGES_TRACING_TARGET;
 
@@ -841,6 +852,9 @@ pub struct PromptWidget {
     model_list_just_opened: bool,
     /// Insert/Normal state for `[keys] vim = "all"`. Idle in Insert when that setting is off.
     vim_prompt: vim::VimPrompt,
+    /// Characters a key just inserted. A paste that starts with them drops them, so they are not also typed input.
+    rapid_typed: String,
+    rapid_typed_at: Option<std::time::Instant>,
 }
 
 /// Prefix display width (`"❯ "` or `"> "`, both 2 columns).
@@ -905,6 +919,8 @@ impl PromptWidget {
             completion_accepted: false,
             model_list_just_opened: false,
             vim_prompt: vim::VimPrompt::default(),
+            rapid_typed: String::new(),
+            rapid_typed_at: None,
         };
         // Same fail-closed gate as AgentView: /dashboard is hidden in
         // CommandRegistry::new until dashboard_enabled() reveals it.
@@ -1294,6 +1310,7 @@ impl PromptWidget {
             self.slash_cancel_preview();
         }
         self.textarea.set_text(text);
+        self.clear_rapid_typed();
         // Suggestion state (ghost, dropdown items, pending fetches) is tied to a SPECIFIC draft
         // Every wholesale content swap (empty or not) invalidates it, so nothing stale survives into (or lands over) the new text
         self.suggestions.invalidate_draft();
@@ -2247,6 +2264,7 @@ impl PromptWidget {
         if changed {
             // Image chips only change with the text, so skip the resync on selection/cursor-only changes (held Shift+arrow extends)
             if text_changed {
+                self.note_rapid_typed_edit(key, old_cursor, new_cursor, old_selection.is_some());
                 self.sync_images_with_textarea();
             }
             self.update_file_search_context();
@@ -2654,10 +2672,107 @@ impl PromptWidget {
     /// Trailing newlines in the inline path are preserved so that split batches (Windows) accumulate
     /// correctly. Repasting a chip's exact content while the cursor is on or right after it expands
     /// that chip instead of inserting a duplicate.
+    /// A plain character insert extends the leak window. Anything else forgets it.
+    fn note_rapid_typed_edit(
+        &mut self,
+        key: &KeyEvent,
+        old_cursor: usize,
+        new_cursor: usize,
+        had_selection: bool,
+    ) {
+        if had_selection {
+            self.clear_rapid_typed();
+            return;
+        }
+        let inserted = (new_cursor > old_cursor && is_plain_char_key(key))
+            .then(|| {
+                self.textarea
+                    .text()
+                    .get(old_cursor..new_cursor)
+                    .map(str::to_owned)
+            })
+            .flatten();
+        if let Some(inserted) = inserted {
+            self.push_rapid_typed(&inserted);
+            return;
+        }
+        let deleted_tail = if new_cursor < old_cursor && old_cursor - new_cursor <= self.rapid_typed.len()
+        {
+            let keep = self.rapid_typed.len() - (old_cursor - new_cursor);
+            self.textarea.text().get(..new_cursor).is_some_and(|head| {
+                self.rapid_typed
+                    .get(..keep)
+                    .is_some_and(|prefix| head.ends_with(prefix))
+            })
+            .then_some(keep)
+        } else {
+            None
+        };
+        if let Some(keep) = deleted_tail {
+            self.rapid_typed.truncate(keep);
+            self.rapid_typed_at = Some(std::time::Instant::now());
+            return;
+        }
+        self.clear_rapid_typed();
+    }
+
+    fn push_rapid_typed(&mut self, inserted: &str) {
+        let now = std::time::Instant::now();
+        let fresh = self
+            .rapid_typed_at
+            .is_some_and(|at| now.saturating_duration_since(at) <= PASTE_LEAK_WINDOW);
+        if !fresh {
+            self.rapid_typed.clear();
+        }
+        if self.rapid_typed.len() + inserted.len() > PASTE_LEAK_MAX_BYTES {
+            self.clear_rapid_typed();
+            return;
+        }
+        self.rapid_typed.push_str(inserted);
+        self.rapid_typed_at = Some(now);
+    }
+
+    fn clear_rapid_typed(&mut self) {
+        self.rapid_typed.clear();
+        self.rapid_typed_at = None;
+    }
+
+    #[cfg(test)]
+    fn expire_rapid_typed(&mut self) {
+        self.rapid_typed_at = std::time::Instant::now().checked_sub(
+            PASTE_LEAK_WINDOW + std::time::Duration::from_millis(5),
+        );
+    }
+
+    /// Drop keystrokes that are the start of this paste. The terminal delivered them as typed input before the paste.
+    fn drop_typed_paste_prefix(&mut self, paste: &str) {
+        let leaked = std::mem::take(&mut self.rapid_typed);
+        let at = self.rapid_typed_at.take();
+        let Some(at) = at else {
+            return;
+        };
+        if at.elapsed() > PASTE_LEAK_WINDOW || leaked.is_empty() || !paste.starts_with(&leaked) {
+            return;
+        }
+        let cursor = self.textarea.cursor();
+        let Some(start) = cursor.checked_sub(leaked.len()) else {
+            return;
+        };
+        if self.textarea.text().get(start..cursor) != Some(leaked.as_str()) {
+            return;
+        }
+        let graphemes = {
+            use unicode_segmentation::UnicodeSegmentation;
+            leaked.graphemes(true).count()
+        };
+        self.textarea.delete_backward(graphemes);
+    }
+
     pub fn handle_paste(&mut self, text: &str) -> PromptEvent {
         if text.is_empty() {
             return PromptEvent::Ignored;
         }
+        self.drop_typed_paste_prefix(text);
         self.post_insert_image_preview = None;
 
         let text = normalize_line_breaks(text);
