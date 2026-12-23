@@ -368,6 +368,19 @@ fn sanitize_model_debug_text(text: &str) -> String {
     sanitized
 }
 
+/// A Grok Build access refusal is the sentence itself. It does not take a "Turn failed" prefix.
+fn build_access_refusal_line(error: &str) -> Option<String> {
+    let lower = error.to_ascii_lowercase();
+    const MARKERS: &[&str] = &[
+        "this account is not permitted to use grok build",
+        "the model grok-build does not exist or your team does not have access",
+        "your team does not have access",
+    ];
+    let start = MARKERS.iter().find_map(|marker| lower.find(marker))?;
+    let sentence = error.get(start..)?.trim();
+    (!sentence.is_empty()).then(|| sentence.to_string())
+}
+
 /// Detail shown on a turn-failed row.
 /// A leading generic `Request failed:` is dropped so the row does not repeat it.
 /// `Request failed (400):` and other status-coded prefixes stay.
@@ -420,21 +433,18 @@ impl SessionEvent {
                     format_duration(*elapsed)
                 )
             }
-            SessionEvent::TurnFailed {
-                error,
-                elapsed: Some(elapsed),
-            } => {
-                format!(
-                    "Turn failed in {}: {}",
-                    format_duration(*elapsed),
-                    turn_failed_row_detail(error)
-                )
-            }
-            SessionEvent::TurnFailed {
-                error,
-                elapsed: None,
-            } => {
-                format!("Turn failed: {}", turn_failed_row_detail(error))
+            SessionEvent::TurnFailed { error, elapsed } => {
+                if let Some(refusal) = build_access_refusal_line(error) {
+                    refusal
+                } else if let Some(elapsed) = elapsed {
+                    format!(
+                        "Turn failed in {}: {}",
+                        format_duration(*elapsed),
+                        turn_failed_row_detail(error)
+                    )
+                } else {
+                    format!("Turn failed: {}", turn_failed_row_detail(error))
+                }
             }
             SessionEvent::CompactionStarted { percentage, reason } => {
                 if reason == MODEL_FAMILY_SWITCH_COMPACT_BANNER {
@@ -923,6 +933,26 @@ mod tests {
         assert_eq!(
             event.message(),
             "Agent was unable to make progress. Turn ended in 45s."
+        );
+    }
+
+    #[test]
+    fn build_access_refusal_omits_the_turn_failed_prefix() {
+        let account = SessionEvent::TurnFailed {
+            error: "This account is not permitted to use Grok Build. Run `/login` with another account.".into(),
+            elapsed: Some(Duration::from_secs(3)),
+        };
+        assert_eq!(
+            account.message(),
+            "This account is not permitted to use Grok Build. Run `/login` with another account."
+        );
+        let team = SessionEvent::TurnFailed {
+            error: "Request failed (404): The model grok-build does not exist or your team does not have access".into(),
+            elapsed: None,
+        };
+        assert_eq!(
+            team.message(),
+            "The model grok-build does not exist or your team does not have access"
         );
     }
 
