@@ -846,11 +846,21 @@ pub(crate) fn build_session_entry_data(
                     collapsible: false,
                 };
             };
-            let summary = if entry.summary.is_empty() {
+            let mut summary = if entry.summary.is_empty() {
                 "(no prompt)".to_string()
             } else {
                 entry.summary.clone()
             };
+            if entry.num_messages == 0
+                && let Some(branch) = entry
+                    .branch
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|branch| !branch.is_empty())
+                && !summary.contains(branch)
+            {
+                summary = format!("{summary} ({branch})");
+            }
             let right_text = format_time_ago(entry.last_active_at.unwrap_or(entry.updated_at));
             let is_selected = !state.selection_hidden && fi == state.selected;
             let collapsible = !crate::app::is_foreign_picker_source(&entry.source);
@@ -1746,6 +1756,25 @@ mod tests {
             border, "│",
             "row {msg_y} painted over the right border ({border:?}):\n{text}"
         );
+    }
+
+    #[test]
+    fn titled_session_before_the_first_turn_shows_its_branch() {
+        let mut entry = make_entry("titled", "repo");
+        entry.summary = "Ship the list".into();
+        entry.num_messages = 0;
+        entry.branch = Some("feature/list".into());
+        let state = PickerState::default();
+        let built = build_session_entry_data(
+            std::slice::from_ref(&entry),
+            &[0],
+            &state,
+            80,
+            OpenSessionRows::none(),
+        );
+        let shown = &built[0].summary;
+        assert!(shown.contains("Ship the list"), "{shown}");
+        assert!(shown.contains("feature/list"), "{shown}");
     }
 
     fn make_entry(id: &str, repo: &str) -> SessionPickerEntry {

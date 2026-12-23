@@ -314,10 +314,24 @@ fn session_list_summary(session: &MergedSession) -> String {
         return "(no summary)".to_string();
     };
     let cleaned = clean_session_title(&raw);
-    if cleaned.is_empty() {
+    let title = if cleaned.is_empty() {
         "(no summary)".to_string()
     } else {
         cleaned
+    };
+    // A title written before the first turn replaces the empty-session label.
+    // The branch the session was created on still belongs on that row.
+    if session.num_messages == 0
+        && let Some(branch) = session
+            .branch
+            .as_deref()
+            .map(str::trim)
+            .filter(|branch| !branch.is_empty())
+        && !title.contains(branch)
+    {
+        format!("{title} ({branch})")
+    } else {
+        title
     }
 }
 
@@ -472,6 +486,23 @@ mod tests {
         row.rsplit_once("  ")
             .map(|(_, summary)| summary)
             .unwrap_or(row)
+    }
+
+    #[test]
+    fn titled_session_before_the_first_turn_lists_its_branch() {
+        let session = MergedSession {
+            summary: "Ship the list".into(),
+            num_messages: 0,
+            branch: Some("feature/list".into()),
+            ..MergedSession::default()
+        };
+        let shown = session_list_summary(&session);
+        assert!(shown.contains("Ship the list"), "{shown}");
+        assert!(shown.contains("feature/list"), "{shown}");
+
+        let mut started = session.clone();
+        started.num_messages = 1;
+        assert_eq!(session_list_summary(&started), "Ship the list");
     }
 
     #[test]
