@@ -615,6 +615,9 @@ pub async fn run_cli_logout(
     } else {
         eprintln!("Logged out");
     }
+    if result.server_sign_out_warning == Some(xai_grok_login::SERVER_SIGN_OUT_FAILED) {
+        anyhow::bail!(xai_grok_login::SERVER_SIGN_OUT_FAILED);
+    }
     if let Some(warning) = result.server_sign_out_warning {
         eprintln!("{warning}");
     }

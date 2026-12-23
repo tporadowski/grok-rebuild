@@ -980,6 +980,9 @@ async fn run_cli_login_steps(
 /// Shown when `/logout` cleared a login and no server sign-out was posted.
 pub const NO_SERVER_SIGN_OUT_WARNING: &str =
     "Logged out on this computer. No server sign-out was sent.";
+/// Shown when a full logout posted the server sign-out and the server did not complete it.
+pub const SERVER_SIGN_OUT_FAILED: &str =
+    "Logged out on this computer. The server sign-out could not be completed.";
 /// Result of a logout operation.
 /// Both the CLI subcommand and the ACP `/logout` slash command use it, so the presentation layer formats the outcome without duplicating auth logic.
 pub struct LogoutResult {
@@ -996,6 +999,7 @@ pub struct LogoutResult {
 /// `revoked` and `rejected` did. `not_attempted` is an empty or scoped logout.
 fn server_sign_out_warning(outcome: &str) -> Option<&'static str> {
     match outcome {
+        "rejected" => Some(SERVER_SIGN_OUT_FAILED),
         "not_browser" | "no_issuer" | "no_client" | "no_refresh_token" | "not_sent" => {
             Some(NO_SERVER_SIGN_OUT_WARNING)
         }
@@ -2351,9 +2355,10 @@ mod tests {
         let hits = hits.lock();
         assert_eq!(hits.len(), 1);
         assert!(hits[0].refresh_still_on_disk);
-        assert!(
-            result.server_sign_out_warning.is_none(),
-            "a refused revocation was still posted"
+        assert_eq!(
+            result.server_sign_out_warning,
+            Some(SERVER_SIGN_OUT_FAILED),
+            "a refused revocation did not complete the server sign-out"
         );
     }
     #[tokio::test]

@@ -61,6 +61,7 @@ pub use flow::{
 };
 pub use flow::{
     AuthUrlInfo, AuthUrlMode, LoginTransportOverride, LogoutResult, NO_SERVER_SIGN_OUT_WARNING,
+    SERVER_SIGN_OUT_FAILED,
     ensure_authenticated,
     ensure_authenticated_or_noninteractive, ensure_authenticated_with_override, perform_logout,
     run_cli_login, try_ensure_fresh_auth,
