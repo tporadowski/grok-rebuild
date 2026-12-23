@@ -48,12 +48,6 @@ pub(crate) const INTERIM_INTERVAL: Duration = Duration::from_millis(800);
 /// Interims stop past this much audio; re-uploading a longer clip every few seconds costs more than it shows.
 pub(crate) const INTERIM_MAX_CLIP: Duration = Duration::from_secs(90);
 
-/// When the audio recorded after an interim's snapshot is shorter than this, that interim's transcript is promoted
-/// to the final without another request, so the words settle as soon as the mic closes instead of one round trip
-/// later. The tradeoff: a syllable spoken inside that window is lost, the same tradeoff the streaming route makes
-/// when its socket closes on release.
-pub(crate) const FINAL_REUSE_TAIL: Duration = Duration::from_millis(250);
-
 /// An interim that takes longer than this is abandoned; the next tick tries again with more audio.
 pub(crate) const INTERIM_TIMEOUT: Duration = Duration::from_secs(20);
 
@@ -83,7 +77,8 @@ struct Delivered {
 /// One request in flight at a time; a tick that finds one running, or no new audio since the last attempted
 /// snapshot, is skipped. Transient failures and empty transcripts are logged and ignored (the final after stop has
 /// its own error path); a fatal refusal is kept in `refused` so collection can end the session at once.
-/// [`Interims::finish`] reuses an interim whose tail is under [`FINAL_REUSE_TAIL`], else runs a full-clip request.
+/// [`Interims::finish`] reuses an interim only when its snapshot is the whole clip. Audio recorded after that
+/// snapshot is transcribed with the clip, so the end of the recording stays in the transcript.
 pub(crate) struct Interims {
     transcriber: SharedClipTranscriber,
     sample_rate: u32,
@@ -96,8 +91,8 @@ pub(crate) struct Interims {
     next_at: Instant,
 }
 
-/// Which path produced the final; the `Reuse*` paths skipped a request because the audio after that snapshot was
-/// under [`FINAL_REUSE_TAIL`].
+/// Which path produced the final. The `Reuse*` paths skipped a request because that snapshot already covered
+/// every byte of the clip.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum FinalPath {
     ReuseDelivered,
@@ -188,8 +183,10 @@ impl Interims {
         }
     }
 
-    fn tail_after(&self, snapshot_len: usize, pcm_len: usize) -> Duration {
-        self.duration_of(pcm_len.saturating_sub(snapshot_len))
+    /// True when `snapshot_len` already includes every recorded byte. A later byte is the end of the
+    /// recording and has to be transcribed with the clip.
+    fn snapshot_covers(snapshot_len: usize, pcm_len: usize) -> bool {
+        pcm_len <= snapshot_len
     }
 
     /// The mic has closed and `pcm` is the whole clip: emits the session's one final (or its error). `None` means
@@ -207,14 +204,14 @@ impl Interims {
 
     async fn finish_inner(&mut self, pcm: &[u8]) -> Option<FinalPath> {
         if let Some(delivered) = &self.delivered
-            && self.tail_after(delivered.snapshot_len, pcm.len()) < FINAL_REUSE_TAIL
+            && Self::snapshot_covers(delivered.snapshot_len, pcm.len())
         {
             let text = delivered.text.clone();
             let _ = self.out.send(VoiceEvent::UtteranceFinal { text }).await;
             return Some(FinalPath::ReuseDelivered);
         }
         if let Some(mut in_flight) = self.in_flight.take() {
-            if self.tail_after(in_flight.snapshot_len, pcm.len()) < FINAL_REUSE_TAIL {
+            if Self::snapshot_covers(in_flight.snapshot_len, pcm.len()) {
                 match tokio::time::timeout(REUSE_WAIT, &mut in_flight.task).await {
                     Ok(Ok(Ok(text))) if !text.trim().is_empty() => {
                         let _ = self.out.send(VoiceEvent::UtteranceFinal { text }).await;

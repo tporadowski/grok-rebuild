@@ -643,30 +643,36 @@ async fn no_speech_watchdog_ends_a_silent_recording() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn final_reuses_the_delivered_interim_only_when_the_tail_is_short() {
-    // Snapshots at 0.6 … 4.6 s
-    for (stop_at, requests, path, final_text) in [
-        (4.7, 6, FinalPath::ReuseDelivered, "t5"),
-        (4.9, 7, FinalPath::Full, "t6"),
-    ] {
+async fn a_short_tail_is_transcribed_with_the_whole_clip() {
+    // Snapshots at 0.6 … 4.6 s. Stopping 0.1s later used to reuse "t5" and drop that audio.
+    for stop_at in [4.7, 4.9] {
         let (transcriber, _release) = ScriptedTranscriber::shared(indexed, vec![]);
         let (mut interims, mut events) = interims_for(&transcriber);
         let (pcm, _) = record_for(&mut interims, stop_at, true).await.unwrap();
         assert_eq!(6, transcriber.pcm_lens().len());
-        assert_eq!(Some(path), interims.finish(&pcm).await, "stop at {stop_at}");
-        assert_eq!(requests, transcriber.pcm_lens().len(), "stop at {stop_at}");
         assert_eq!(
-            Some(final_(final_text)),
+            Some(FinalPath::Full),
+            interims.finish(&pcm).await,
+            "stop at {stop_at}"
+        );
+        assert_eq!(7, transcriber.pcm_lens().len(), "stop at {stop_at}");
+        assert_eq!(
+            Some(&secs(stop_at)),
+            transcriber.pcm_lens().last(),
+            "the final request is the whole recording, stop at {stop_at}"
+        );
+        assert_eq!(
+            Some(final_("t6")),
             events_so_far(&mut events).pop(),
             "stop at {stop_at}"
         );
     }
 }
 
-/// An in-flight interim the final could reuse is waited on for at most [`REUSE_WAIT`]; past that the full request
-/// goes out and the words settle from it, so a hung interim never adds its whole timeout to release-to-final.
+/// A hung interim that stops short of the clip is not waited on. The full recording, including the
+/// audio after that snapshot, is transcribed at once.
 #[tokio::test(start_paused = true)]
-async fn hung_reusable_interim_is_overtaken_by_the_full_request() {
+async fn a_hung_interim_does_not_drop_the_tail() {
     let (transcriber, _release) = ScriptedTranscriber::shared(indexed, vec![5]);
     let (mut interims, mut events) = interims_for(&transcriber);
     let (pcm, _) = record_for(&mut interims, 4.7, true).await.unwrap();
@@ -675,14 +681,16 @@ async fn hung_reusable_interim_is_overtaken_by_the_full_request() {
 
     let stopped = Instant::now();
     assert_eq!(Some(FinalPath::Full), interims.finish(&pcm).await);
-    assert_eq!(REUSE_WAIT, stopped.elapsed());
+    assert_eq!(Duration::ZERO, stopped.elapsed());
     assert_eq!(7, transcriber.pcm_lens().len(), "the full request went out");
+    assert_eq!(Some(&secs(4.7)), transcriber.pcm_lens().last());
     assert_eq!(vec![final_("t6")], events_so_far(&mut events));
 }
 
+/// An interim still out at the stop is not the transcript when audio was recorded after its snapshot.
 #[tokio::test(start_paused = true)]
-async fn final_reuses_the_in_flight_interim_when_its_tail_is_short() {
-    let (transcriber, release) = ScriptedTranscriber::shared(indexed, vec![5]);
+async fn an_in_flight_interim_does_not_replace_a_short_tail() {
+    let (transcriber, _release) = ScriptedTranscriber::shared(indexed, vec![5]);
     let (mut interims, mut events) = interims_for(&transcriber);
     let (pcm, _) = record_for(&mut interims, 4.7, true).await.unwrap();
     assert_eq!(6, transcriber.pcm_lens().len());
@@ -692,14 +700,10 @@ async fn final_reuses_the_in_flight_interim_when_its_tail_is_short() {
         "the sixth request is still out"
     );
 
-    let (path, event) = tokio::join!(
-        interims.finish(&pcm),
-        transcriber.release_then_recv(&release, &mut events, 5)
-    );
-    assert_eq!(Some(FinalPath::ReuseInFlight), path);
-    assert_eq!(6, transcriber.pcm_lens().len(), "no final request");
-    assert_eq!(final_("t5"), event);
-    assert!(events_so_far(&mut events).is_empty());
+    assert_eq!(Some(FinalPath::Full), interims.finish(&pcm).await);
+    assert_eq!(7, transcriber.pcm_lens().len(), "the whole clip is transcribed");
+    assert_eq!(Some(&secs(4.7)), transcriber.pcm_lens().last());
+    assert_eq!(vec![final_("t6")], events_so_far(&mut events));
 }
 
 /// The interim in flight at the stop whose tail is too long still lands while the full final runs; when the final
