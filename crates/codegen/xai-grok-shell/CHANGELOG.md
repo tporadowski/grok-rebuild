@@ -1,5 +1,46 @@
 # Changelog
 
+# 1.0.110 — 2026-12-10
+
+## Features
+
+- A trusted project can enable the plugins it ships from its own `.grok/config.toml`.
+- `grok team switch` shows an arrow-key menu of available teams when no name is supplied.
+- In Grok Build 2.0, the welcome screen no longer flashes the prompt before the account card.
+
+## Bug Fixes
+
+- Strict, read-only, and minimal sandbox profiles start when a container socket is a symlink to another runtime socket.
+- Git commits inside submodules work under the workspace sandbox profile.
+- Strict and minimal sandbox profiles start on Linux when the Grok home path is long.
+- Signed git commits with GnuPG work under the workspace sandbox profile on Linux.
+- On macOS, an expired login renews under the strict and minimal sandbox profiles.
+- In Grok Build 2.0, user and plugin hooks run in a session you start in another folder, such as with `grok -w`.
+- In Grok Build 2.0, a new session shows its git branch in the session list right away.
+- `/logout` and `grok logout` finish sign-out under the strict and minimal sandbox profiles.
+- Reinstalling a marketplace plugin that fails keeps the previous version.
+- A Read, Edit, or Grep rule whose pattern matches no path shows a warning when the session starts.
+- When a turn is refused for a missing access scope, Grok opens the xAI sign-in page once, depending on your plan, and asks you to send the message again.
+- A window can open a Remote Control chat while that chat's turn is still running.
+- A build-access refusal shows the refusal alone, without a "Turn failed" prefix.
+- In Grok Build 2.0, Grok starts without the workspace sandbox when your team turns sandboxing off.
+- Appearance and mouse settings changed under a sandbox profile stay for the session and are saved at the next start.
+- A Remote Control session on another device picks up a mode change from this computer right away.
+- In Grok Build 2.0, a `/compact` you typed still shows in history when that turn is too large to load.
+- A Remote Control session on another device keeps working after you close its tab on this computer.
+- A permission refusal shows the rule as you wrote it.
+- On Linux, `grok worktree rm` leaves a worktree in place when a sandbox profile is hiding a file in it.
+- Workspace and read-only sandbox profiles start when the Grok home path is long.
+- On macOS, signing in again after `/logout` under the strict or minimal sandbox profile works without a restart.
+- When another program holds Grok's background service, the error tells you to stop that process and start again.
+- In Grok Build 2.0, local MCP servers start again when your team allows user MCP servers.
+- When your team limits network access and the sandbox is off, the prompt explains the team limit instead of saying the shell allowlist is empty.
+
+## Performance
+
+- Installing or updating a plugin from a subdirectory downloads only that folder.
+
+
 # 1.0.109 — 2026-12-09
 
 ## Features
