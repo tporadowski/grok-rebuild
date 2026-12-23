@@ -56,6 +56,10 @@ Never decompile the official `grok` binary and never paste recovered pseudocode 
 
 Append new entries as `D-019`, `D-020`, and so on. Do not renumber.
 
+### D-560 — Linux read-denies share two placeholders
+
+`v111-p01`. A long deny list was preparing the bwrap placeholder again for every path. File denies now share one placeholder and directory denies share another (`bwrap_reexec_command_ex` in `crates/codegen/xai-grok-sandbox/src/lib.rs`). Each path is still stat'd so a directory is not bound as a file. The next pending row is `v112-x16`.
+
 ### D-559 — No command brace expander to bound
 
 `v111-x23`. A command with a very deep or very large brace expansion should not stall Grok. Shell command reading (`shell_commands` in `crates/codegen/xai-grok-tools/src/computer/local/shell_state.rs`) does not expand braces. Permission splitting does not either. Bash expands them when the command runs. The only in-process expander is the LSP watch glob `expand_braces` (`crates/codegen/xai-grok-tools/src/implementations/lsp/watched_files.rs`), which is not a command. There is no command expander here to cap. The next pending row is `v111-p01`.
@@ -2523,12 +2527,12 @@ Refresh these numbers at the end of a session.
 | W13 | Update, install, and sign-in | 8 | 0 | 62 | 13 | 12 |
 | W14 | Pager and remaining bug fixes | 15 | 1 | 240 | 25 | 42 |
 | SKIP | Not implemented | 0 | 9 | 0 | 0 | 0 |
-| W15 | Performance | 4 | 0 | 26 | 7 | 5 |
+| W15 | Performance | 3 | 0 | 27 | 7 | 5 |
 | W16 | Fork regression | 0 | 0 | 9 | 0 | 0 |
 
-Catalog rows: 1287. Pending: 55. Skipped: 10. Done: 936. Already: 158. Deferred: 128.
+Catalog rows: 1287. Pending: 54. Skipped: 10. Done: 937. Already: 158. Deferred: 128.
 
-**Next:** `v111-p01`.
+**Next:** `v112-x16`.
 
 ## Waves
 
@@ -2590,7 +2594,7 @@ Pending: 15. Done: 240 (`v111-x09`; `v111-x01`, D-557; `v110-x13`; `v110-x10`; `
 
 ### W15 — Performance
 
-Pending: 4. Done: 26 (`v110-p01`; `v95-p01`; `v88-p02`; `v88-p01`; `v86-p01`, D-305). Already: 7 (`v106-p01`, D-466; `v54-p01`; `v54-p04`; `v69-p01`; `v74-p04`, D-221; `v74-p05`, D-222). Deferred: 5 (`v99-p01`, D-401; `v99-p02`; `v92-p01`, D-347; `v73-p01`, D-025; `v82-x08`, D-237). Inline and minimal startup ask the cursor position with a 50ms budget and anchor on the bottom row when the report is late, instead of crossterm's two-second poll (`v88-p02`, `startup_cursor_budget_does_not_wait_out_a_slow_reply`, `inline_startup_places_from_the_given_cursor`). Terminal protocol queries run beside the agent connection, so the first frame waits for the slower of the two (`v88-p01`, `terminal_queries_overlap_the_agent_connection`). Look first: Performance notes. Confirm the cost with the existing code before adding caches. Skip a note whose hot path cannot be found and record that. Linux startup does not wait on the system-bus Hello handshake. A missing socket still skips the power listener. When the socket is present, that handshake runs on the power-listener thread (`v80-p02`, `open_listener_returns_while_the_bus_handshake_is_blocked`). A Kitty keyboard query that never answers stops at 500ms (`v80-p03`, `unanswered_keyboard_query_is_under_two_seconds`). `/debug` has no tokens-per-second toggle. The scroll HUD, the FPS overlay, and the scroll log are the only debug overlays, so there is no rate that can leave out model retry and auto-compaction waits (`v82-x08`, D-237). A repeated content search reads an unopened session's transcript once into the search index, and a later search in that process queries the index (`v106-p01`, D-466).
+Pending: 3. Done: 27 (`v111-p01`, D-560; `v110-p01`; `v95-p01`; `v88-p02`; `v88-p01`; `v86-p01`, D-305). Already: 7 (`v106-p01`, D-466; `v54-p01`; `v54-p04`; `v69-p01`; `v74-p04`, D-221; `v74-p05`, D-222). Deferred: 5 (`v99-p01`, D-401; `v99-p02`; `v92-p01`, D-347; `v73-p01`, D-025; `v82-x08`, D-237). Inline and minimal startup ask the cursor position with a 50ms budget and anchor on the bottom row when the report is late, instead of crossterm's two-second poll (`v88-p02`, `startup_cursor_budget_does_not_wait_out_a_slow_reply`, `inline_startup_places_from_the_given_cursor`). Terminal protocol queries run beside the agent connection, so the first frame waits for the slower of the two (`v88-p01`, `terminal_queries_overlap_the_agent_connection`). Look first: Performance notes. Confirm the cost with the existing code before adding caches. Skip a note whose hot path cannot be found and record that. Linux startup does not wait on the system-bus Hello handshake. A missing socket still skips the power listener. When the socket is present, that handshake runs on the power-listener thread (`v80-p02`, `open_listener_returns_while_the_bus_handshake_is_blocked`). A Kitty keyboard query that never answers stops at 500ms (`v80-p03`, `unanswered_keyboard_query_is_under_two_seconds`). `/debug` has no tokens-per-second toggle. The scroll HUD, the FPS overlay, and the scroll log are the only debug overlays, so there is no rate that can leave out model retry and auto-compaction waits (`v82-x08`, D-237). A repeated content search reads an unopened session's transcript once into the search index, and a later search in that process queries the index (`v106-p01`, D-466).
 
 ## Catalog
 
@@ -3875,7 +3879,7 @@ id | status | wave | kind | flag | covered | note
 - v99-p02 | deferred | W15 | Performance |  |  | **Cloud sends** (`&`, `grok cloud send`) now upload far less data by asking the server what it already has.
 - v106-p01 | already | W15 | Performance |  |  | **Repeated searches** of session contents are faster for sessions you have not opened.
 - v110-p01 | done | W15 | Performance |  |  | Installing or updating a plugin from a subdirectory downloads only that folder.
-- v111-p01 | pending | W15 | Performance |  |  | **Sandbox startup** with many denied paths is now faster on Linux.
+- v111-p01 | done | W15 | Performance |  |  | **Sandbox startup** with many denied paths is now faster on Linux.
 - v112-p01 | pending | W15 | Performance |  |  | **A long command** with redirects and many file names no longer stalls while Grok judges it.
 - v114-p01 | pending | W15 | Performance |  |  | **Changes panel** no longer hangs on large untracked or changed files.
 - v114-p02 | pending | W15 | Performance |  |  | **Math rendering** now scrolls more smoothly and produces smaller images in Kitty terminals.

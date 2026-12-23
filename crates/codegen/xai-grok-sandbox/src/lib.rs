@@ -437,8 +437,20 @@ pub(crate) fn bwrap_reexec_command_ex(
         return None;
     }
     if !deny_read.is_empty() {
+        // One file placeholder and one directory placeholder for the whole list.
+        // Preparing them again on every path is a stat and a chmod per deny.
+        let mut file_src: Option<PathBuf> = None;
+        let mut dir_src: Option<PathBuf> = None;
         for path in deny_read {
-            let Some(blocked) = bwrap_blocked_source_for_path(Path::new(path)) else {
+            let slot = if read_deny_wants_dir(Path::new(path)) {
+                &mut dir_src
+            } else {
+                &mut file_src
+            };
+            if slot.is_none() {
+                *slot = bwrap_blocked_source_for_path(Path::new(path));
+            }
+            let Some(blocked) = slot.clone() else {
                 eprintln!(
                     "error: could not create bwrap placeholder for read-deny path {path}; \
                      refusing to start with a partial sandbox"
@@ -516,6 +528,15 @@ fn choose_reexec_program(on_disk: Option<&Path>, running: Option<&Path>) -> Opti
     running.filter(|path| path.is_file()).map(Path::to_path_buf)
 }
 
+/// Existing directories need the directory placeholder. A missing path is a file.
+#[cfg(all(feature = "enforce", target_os = "linux"))]
+fn read_deny_wants_dir(path: &Path) -> bool {
+    deny::deny_path_is_dir(path)
+}
+#[cfg(all(not(feature = "enforce"), target_os = "linux"))]
+fn read_deny_wants_dir(_path: &Path) -> bool {
+    false
+}
 /// Choose file vs directory placeholder for a deny path (existing dirs need a dir bind).
 #[cfg(all(feature = "enforce", target_os = "linux"))]
 fn bwrap_blocked_source_for_path(path: &Path) -> Option<PathBuf> {
@@ -935,6 +956,32 @@ mod tests {
         assert!(
             has_bind,
             "should bind-over non-existent deny_read paths, got args: {args:?}"
+        );
+    }
+    #[test]
+    #[serial(bwrap_env)]
+    #[cfg(all(feature = "enforce", target_os = "linux"))]
+    fn many_file_read_denies_share_one_placeholder() {
+        let _g = EnvGuard::remove(BWRAP_ENV_VAR);
+        let first = "/nonexistent-deny-read-a-xyz-12345";
+        let second = "/nonexistent-deny-read-b-xyz-12345";
+        let cmd = bwrap_reexec_command(&[], &[first, second, "/tmp"]).unwrap();
+        let args: Vec<String> = cmd
+            .get_args()
+            .map(|a| a.to_string_lossy().to_string())
+            .collect();
+        let source = |dest: &str| {
+            args.windows(3).find_map(|w| {
+                (w[0] == "--ro-bind" && w[2] == dest).then(|| w[1].clone())
+            })
+        };
+        let file_a = source(first).expect("first file deny");
+        let file_b = source(second).expect("second file deny");
+        let dir = source("/tmp").expect("directory deny");
+        assert_eq!(file_a, file_b, "file denies share one placeholder: {args:?}");
+        assert_ne!(
+            file_a, dir,
+            "a directory deny uses the directory placeholder: {args:?}"
         );
     }
     #[test]
