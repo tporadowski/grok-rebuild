@@ -1287,7 +1287,7 @@ fn clicking_a_section_header_clears_selection_after_collapse() {
     let outcome = agent.handle_mouse(&mouse(MouseEventKind::Down(MouseButton::Left), 5, y));
     assert!(matches!(outcome, InputOutcome::Changed));
     assert!(!agent.dock_queued_expanded);
-    assert_eq!(agent.active_pane, AgentPane::Prompt);
+    assert_eq!(agent.active_pane, AgentPane::Scrollback);
     assert!(!agent.dock_snapshot().focused);
 
     let _ = agent.handle_mouse(&mouse(MouseEventKind::Moved, 5, 0));
@@ -1307,7 +1307,7 @@ fn clicking_a_section_header_clears_selection_after_collapse() {
 }
 
 #[test]
-fn clicking_a_focused_section_header_returns_to_prompt() {
+fn clicking_an_open_section_header_folds_it_and_returns_to_the_chat() {
     let mut agent = dock_with_task();
     agent.pane_areas.dock = Rect::new(0, 4, 80, 8);
     let tasks = crate::views::dock::Section::Tasks;
@@ -1317,7 +1317,7 @@ fn clicking_a_focused_section_header_returns_to_prompt() {
     let outcome = agent.handle_mouse(&mouse(MouseEventKind::Down(MouseButton::Left), 5, y));
     assert!(matches!(outcome, InputOutcome::Changed));
     assert!(!agent.dock_tasks_expanded);
-    assert_eq!(agent.active_pane, AgentPane::Prompt);
+    assert_eq!(agent.active_pane, AgentPane::Scrollback);
     assert!(!agent.dock_snapshot().focused);
     let _ = agent.handle_mouse(&mouse(MouseEventKind::Moved, 5, 0));
     assert_ne!(

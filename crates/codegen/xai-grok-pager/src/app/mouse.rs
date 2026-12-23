@@ -456,15 +456,16 @@ impl AgentView {
                                     crate::views::dock::DockItem::Header(section)
                                         if self.is_dock_section_expanded(section)
                                 );
-                                if !collapsing_header {
+                                if collapsing_header {
+                                    // An open section tab folds and the conversation takes focus.
+                                    self.set_active_pane(AgentPane::Scrollback, false);
+                                } else {
                                     self.set_active_pane(AgentPane::Dock, false);
                                     if let Some(idx) =
                                         self.dock_items().iter().position(|it| *it == item)
                                     {
                                         self.dock_cursor = idx;
                                     }
-                                } else if self.active_pane == AgentPane::Dock {
-                                    self.set_active_pane(AgentPane::Prompt, false);
                                 }
                                 self.activate_dock_item(item);
                                 self.dock_hovered =
