@@ -432,7 +432,7 @@ fn sandbox_profile_failure_warning_from(
         .map(|error| {
             format!(
                 "sandbox profile settings in {} could not be read: {}",
-                error.path.display(),
+                xai_grok_sandbox::visible_notice_path(&error.path),
                 error.message
             )
         })

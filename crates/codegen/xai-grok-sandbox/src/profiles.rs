@@ -171,8 +171,37 @@ pub fn unwritable_session_folder_warning(
     }
     Some(format!(
         "The current sandbox profile cannot write to {}",
-        cwd.display()
+        visible_notice_path(cwd)
     ))
+}
+
+/// Path text for a sandbox notice. Printable characters stay as written.
+/// Controls, bidi overrides, and zero-width characters are shown as `\u{hex}`
+/// so a folder name cannot hide itself in the sentence.
+pub fn visible_notice_path(path: &Path) -> String {
+    let raw = path.to_string_lossy();
+    let mut out = String::with_capacity(raw.len());
+    for ch in raw.chars() {
+        if notice_char_is_invisible(ch) {
+            out.push_str(&format!("\\u{{{:x}}}", u32::from(ch)));
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
+fn notice_char_is_invisible(ch: char) -> bool {
+    ch.is_control()
+        || matches!(
+            ch,
+            '\u{00ad}'
+                | '\u{200b}'..='\u{200f}'
+                | '\u{202a}'..='\u{202e}'
+                | '\u{2060}'..='\u{2064}'
+                | '\u{2066}'..='\u{2069}'
+                | '\u{feff}'
+        )
 }
 
 /// `strict` and `minimal` do not grant a default read of the filesystem.
@@ -415,7 +444,7 @@ pub fn sandbox_config_failure_lines_at(global: &Path, project: &Path) -> Vec<Str
 pub fn sandbox_config_failure_line(error: &SandboxConfigLoadError) -> String {
     format!(
         "error: sandbox profile settings in {} could not be read: {}",
-        error.path.display(),
+        visible_notice_path(&error.path),
         error.message
     )
 }
@@ -446,7 +475,7 @@ pub fn worktree_create_refusal(profile_name: &str, workspace: &Path) -> Option<S
         "worktree creation is unavailable under sandbox profile '{profile_name}': \
          that profile does not allow writing {}. Disable the profile at the source that selected it \
          (CLI, env, config, or a managed requirement).",
-        dest.display()
+        visible_notice_path(&dest)
     ))
 }
 
@@ -1877,6 +1906,25 @@ mod tests {
             "strict can write its workspace"
         );
         assert!(unwritable_session_folder_warning(None, Some(workspace), workspace).is_none());
+    }
+
+    #[test]
+    fn session_folder_warning_shows_an_invisible_character() {
+        if skip_if_host_hook_write_deny_unresolvable() {
+            return;
+        }
+        let folder = Path::new("/opt/ws-fixture/proj\u{200b}hidden");
+        let warning =
+            unwritable_session_folder_warning(Some("read-only"), Some(folder), folder)
+                .expect("read-only cannot write the session folder");
+        assert!(
+            warning.contains("proj\\u{200b}hidden"),
+            "the notice must show the invisible character: {warning}"
+        );
+        assert!(
+            !warning.contains('\u{200b}'),
+            "the raw invisible character must not stay in the notice: {warning}"
+        );
     }
 
     #[test]

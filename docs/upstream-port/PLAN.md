@@ -56,6 +56,14 @@ Never decompile the official `grok` binary and never paste recovered pseudocode 
 
 Append new entries as `D-019`, `D-020`, and so on. Do not renumber.
 
+### D-552 — Sandbox notices show invisible characters in a folder name
+
+`v111-x17`. A folder name with a zero-width or bidi character is written as `\u{hex}` in sandbox notices. `visible_notice_path` in `crates/codegen/xai-grok-sandbox/src/profiles.rs` is used for the unwritable-folder sentence, the sandbox.toml read failure, and the worktree refusal. Ordinary paths stay unchanged. The next pending row is `v111-x22`.
+
+### D-551 — An unreadable Claude settings file is a session warning
+
+`v111-x14`. A Claude settings file that exists but cannot be loaded is a skipped permission, not a silent miss. `load_claude_settings_status` records `unreadable` or `not valid JSON` (`crates/codegen/xai-grok-permission-rules/src/claude_settings.rs`). Session start prints `grok: permission rules not loaded: {path} -- {reason}` (`skipped_permission_warning`, and the eprintln in `crates/codegen/xai-grok-shell/src/session/acp_session_impl/spawn.rs`). `invalid_claude_settings_json_is_reported_as_not_loaded` covers a broken file. The next pending row is `v111-x17`.
+
 ### D-550 — The unwritable-folder notice names the folder
 
 `v111-x03`. Starting a session in a folder the sandbox profile cannot write already shows `The current sandbox profile cannot write to {folder}`. `unwritable_session_folder_warning` in `crates/codegen/xai-grok-sandbox/src/profiles.rs` puts the folder in that sentence. `announce_unwritable_session_folder` sends it when the session opens. `read_only_session_folder_warning_names_the_folder` checks the path. The next pending row is `v111-x14`.
@@ -2474,7 +2482,7 @@ Refresh these numbers at the end of a session.
 |---|---|---:|---:|---:|---:|---:|
 | W1 | Breaking changes | 0 | 0 | 6 | 0 | 2 |
 | W2 | CLI surface | 8 | 0 | 56 | 20 | 22 |
-| W3 | Permissions, sandbox, and config | 10 | 0 | 49 | 17 | 16 |
+| W3 | Permissions, sandbox, and config | 8 | 0 | 50 | 18 | 16 |
 | W6 | Memory | 0 | 0 | 6 | 1 | 0 |
 | W4 | Hooks | 3 | 0 | 32 | 10 | 3 |
 | W5 | Workflows and goals | 0 | 0 | 38 | 7 | 0 |
@@ -2490,9 +2498,9 @@ Refresh these numbers at the end of a session.
 | W15 | Performance | 4 | 0 | 26 | 7 | 5 |
 | W16 | Fork regression | 0 | 0 | 9 | 0 | 0 |
 
-Catalog rows: 1287. Pending: 66. Skipped: 10. Done: 930. Already: 157. Deferred: 124.
+Catalog rows: 1287. Pending: 64. Skipped: 10. Done: 931. Already: 158. Deferred: 124.
 
-**Next:** `v111-x14`.
+**Next:** `v111-x22`.
 
 ## Waves
 
@@ -2506,7 +2514,7 @@ Pending: 8. Done: 56 (`v111-x08`; `v109-x23`; `v109-x20`, D-508; `v109-x14`, D-5
 
 ### W3 — Permissions, sandbox, and config
 
-Pending: 10. Done: 49 (`v110-x19`, D-533; `v110-x15`, D-532; `v110-x04`, D-530; `v110-x01`, D-527; `v109-x13`, D-513; `v109-x09`, D-512; `v109-x07`, D-511; `v109-x06`; `v109-x03`, D-510; `v109-x01`; `v108-x25`, D-489; `v108-x22`, D-488; `v108-x03`, D-487; `v108-x02`, D-486; `v106-x04`; `v95-x04`; `v95-x03`; `v95-x02`; `v95-x01`; `v94-x06`; `v94-x05`; `v92-x01`; `v90-x17`; `v90-x16`; `v90-x09`; `v90-x06`; `v89-x10`; `v89-x02`; `v88-x12`, `v88-x19`, `v88-x30`, `v88-x35`, `v88-x55`, `v88-x56`). Already: 17 (`v111-x03`, D-550; `v110-x14`, D-531; `v110-x02`, D-528; `v99-x02`, D-389; `v94-f02`, D-357). Deferred: 16 (`v110-x25`, D-535; `v110-x21`, D-534; `v110-x03`, D-529; `v99-x10`; `v112-x03`; `v112-x08`; `v112-x12`; `v94-x01`, D-357; D-026, D-224, D-245). A bottom click on a question scrollbar, with the freeform row showing, stops on the last option. The click uses the same options-only total as the painted bar (`bottom_scrollbar_click_keeps_the_last_option_when_freeform_is_shown`). Look first: `xai-grok-permission-rules`, `xai-grok-workspace/src/permission`, and config types under `xai-grok-config` / `xai-grok-config-types`. Auto-review is the name this tree already uses for auto mode. Rejecting or cancelling a permission prompt leaves queued follow-ups in the queue for the next turn (`v84-x08`).
+Pending: 8. Done: 50 (`v111-x17`, D-552; `v110-x19`, D-533; `v110-x15`, D-532; `v110-x04`, D-530; `v110-x01`, D-527; `v109-x13`, D-513; `v109-x09`, D-512; `v109-x07`, D-511; `v109-x06`; `v109-x03`, D-510; `v109-x01`; `v108-x25`, D-489; `v108-x22`, D-488; `v108-x03`, D-487; `v108-x02`, D-486; `v106-x04`; `v95-x04`; `v95-x03`; `v95-x02`; `v95-x01`; `v94-x06`; `v94-x05`; `v92-x01`; `v90-x17`; `v90-x16`; `v90-x09`; `v90-x06`; `v89-x10`; `v89-x02`; `v88-x12`, `v88-x19`, `v88-x30`, `v88-x35`, `v88-x55`, `v88-x56`). Already: 18 (`v111-x14`, D-551; `v111-x03`, D-550; `v110-x14`, D-531; `v110-x02`, D-528; `v99-x02`, D-389; `v94-f02`, D-357). Deferred: 16 (`v110-x25`, D-535; `v110-x21`, D-534; `v110-x03`, D-529; `v99-x10`; `v112-x03`; `v112-x08`; `v112-x12`; `v94-x01`, D-357; D-026, D-224, D-245). A bottom click on a question scrollbar, with the freeform row showing, stops on the last option. The click uses the same options-only total as the painted bar (`bottom_scrollbar_click_keeps_the_last_option_when_freeform_is_shown`). Look first: `xai-grok-permission-rules`, `xai-grok-workspace/src/permission`, and config types under `xai-grok-config` / `xai-grok-config-types`. Auto-review is the name this tree already uses for auto mode. Rejecting or cancelling a permission prompt leaves queued follow-ups in the queue for the next turn (`v84-x08`).
 
 ### W6 — Memory
 
@@ -3381,8 +3389,8 @@ id | status | wave | kind | flag | covered | note
 - v110-x21 | deferred | W3 | Bug Fixes | no path-length refusal |  | Workspace and read-only sandbox profiles start when the Grok home path is long.
 - v110-x25 | deferred | W3 | Bug Fixes | no shell allowlist prompt |  | When your team limits network access and the sandbox is off, the prompt explains the team limit instead of saying the shell allowlist is empty.
 - v111-x03 | already | W3 | Bug Fixes |  |  | **Starting a session** in a folder the sandbox profile cannot write shows a notice that names that folder.
-- v111-x14 | pending | W3 | Bug Fixes |  |  | **Fixed handling of unreadable Claude settings files** so users now see warnings when permission rules cannot be loaded.
-- v111-x17 | pending | W3 | Bug Fixes |  |  | **Sandbox notices** now correctly show folder names containing invisible characters.
+- v111-x14 | already | W3 | Bug Fixes |  |  | **Fixed handling of unreadable Claude settings files** so users now see warnings when permission rules cannot be loaded.
+- v111-x17 | done | W3 | Bug Fixes |  |  | **Sandbox notices** now correctly show folder names containing invisible characters.
 - v112-f02 | pending | W3 | Features |  |  | **On Linux, git over SSH** can reach the hosts a sandbox profile's network allow list permits.
 - v112-x03 | deferred | W3 | Bug Fixes |  |  | **Session startup** works for teams that turned sandboxing off when a settings read is slow or fails.
 - v112-x04 | pending | W3 | Bug Fixes |  |  | **When a team turns sandboxing off**, Grok starts without that sandbox profile if you sign in with a token file or an API key.

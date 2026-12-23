@@ -45,12 +45,12 @@ pub use network_policy::{
     NetworkPolicySnapshotError, WebsiteAction, WebsiteOrigin, WebsiteOriginError, WebsitePolicy,
 };
 pub use profiles::{
-    ProfileName, SandboxConfig, SandboxConfigLoadError, SandboxProfile, cli_sandbox_enabled_name,
+    ProfileName, SandboxConfig, SandboxConfigLoadError, SandboxProfile,
+    ancestor_gitfile_read_paths, ancestor_hook_read_dirs, cli_sandbox_enabled_name,
     load_sandbox_config, profile_blocks_write, profile_grants_write, sandbox_config_failure_line,
-    ancestor_gitfile_read_paths, ancestor_hook_read_dirs, unwritable_session_folder_warning,
     sandbox_config_failure_lines, sandbox_config_failure_lines_at, sandbox_config_load_errors,
-    sandbox_config_load_errors_at,
-    sandbox_profile_conflicts, startup_profile_name, worktree_create_refusal,
+    sandbox_config_load_errors_at, sandbox_profile_conflicts, startup_profile_name,
+    unwritable_session_folder_warning, visible_notice_path, worktree_create_refusal,
 };
 pub use read_deny_verify::{verify_data_write_deny_enforced, verify_read_deny_enforced};
 pub use types::{SandboxEvent, SandboxEventType, SandboxMetrics};
