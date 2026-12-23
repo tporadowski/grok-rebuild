@@ -56,6 +56,10 @@ Never decompile the official `grok` binary and never paste recovered pseudocode 
 
 Append new entries as `D-019`, `D-020`, and so on. Do not renumber.
 
+### D-564 — grok about has no team membership check
+
+`v112-x17`. `grok about` is `grok version` (`rewrite_about_argv` in `crates/codegen/xai-grok-pager/src/app/cli.rs`). That command prints the version line, or the version object with `--json`. It does not check team membership and it never prints "Couldn't check". There is no membership request to skip. The next pending row is `v112-x18`.
+
 ### D-563 — A typed /compact stays without a compaction record
 
 `v112-x16`. `CompactSession` writes the typed `/compact` before compaction runs (`remember_chat_typed_command` and `persist_typed_compact_prompt` in `crates/codegen/xai-grok-shell/src/session/acp_session_impl/run_loop.rs`). A compact that records nothing does not remove that host-turn line. Reload keeps it (`rewind_keeps_a_typed_compact_prompt_after_the_marker` in `crates/codegen/xai-grok-shell/src/session/storage/mod.rs`) and paints it as a prompt row. Export walks that transcript, so the line is in the markdown when `updates.jsonl` has no compaction checkpoint (`export_after_rewind_keeps_builtin_commands_in_send_order`). The typed command stays out of the model transcript. The next pending row is `v112-x17`.
@@ -1006,7 +1010,7 @@ On 19 December 2026 alpha was 1.0.117 and stable was 1.0.116. The package was 1.
 
 1.0.95 adds 9 (9 pending, 0 deferred) 1.0.96 adds 1 (1 pending, 0 deferred) 1.0.97 adds 23 (23 pending, 0 deferred) 1.0.98 adds 9 (9 pending, 0 deferred) 1.0.99 adds 25 (18 pending, 7 deferred) 1.0.100 adds 10 (10 pending, 0 deferred) 1.0.101 adds 11 (11 pending, 0 deferred) 1.0.102 adds 18 (18 pending, 0 deferred) 1.0.103 adds 12 (12 pending, 0 deferred) 1.0.104 adds 12 (12 pending, 0 deferred) 1.0.105 adds 2 (2 pending, 0 deferred) 1.0.106 adds 15 (15 pending, 0 deferred) 1.0.107 adds 13 (11 pending, 2 deferred) 1.0.108 adds 29 (28 pending, 1 deferred) 1.0.109 adds 30 (23 pending, 7 deferred) 1.0.110 adds 29 (24 pending, 5 deferred) 1.0.111 adds 28 (17 pending, 11 deferred) 1.0.112 adds 35 (17 pending, 18 deferred) 1.0.113 adds 23 (23 pending, 0 deferred) 1.0.114 adds 6 (6 pending, 0 deferred) 1.0.115 adds 5 (4 pending, 1 deferred) 1.0.116 adds 6 (4 pending, 2 deferred) 1.0.117 adds 1 (0 pending, 1 deferred). Pending: 297. Already: 0. Skipped: 0. Deferred: 55.
 
-Deferred because the subsystem or protocol is not in this tree. Do not invent it. No Remote Control screen or device-to-device session protocol (`is_daemon_or_remote_control_row` is always false): `v99-x14`, `v108-b01`, `v109-x11`, `v109-x15`, `v109-x17`, `v110-x12`, `v110-x16`, `v110-x18`, `v111-f03`, `v111-x12`, `v111-x13`, `v112-f01`, `v112-x20`. No cloud-send client; `&` and `grok cloud send` are not commands here: `v99-x08`, `v99-x11`, `v99-x12`, `v99-p02`. No `/team`, `grok team`, or account-server team-switch API: `v109-f01`, `v109-f02`, `v109-f04`, `v109-f05`, `v110-f02`, `v111-x15`, `v111-x16`, `v112-f04`, `v112-x03`, `v112-x05`, `v112-x06`, `v112-x08`, `v112-x09`, `v112-x10`, `v112-x11`, `v112-x12`, `v112-x15`, `v112-x22`, `v112-x24`, `v112-x27`, `v112-x30`. No SuperGrok sign-in path, route choice, or account-unification card: `v107-x01`, `v107-x03`, `v111-f02`, `v111-f04`, `v111-x04`, `v112-x01`, `v112-x26`. No project dock: `v116-x01`, `v117-x01`. No Node.js background service: `v99-x06`, `v99-x10`, `v110-x23`, `v111-x18`, `v111-x20`, `v111-x21`. No session sidebar (the timeline rail is a different surface): `v115-f01`, `v116-f01`.
+Deferred because the subsystem or protocol is not in this tree. Do not invent it. No Remote Control screen or device-to-device session protocol (`is_daemon_or_remote_control_row` is always false): `v99-x14`, `v108-b01`, `v109-x11`, `v109-x15`, `v109-x17`, `v110-x12`, `v110-x16`, `v110-x18`, `v111-f03`, `v111-x12`, `v111-x13`, `v112-f01`, `v112-x20`. No cloud-send client; `&` and `grok cloud send` are not commands here: `v99-x08`, `v99-x11`, `v99-x12`, `v99-p02`. No `/team`, `grok team`, or account-server team-switch API: `v109-f01`, `v109-f02`, `v109-f04`, `v109-f05`, `v110-f02`, `v111-x15`, `v111-x16`, `v112-f04`, `v112-x03`, `v112-x05`, `v112-x06`, `v112-x17`, `v112-x08`, `v112-x09`, `v112-x10`, `v112-x11`, `v112-x12`, `v112-x15`, `v112-x22`, `v112-x24`, `v112-x27`, `v112-x30`. No SuperGrok sign-in path, route choice, or account-unification card: `v107-x01`, `v107-x03`, `v111-f02`, `v111-f04`, `v111-x04`, `v112-x01`, `v112-x26`. No project dock: `v116-x01`, `v117-x01`. No Node.js background service: `v99-x06`, `v99-x10`, `v110-x23`, `v111-x18`, `v111-x20`, `v111-x21`. No session sidebar (the timeline rail is a different surface): `v115-f01`, `v116-f01`.
 
 Wave is the subsystem the note names. Headless `stream-json` rows are W11. A pager symptom that names no earlier subsystem is W14. None of these notes remove a protected fork behavior.
 
@@ -2525,7 +2529,7 @@ Refresh these numbers at the end of a session.
 | Wave | Name | Pending | Skipped | Done | Already | Deferred |
 |---|---|---:|---:|---:|---:|---:|
 | W1 | Breaking changes | 0 | 0 | 6 | 0 | 2 |
-| W2 | CLI surface | 7 | 0 | 56 | 21 | 22 |
+| W2 | CLI surface | 6 | 0 | 56 | 21 | 23 |
 | W3 | Permissions, sandbox, and config | 8 | 0 | 50 | 18 | 16 |
 | W6 | Memory | 0 | 0 | 6 | 1 | 0 |
 | W4 | Hooks | 2 | 0 | 32 | 10 | 4 |
@@ -2542,9 +2546,9 @@ Refresh these numbers at the end of a session.
 | W15 | Performance | 3 | 0 | 27 | 7 | 5 |
 | W16 | Fork regression | 0 | 0 | 9 | 0 | 0 |
 
-Catalog rows: 1287. Pending: 53. Skipped: 10. Done: 937. Already: 159. Deferred: 128.
+Catalog rows: 1287. Pending: 52. Skipped: 10. Done: 937. Already: 159. Deferred: 129.
 
-**Next:** `v112-x17`.
+**Next:** `v112-x18`.
 
 ## Waves
 
@@ -2554,7 +2558,7 @@ Pending: 0. Done: 6. Deferred: 2 (`v108-b01`; `v51-b01`, D-020). Look first: Sha
 
 ### W2 — CLI surface
 
-Pending: 7. Done: 56 (`v111-x08`; `v109-x23`; `v109-x20`, D-508; `v109-x14`, D-507; `v109-x12`, D-506; `v108-x28`, D-485; `v108-x20`, D-483; `v108-x19`, D-482; `v108-x16`, D-481; `v108-x13`, D-480; `v108-x12`, D-479; `v108-x11`, D-478; `v108-x10`, D-477; `v107-x09`; `v106-f01`, D-459; `v104-x09`, D-447; `v104-x04`, D-444; `v104-f01`, D-443; `v103-x12`; `v103-x10`; `v103-x03`; `v102-x14`, D-432; `v102-x11`, D-430; `v102-x07`, D-428; `v102-x03`, D-425; `v102-x02`, D-424; `v101-x04`, D-416; `v101-x02`, D-415; `v101-x01`, D-414; `v100-x02`, D-403; `v99-f07`, D-387; `v99-f05`, D-386; `v99-f03`, D-384; `v92-f01`; `v91-f04`; `v91-f03`; `v89-f02`). Already: 21 (`v112-x16`, D-563; `v111-x19`, D-549; `v111-x11`, D-548; `v111-x05`, D-547; `v107-x13`, D-469; `v107-x12`, D-468; `v106-x13`, D-464; `v106-x12`, D-463; `v106-x11`, D-462; `v106-x10`, D-461; `v106-x08`, D-460; `v104-x11`, D-449; `v104-x10`, D-448; `v103-x09`, D-438; `v103-x07`, D-437; `v102-x08`, D-429; `v100-x06`, D-406; `v100-x05`, D-405; `v100-x03`, D-404; `v99-f08`, D-388; `v89-x07`, D-335). Deferred: 22 (`v110-x17`, D-526; `v109-x21`, D-509; `v108-x27`, D-484; `v104-x08`, D-446; `v104-x06`, D-445; `v103-x11`, D-439; `v103-x05`, D-436; `v103-x04`, D-435; `v102-x12`, D-431; `v102-x06`, D-427; `v102-x04`, D-426; `v101-x08`, D-417; `v99-f04`, D-385; `v99-x08`; `v99-x14`; `v109-f05`; `v110-f02`; `v111-f02`; `v111-x15`; `v112-x06`; `v112-x15`; `v86-x21`, D-265). Look first: Clap structs in `crates/codegen/xai-grok-pager-bin/src/main.rs`. `grok -p --resume` with another flag names that flag (`v86-x32`, D-266). Cursor worker already exists: `xai-grok-shell/src/agent/cursor_worker_config.rs` and the leader's `CursorWorkerStartArgs`. `grok usage` today prints session tokens. A plan-limit query that needs a background service not present in this tree is deferred, not invented. Bundled MinGit selects schannel in its system gitconfig when a child is given that git, and when the installer publishes the tree. A global or repo backend still wins. Windows was not run (`v83-x03`, D-239).
+Pending: 6. Done: 56 (`v111-x08`; `v109-x23`; `v109-x20`, D-508; `v109-x14`, D-507; `v109-x12`, D-506; `v108-x28`, D-485; `v108-x20`, D-483; `v108-x19`, D-482; `v108-x16`, D-481; `v108-x13`, D-480; `v108-x12`, D-479; `v108-x11`, D-478; `v108-x10`, D-477; `v107-x09`; `v106-f01`, D-459; `v104-x09`, D-447; `v104-x04`, D-444; `v104-f01`, D-443; `v103-x12`; `v103-x10`; `v103-x03`; `v102-x14`, D-432; `v102-x11`, D-430; `v102-x07`, D-428; `v102-x03`, D-425; `v102-x02`, D-424; `v101-x04`, D-416; `v101-x02`, D-415; `v101-x01`, D-414; `v100-x02`, D-403; `v99-f07`, D-387; `v99-f05`, D-386; `v99-f03`, D-384; `v92-f01`; `v91-f04`; `v91-f03`; `v89-f02`). Already: 21 (`v112-x16`, D-563; `v111-x19`, D-549; `v111-x11`, D-548; `v111-x05`, D-547; `v107-x13`, D-469; `v107-x12`, D-468; `v106-x13`, D-464; `v106-x12`, D-463; `v106-x11`, D-462; `v106-x10`, D-461; `v106-x08`, D-460; `v104-x11`, D-449; `v104-x10`, D-448; `v103-x09`, D-438; `v103-x07`, D-437; `v102-x08`, D-429; `v100-x06`, D-406; `v100-x05`, D-405; `v100-x03`, D-404; `v99-f08`, D-388; `v89-x07`, D-335). Deferred: 23 (`v112-x17`, D-564; `v110-x17`, D-526; `v109-x21`, D-509; `v108-x27`, D-484; `v104-x08`, D-446; `v104-x06`, D-445; `v103-x11`, D-439; `v103-x05`, D-436; `v103-x04`, D-435; `v102-x12`, D-431; `v102-x06`, D-427; `v102-x04`, D-426; `v101-x08`, D-417; `v99-f04`, D-385; `v99-x08`; `v99-x14`; `v109-f05`; `v110-f02`; `v111-f02`; `v111-x15`; `v112-x06`; `v112-x15`; `v86-x21`, D-265). Look first: Clap structs in `crates/codegen/xai-grok-pager-bin/src/main.rs`. `grok -p --resume` with another flag names that flag (`v86-x32`, D-266). Cursor worker already exists: `xai-grok-shell/src/agent/cursor_worker_config.rs` and the leader's `CursorWorkerStartArgs`. `grok usage` today prints session tokens. A plan-limit query that needs a background service not present in this tree is deferred, not invented. Bundled MinGit selects schannel in its system gitconfig when a child is given that git, and when the installer publishes the tree. A global or repo backend still wins. Windows was not run (`v83-x03`, D-239).
 
 ### W3 — Permissions, sandbox, and config
 
@@ -3552,7 +3556,7 @@ id | status | wave | kind | flag | covered | note
 - v112-x06 | deferred | W2 | Bug Fixes |  |  | **`grok about`** says when the stored team pick is no longer usable.
 - v112-x15 | deferred | W2 | Bug Fixes |  |  | **`grok team switch`** explains when a previously picked team is no longer usable.
 - v112-x16 | already | W2 | Bug Fixes |  |  | **In Grok Build 2.0**, a `/compact` you typed stays in history and exports when no compaction is recorded.
-- v112-x17 | pending | W2 | Bug Fixes |  |  | **`grok about`** omits the "Couldn't check" note for teams reached without direct membership, and skips the check with `--json`.
+- v112-x17 | deferred | W2 | Bug Fixes | no team check |  | **`grok about`** omits the "Couldn't check" note for teams reached without direct membership, and skips the check with `--json`.
 - v112-x18 | pending | W2 | Bug Fixes |  |  | **In Grok Build 2.0**, a fork cut at a prompt keeps `/compact` lines typed behind goal rounds in history and exports.
 - v113-f01 | pending | W2 | Features |  |  | **`grok --fork`** starts a new session forked from an existing one without stopping the original.
 - v113-x13 | pending | W2 | Bug Fixes |  |  | **In Grok Build 2.0**, a stopped `/compact` is shown at the start of its turn.
