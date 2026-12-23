@@ -4156,6 +4156,28 @@ fn ctrl_d_double_press_quits_from_prompt() {
     assert!(app.pending_action.is_none());
 }
 #[test]
+fn ctrl_d_in_the_line_viewer_confirms_before_quit() {
+    let mut app = test_app_with_agent();
+    pin_non_vscode_registry(&mut app);
+    let id = super::super::agent::AgentId(0);
+    let path = std::env::temp_dir().join("line-viewer-ctrl-d.txt");
+    std::fs::write(&path, "line\n").unwrap();
+    app.agents.get_mut(&id).unwrap().open_line_viewer(&path, None);
+    let outcome = app.handle_input(&ctrl_d());
+    assert!(
+        matches!(outcome, InputOutcome::Changed),
+        "first Ctrl+D in the line viewer arms quit, got: {outcome:?}",
+    );
+    assert_eq!(
+        app.pending_action.as_ref().and_then(|pending| pending.label),
+        Some("quit")
+    );
+    assert!(
+        app.agents.get(&id).unwrap().line_viewer.is_some(),
+        "the viewer stays open until the quit is confirmed"
+    );
+}
+#[test]
 fn ctrl_d_in_vscode_quits_from_scrollback() {
     let mut app = test_app_with_agent();
     let mut actions = crate::actions::default_actions(ScreenMode::Fullscreen, false);

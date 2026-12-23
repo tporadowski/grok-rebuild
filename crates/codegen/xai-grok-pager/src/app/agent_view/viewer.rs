@@ -279,7 +279,10 @@ impl AgentView {
             self.cancel_line_viewer();
             return InputOutcome::Changed;
         }
-        // All other keys (including Ctrl-D/U for page nav): forward to ListPaneState.
+        if key!('d', CONTROL).matches(key) {
+            return InputOutcome::Action(crate::app::actions::Action::Quit);
+        }
+        // All other keys (including Ctrl-U for page nav): forward to ListPaneState.
         if let Some(ref mut viewer) = self.line_viewer {
             viewer.list_state.handle_key_event(key, &viewer.lines);
         }
