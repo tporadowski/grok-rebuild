@@ -44,12 +44,12 @@ pub fn git_bin() -> OsString {
     }
 }
 
-/// Run a config-provided command string through the platform shell: `sh -c` on unix, `cmd /C` on Windows. It is the escape hatch shared by the auth providers and the identity command.
+/// Run a config-provided command string through the platform shell: `sh -c` on unix, the system `cmd.exe /C` on Windows. It is the escape hatch shared by the auth providers and the identity command.
 /// Windows has no `sh` on `PATH` in a default install. Where Git Bash *is* installed, `sh` eats the backslashes in a native path such as `C:\corp\auth.exe`.
-/// `cmd /C` runs `.exe`, `.cmd`, and `.bat` directly and propagates the child's exit code, which PowerShell's `-Command` does not. The auth providers' "exit 0 means success" contract depends on that propagation.
+/// A bare `cmd` can also resolve to a copy earlier on `PATH`. The shipped `cmd.exe` runs `.exe`, `.cmd`, and `.bat` and propagates the child's exit code, which PowerShell's `-Command` does not. The auth providers' "exit 0 means success" contract depends on that propagation.
 pub fn shell_c(script: &str) -> Command {
-    let (shell, flag) = if cfg!(windows) {
-        ("cmd", "/C")
+    let (shell, flag): (&str, &str) = if cfg!(windows) {
+        (xai_grok_config::shell::WINDOWS_CMD_EXE, "/C")
     } else {
         ("sh", "-c")
     };
@@ -238,6 +238,19 @@ mod tests {
 
     fn sh(script: &str) -> Command {
         shell_c(script)
+    }
+
+    #[test]
+    fn shell_c_uses_the_system_cmd_on_windows() {
+        let program = shell_c("echo hi").as_std().get_program().to_owned();
+        if cfg!(windows) {
+            assert_eq!(
+                program,
+                std::ffi::OsStr::new(xai_grok_config::shell::WINDOWS_CMD_EXE)
+            );
+        } else {
+            assert_eq!(program, std::ffi::OsStr::new("sh"));
+        }
     }
 
     fn opts(label: &str) -> RunOptions<'_> {
