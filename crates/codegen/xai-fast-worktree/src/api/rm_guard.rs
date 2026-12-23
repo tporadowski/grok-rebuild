@@ -14,20 +14,22 @@ use crate::git::{KeepReason, Reclaim};
 pub fn refuse_unforced_removal(path: &Path) -> Option<String> {
     match worktree_in_use(path) {
         InUse::Session => {
-            return Some(
-                "worktree is in use by an open session; pass -f to remove it anyway".to_string(),
-            );
+            return Some(removal_refusal(
+                path,
+                "worktree is in use by an open session",
+            ));
         }
         InUse::Process => {
-            return Some(
-                "worktree is in use by a running process; pass -f to remove it anyway".to_string(),
-            );
+            return Some(removal_refusal(
+                path,
+                "worktree is in use by a running process",
+            ));
         }
         InUse::SessionUnreadable => {
-            return Some(
-                "could not check whether an open session is using this worktree; pass -f to remove it anyway"
-                    .to_string(),
-            );
+            return Some(removal_refusal(
+                path,
+                "could not check whether an open session is using this worktree",
+            ));
         }
         InUse::No => {}
     }
@@ -36,14 +38,43 @@ pub fn refuse_unforced_removal(path: &Path) -> Option<String> {
     }
     match crate::git::reclaimable_within(path, None, Duration::from_secs(15)) {
         Reclaim::Keep(KeepReason::Dirty | KeepReason::HiddenFromStatus) => {
-            Some("worktree has unsaved changes; pass -f to remove it anyway".to_string())
+            Some(removal_refusal(path, "worktree has unsaved changes"))
         }
-        Reclaim::Keep(KeepReason::CheckFailed | KeepReason::GateTimedOut) => Some(
-            "could not check the worktree for unsaved changes; pass -f to remove it anyway"
-                .to_string(),
-        ),
+        Reclaim::Keep(KeepReason::CheckFailed | KeepReason::GateTimedOut) => {
+            Some(removal_refusal(
+                path,
+                "could not check the worktree for unsaved changes",
+            ))
+        }
         _ => None,
     }
+}
+
+/// The refusal names the absolute path inside `grok worktree rm -f`, so the
+/// suggested command removes that worktree rather than a relative spelling.
+#[cfg(feature = "metadata")]
+fn removal_refusal(path: &Path, reason: &str) -> String {
+    let full = dunce::canonicalize(path).unwrap_or_else(|_| absolute_fallback(path));
+    format!(
+        "{reason}; run: grok worktree rm -f {}",
+        shell_single_quote(&full.display().to_string())
+    )
+}
+
+#[cfg(feature = "metadata")]
+fn absolute_fallback(path: &Path) -> std::path::PathBuf {
+    if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir()
+            .map(|cwd| cwd.join(path))
+            .unwrap_or_else(|_| path.to_path_buf())
+    }
+}
+
+#[cfg(feature = "metadata")]
+fn shell_single_quote(text: &str) -> String {
+    format!("'{}'", text.replace('\'', "'\\''"))
 }
 
 #[cfg(feature = "metadata")]
@@ -118,6 +149,16 @@ mod tests {
         assert!(
             reason.as_deref().is_some_and(|r| r.contains("unsaved")),
             "dirty tree must be refused, got {reason:?}"
+        );
+        let reason = reason.expect("dirty");
+        let full = dunce::canonicalize(tmp.path()).unwrap();
+        assert!(
+            reason.contains(&full.display().to_string()),
+            "the recovery command must use the full path: {reason}"
+        );
+        assert!(
+            reason.contains("grok worktree rm -f"),
+            "the recovery command must be the forced remove: {reason}"
         );
     }
 
