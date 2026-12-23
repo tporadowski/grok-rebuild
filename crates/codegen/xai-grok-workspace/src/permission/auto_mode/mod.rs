@@ -1227,7 +1227,12 @@ pub fn build_classifier_messages(
         });
     }
     let tool_name = neutralize_headings(tool_name);
-    let detail = neutralize_headings(access_detail.unwrap_or("(none)"));
+    // A redirect followed by thousands of numeric arguments used to send the
+    // whole command to the side-query. The judge only needs a bounded prefix;
+    // the same cap the recorded-decision args already use.
+    let detail_text = neutralize_headings(access_detail.unwrap_or("(none)"));
+    let detail =
+        xai_grok_tools::util::truncate_str_with_marker(&detail_text, CLASSIFIER_TURN_MAX_LEN);
     let access_kind = match access {
         AccessKind::Read(_) => "read",
         AccessKind::Grep { .. } => "grep",
@@ -2743,6 +2748,39 @@ mod tests {
         let capped = permission_decision_args(&AccessKind::Bash(long.clone()), Some(&long));
         assert!(capped.len() <= CLASSIFIER_TURN_MAX_LEN);
         assert!(capped.ends_with('…'), "cap must be marker-visible");
+    }
+
+    #[test]
+    fn a_redirect_followed_by_thousands_of_numbers_stays_bounded() {
+        let mut command = String::from("python train.py > run.log");
+        for n in 0..4_000 {
+            command.push(' ');
+            command.push_str(&n.to_string());
+        }
+        let messages = build_classifier_messages(
+            "run_terminal_command",
+            &AccessKind::Bash(command.clone()),
+            Some(&command),
+            &ClassifierContext::default(),
+            ClassifierPromptType::JustCommand,
+        );
+        let text = &messages.last().expect("proposed action").text;
+        assert!(text.contains("python train.py > run.log"));
+        assert!(text.contains('…'));
+        assert!(text.len() < command.len());
+        let detail = text.split("detail: ").nth(1).expect("detail line");
+        assert!(detail.len() <= CLASSIFIER_TURN_MAX_LEN);
+        let short = build_classifier_messages(
+            "run_terminal_command",
+            &AccessKind::Bash("python train.py > run.log".into()),
+            Some("python train.py > run.log"),
+            &ClassifierContext::default(),
+            ClassifierPromptType::JustCommand,
+        );
+        assert!(
+            !short.last().expect("short action").text.contains('…'),
+            "a short command is judged in full"
+        );
     }
 
     #[test]
