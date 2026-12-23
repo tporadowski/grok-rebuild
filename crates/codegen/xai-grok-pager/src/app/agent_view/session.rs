@@ -553,6 +553,7 @@ impl AgentView {
             hit_response_top_indicator: Default::default(),
             hit_cwd: Default::default(),
             hit_branch: Default::default(),
+            hit_shortcuts: Default::default(),
             branch_click_text: None,
             hit_dashboard: Default::default(),
             hit_overlay_prev: Default::default(),

@@ -1148,6 +1148,8 @@ pub struct AgentView {
     pub hit_cwd: HitArea,
     /// Git branch in the status bar. A click copies the full name, including when the row clips it.
     pub hit_branch: HitArea,
+    /// Collapsed session footer: `Shortcuts` plus the cheatsheet key. A click opens that cheatsheet.
+    pub hit_shortcuts: HitArea,
     /// Full branch name last painted in [`Self::hit_branch`]. A detached head has no name to copy.
     pub branch_click_text: Option<String>,
     /// `[Dashboard]` on the header row: opens the dashboard, or returns to it when this view is the dashboard's session overlay.

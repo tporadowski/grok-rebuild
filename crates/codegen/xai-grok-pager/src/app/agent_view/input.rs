@@ -1109,7 +1109,15 @@ impl AgentView {
                     }
                 }
             }
-            Event::Mouse(mouse) => self.handle_mouse(mouse),
+            Event::Mouse(mouse) => {
+                if matches!(mouse.kind, MouseEventKind::Down(MouseButton::Left))
+                    && self.hit_shortcuts.contains(mouse.column, mouse.row)
+                {
+                    return self
+                        .handle_agent_action_with_registry(ActionId::ShortcutsHelp, registry);
+                }
+                self.handle_mouse(mouse)
+            }
             _ => InputOutcome::Unchanged,
         };
         if !matches!(outcome, InputOutcome::Unchanged) {

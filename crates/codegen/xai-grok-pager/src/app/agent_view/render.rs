@@ -27,7 +27,7 @@ use crate::views::shortcuts_bar::{HintItem, PendingHint, ShortcutsBar};
 use crate::views::{agent, turn_status};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
-use ratatui::style::Style;
+use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Widget;
 use std::collections::HashSet;
@@ -177,12 +177,109 @@ impl OverlayHeader<'_> {
 enum ShortcutsBarContent {
     /// A blocking surface's own keys, rendered as given.
     Surface(Vec<HintItem>),
-    /// The focused pane's keys, trimmed to the compact bar with the cheatsheet hint appended.
+    /// The focused pane's keys. A session paints only the collapsed cheatsheet hint; a dashboard overlay keeps the compact bar.
     Pane(Vec<HintItem>),
     /// Nothing: the row belongs to a surface that paints it itself.
     Hidden,
 }
+
+/// The key the collapsed session footer advertises for the cheatsheet.
+fn advertised_shortcuts_key(registry: &ActionRegistry) -> String {
+    registry
+        .find(ActionId::ShortcutsHelp)
+        .map(|def| def.default_key.display())
+        .unwrap_or_else(|| "Ctrl+.".to_string())
+}
+
+fn shortcuts_help_hint(
+    registry: &ActionRegistry,
+    in_dashboard_overlay: bool,
+) -> Option<HintItem> {
+    registry.find(ActionId::ShortcutsHelp).map(|def| {
+        let mut hint = def.hint();
+        if in_dashboard_overlay
+            && def.default_key == key!('x', CONTROL)
+            && let Some(alt) = def.alt_keys.first()
+        {
+            hint.keys = vec![*alt];
+        }
+        hint
+    })
+}
+
+/// Paint `Shortcuts {key}` on the footer row. The returned rect is the clickable span.
+fn paint_collapsed_shortcuts_hint(
+    buf: &mut Buffer,
+    area: Rect,
+    key: &str,
+    hovered: bool,
+) -> Option<Rect> {
+    if area.height == 0 || area.width == 0 {
+        return None;
+    }
+    let theme = Theme::current();
+    let bg = Style::default()
+        .bg(theme.bg_base)
+        .fg(theme.gray)
+        .remove_modifier(Modifier::all());
+    for x in area.x..area.right() {
+        if let Some(cell) = buf.cell_mut((x, area.y)) {
+            cell.reset();
+            cell.set_style(bg);
+        }
+    }
+    let label = "Shortcuts";
+    let mut label_style = theme
+        .muted()
+        .bg(theme.bg_base)
+        .remove_modifier(Modifier::BOLD);
+    let mut key_style = Style::default()
+        .fg(theme.text_secondary)
+        .bg(theme.bg_base)
+        .add_modifier(Modifier::BOLD);
+    if hovered {
+        label_style = label_style.add_modifier(Modifier::UNDERLINED);
+        key_style = key_style.add_modifier(Modifier::UNDERLINED);
+    }
+    let label_w = unicode_width::UnicodeWidthStr::width(label) as u16;
+    let key_w = unicode_width::UnicodeWidthStr::width(key) as u16;
+    let need = label_w.saturating_add(1).saturating_add(key_w);
+    if need > 0 && need <= area.width {
+        buf.set_span(
+            area.x,
+            area.y,
+            &Span::styled(label, label_style),
+            label_w,
+        );
+        buf.set_span(
+            area.x.saturating_add(label_w),
+            area.y,
+            &Span::styled(" ", label_style),
+            1,
+        );
+        buf.set_span(
+            area.x.saturating_add(label_w).saturating_add(1),
+            area.y,
+            &Span::styled(key, key_style),
+            key_w,
+        );
+        return Some(Rect::new(area.x, area.y, need, 1));
+    }
+    let full = format!("{label} {key}");
+    let shown = crate::util::truncate_to_width(&full, area.width as usize);
+    let width = unicode_width::UnicodeWidthStr::width(shown.as_ref()) as u16;
+    if width == 0 {
+        return None;
+    }
+    buf.set_span(area.x, area.y, &Span::styled(shown.as_ref(), label_style), width);
+    Some(Rect::new(area.x, area.y, width, 1))
+}
+
 impl AgentView {
+    fn clear_shortcuts_hit(&mut self) {
+        self.hit_shortcuts.rect = None;
+        self.hit_shortcuts.hovered = false;
+    }
     pub(crate) fn live_standalone_subagent_tokens(&self) -> u64 {
         self.subagent_sessions
             .values()
@@ -842,6 +939,7 @@ impl AgentView {
             self.hit_dashboard.clear();
             self.hit_overlay_prev.clear();
             self.hit_overlay_next.clear();
+            self.hit_shortcuts.clear();
             self.privacy_banner.clear_hits();
             self.take_dock_row_request();
             return self.draw_subagent_fullscreen(
@@ -3425,27 +3523,35 @@ impl AgentView {
             return (None, crate::terminal::overlay::clear().map(Into::into));
         }
         match self.shortcuts_bar_content(registry) {
-            ShortcutsBarContent::Hidden => {}
+            ShortcutsBarContent::Hidden => self.clear_shortcuts_hit(),
             ShortcutsBarContent::Surface(hints) => {
+                self.clear_shortcuts_hit();
                 ShortcutsBar::new(&hints)
                     .with_pending(pending_hint)
                     .render(layout.shortcuts, buf);
             }
             ShortcutsBarContent::Pane(hints) => {
-                let help_hint = registry.find(ActionId::ShortcutsHelp).map(|def| {
-                    let mut hint = def.hint();
-                    if in_dashboard_overlay
-                        && def.default_key == key!('x', CONTROL)
-                        && let Some(alt) = def.alt_keys.first()
-                    {
-                        hint.keys = vec![*alt];
+                // A session footer is only the cheatsheet hint. Overlay chips and a
+                // double-press confirmation keep the compact bar.
+                if pending_hint.is_some() || in_dashboard_overlay {
+                    self.clear_shortcuts_hit();
+                    let help_hint = shortcuts_help_hint(registry, in_dashboard_overlay);
+                    ShortcutsBar::new(&hints)
+                        .compact(5, help_hint)
+                        .with_pending(pending_hint)
+                        .render(layout.shortcuts, buf);
+                } else {
+                    let key = advertised_shortcuts_key(registry);
+                    self.hit_shortcuts.rect = paint_collapsed_shortcuts_hint(
+                        buf,
+                        layout.shortcuts,
+                        &key,
+                        self.hit_shortcuts.hovered,
+                    );
+                    if self.hit_shortcuts.rect.is_none() {
+                        self.hit_shortcuts.hovered = false;
                     }
-                    hint
-                });
-                ShortcutsBar::new(&hints)
-                    .compact(5, help_hint)
-                    .with_pending(pending_hint)
-                    .render(layout.shortcuts, buf);
+                }
             }
         }
         let line_viewer_toast = self.active_toast_message().map(|s| s.to_string());
@@ -5573,9 +5679,81 @@ mod status_line_draw_tests {
             "the prompt keeps its bottom rule\n{screen}"
         );
         assert!(
-            // The label, not the binding: a terminal that cannot send `Ctrl+.` draws `Ctrl+x` for the same cheatsheet
-            find(&buf, ":shortcuts").is_some(),
+            // The label, not the binding: a terminal that cannot send `Ctrl+.` draws `Ctrl+X` for the same cheatsheet
+            find(&buf, "Shortcuts").is_some(),
             "the shortcuts bar keeps its row\n{screen}"
+        );
+    }
+    #[test]
+    fn default_footer_is_a_clickable_shortcuts_hint() {
+        use crate::actions::ActionId;
+        use crate::views::modal::ActiveModal;
+        use crossterm::event::{
+            Event, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
+        };
+        let registry = ActionRegistry::defaults();
+        let key = registry
+            .find(ActionId::ShortcutsHelp)
+            .expect("cheatsheet binding")
+            .default_key
+            .display();
+        let hint = format!("Shortcuts {key}");
+        let mut agent = make_agent();
+        let buf = draw_script_for(&mut agent, "", 24);
+        let (x, y) = find(&buf, &hint).unwrap_or_else(|| {
+            panic!("footer must be `{hint}`\n{}", dump(&buf))
+        });
+        assert!(
+            find(&buf, "Enter:send").is_none(),
+            "the default footer does not keep the compact key row\n{}",
+            dump(&buf)
+        );
+        let hit = agent
+            .hit_shortcuts
+            .rect
+            .expect("the shortcuts hint is clickable");
+        assert!(hit.contains((x, y).into()));
+        let click = Event::Mouse(MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: x,
+            row: y,
+            modifiers: KeyModifiers::NONE,
+        });
+        let _ = agent.handle_input(&click, &registry);
+        assert!(
+            matches!(agent.active_modal, Some(ActiveModal::ShortcutsHelp { .. })),
+            "clicking the hint opens the cheatsheet"
+        );
+    }
+    #[test]
+    fn pending_confirmation_replaces_the_collapsed_footer() {
+        let area = Rect::new(0, 0, 80, 24);
+        let mut agent = make_agent();
+        let mut buf = Buffer::empty(area);
+        let mut scratch = ScratchBuffer::new();
+        let _ = agent.draw(
+            area,
+            &mut buf,
+            &ActionRegistry::defaults(),
+            &mut scratch,
+            Some(crate::views::shortcuts_bar::PendingHint {
+                shortcut: crate::key!('q', CONTROL),
+                label: "quit",
+            }),
+            false,
+            crate::app::agent_view::BannerSlotParams::none(),
+            false,
+            &mut Vec::new(),
+            super::AppRenderParams::default(),
+        );
+        let screen = dump(&buf);
+        assert!(
+            find(&buf, "press again to quit").is_some(),
+            "a double-press confirmation replaces the shortcuts hint\n{screen}"
+        );
+        assert!(
+            agent.hit_shortcuts.rect.is_none(),
+            "the confirmation row is not the cheatsheet click target"
         );
     }
     const ONE_ROW_SCRIPT: &str = "solo-row";

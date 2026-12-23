@@ -1133,6 +1133,7 @@ impl AgentView {
                 changed |= self.hit_cwd.update_hover(mouse.column, mouse.row);
                 changed |= self.hit_branch.update_hover(mouse.column, mouse.row);
                 changed |= self.hit_dashboard.update_hover(mouse.column, mouse.row);
+                changed |= self.hit_shortcuts.update_hover(mouse.column, mouse.row);
                 changed |= self.hit_overlay_prev.update_hover(mouse.column, mouse.row);
                 changed |= self.hit_overlay_next.update_hover(mouse.column, mouse.row);
                 changed |= self.hit_upgrade_cta.update_hover(mouse.column, mouse.row);
