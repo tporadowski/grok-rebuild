@@ -99,6 +99,7 @@ pub(crate) fn build_screen_mode_relaunch_args_with_profile(
                 | "--fullscreen"
                 | "--continue"
                 | "-c"
+                | "--fork"
                 | "--fork-session"
                 | "--restore-code"
         ) {
@@ -411,10 +412,24 @@ mod tests {
             "--no-leader",
             "--continue",
             "-c",
+            "--fork",
             "--fork-session",
         ] {
             assert!(!tokens.contains(flag), "boolean flag misclassified: {flag}");
         }
+    }
+
+    #[test]
+    fn strips_fork_so_the_relaunch_resumes_in_place() {
+        let out = build_screen_mode_relaunch_args(
+            args(&["grok", "--fork", "--fork-session", "--no-leader"]),
+            "abc",
+            true,
+        );
+        assert_eq!(
+            as_strs(&out),
+            vec!["--no-leader", "--resume", "abc", "--minimal"]
+        );
     }
 
     #[test]

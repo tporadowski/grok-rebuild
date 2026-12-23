@@ -752,14 +752,18 @@ pub struct PagerArgs {
     )]
     pub continue_last_session: bool,
     /// Use a specific session UUID for a **new** conversation (must be a valid UUID and must not already exist under the target session directory).
-    /// With `--resume`/`--continue`, only valid together with `--fork-session` (names the forked session).
+    /// With `--resume`/`--continue`, only valid together with `--fork` or `--fork-session` (names the forked session).
     /// Does not resume existing sessions, use `--resume` / `--continue` instead.
     #[arg(short = 's', long = "session-id", value_name = "SESSION_ID")]
     pub session_id: Option<String>,
     /// When resuming (`--resume` / `--continue`), create a new session ID instead of reusing the original (optionally set via `--session-id`).
     /// Without a session to resume, this starts a new session.
-    #[arg(long = "fork-session")]
+    #[arg(long = "fork-session", conflicts_with = "fork")]
     pub fork_session: bool,
+    /// Copy an existing session into a new one and leave the original running.
+    /// With `--resume` or `--continue`, that session is the source. Alone, the source is the most recent session in this directory.
+    #[arg(long = "fork", conflicts_with = "fork_session")]
+    pub fork: bool,
     /// Start the session in a new git worktree, optionally named.
     /// With `--resume` of a remote session, pass `--restore-code` to apply the snapshot codebase (conversation is restored either way).
     #[arg(short = 'w', long = "worktree", num_args = 0..= 1, default_missing_value = "")]

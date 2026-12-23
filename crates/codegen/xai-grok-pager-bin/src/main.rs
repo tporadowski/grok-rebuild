@@ -2735,6 +2735,7 @@ async fn async_main(mut args: PagerArgs) -> Result<()> {
                 system_prompt_override,
                 continue_last_session: args.continue_last_session,
                 fork_session: args.fork_session,
+                fork: args.fork,
                 worktree: args.worktree,
                 worktree_ref: args.worktree_ref,
                 restore_code: args.restore_code,

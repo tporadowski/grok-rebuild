@@ -924,7 +924,11 @@ pub async fn run(
         tokio::spawn(xai_grok_shell::leader::kill_stale_reachable_leaders(reason));
     }
     if let Some(err) =
-        session_startup::chat_mode_flag_conflict(args.chat(), args.fork_session, args.restore_code)
+        session_startup::chat_mode_flag_conflict(
+            args.chat(),
+            args.fork_session || args.fork,
+            args.restore_code,
+        )
     {
         anyhow::bail!("{err}");
     }
@@ -1294,6 +1298,7 @@ pub async fn run(
         continue_last_session: false,
         session_id: None,
         fork_session: false,
+        fork: false,
         ..args
     };
     let term_state = event_loop::TerminalState {
@@ -2502,6 +2507,18 @@ mod tests {
     fn cli_session_id_with_resume_and_fork_ok() {
         let args =
             try_parse_pager(&["grok-pager", "-s", "a", "--resume", "b", "--fork-session"]).unwrap();
+        assert!(args.session_startup_intent().is_ok());
+    }
+    #[test]
+    fn cli_fork_conflicts_with_fork_session() {
+        let err = try_parse_pager(&["grok-pager", "--fork", "--fork-session"]).unwrap_err();
+        assert_eq!(err.kind(), clap::error::ErrorKind::ArgumentConflict);
+    }
+    #[test]
+    fn cli_fork_with_resume_copies_that_session() {
+        let args = try_parse_pager(&["grok-pager", "--fork", "--resume", "old"]).unwrap();
+        assert!(args.fork);
+        assert!(!args.fork_session);
         assert!(args.session_startup_intent().is_ok());
     }
     #[test]

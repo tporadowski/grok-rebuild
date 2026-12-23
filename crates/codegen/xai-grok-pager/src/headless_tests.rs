@@ -652,6 +652,7 @@ fn worktree_with_fork_is_rejected_at_intent() {
         resume_most_recent: false,
         continue_last_session: false,
         fork_session: true,
+        fork: false,
         has_worktree: true,
     })
     .unwrap_err();
@@ -908,7 +909,7 @@ fn p_resume_flag_conflict_is_one_json_error() {
     let message = StartupFlagError::SessionIdRequiresFork.to_string();
     assert_eq!(
         message,
-        "--session-id with --resume or --continue needs --fork-session. It names the new session"
+        "--session-id with --resume or --continue needs --fork or --fork-session. It names the new session"
     );
     let emitter = HeadlessEmitter::new(OutputFormat::Json, false);
     assert!(emitter.reports_single_json_error());

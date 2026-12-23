@@ -213,13 +213,13 @@ impl std::fmt::Display for StartupFlagError {
             Self::SessionIdRequiresFork => {
                 write!(
                     f,
-                    "--session-id with --resume or --continue needs --fork-session. It names the new session"
+                    "--session-id with --resume or --continue needs --fork or --fork-session. It names the new session"
                 )
             }
             Self::ForkWithWorktree => {
                 write!(
                     f,
-                    "--fork-session cannot be combined with --worktree"
+                    "--fork and --fork-session cannot be combined with --worktree"
                 )
             }
         }
@@ -236,6 +236,8 @@ pub struct SessionStartupFlags<'a> {
     pub resume_most_recent: bool,
     pub continue_last_session: bool,
     pub fork_session: bool,
+    /// `--fork`: copy an existing session. Alone, that is the most recent one in this directory.
+    pub fork: bool,
     /// True when `--worktree` is set (any label, including empty default).
     pub has_worktree: bool,
 }
@@ -302,8 +304,17 @@ pub fn session_startup_intent_from_flags(
     let has_resume_id = f.resume_session_id.is_some();
     let most_recent = f.resume_most_recent || f.continue_last_session;
     let has_resume_or_continue = has_resume_id || most_recent;
-    if f.fork_session && f.has_worktree {
+    let copies = f.fork_session || f.fork;
+    if copies && f.has_worktree {
         return Err(StartupFlagError::ForkWithWorktree);
+    }
+    // `--fork` always copies an existing session. Alone, that is the newest one here.
+    if f.fork && !has_resume_or_continue {
+        return Ok(SessionStartupIntent::ForkFrom {
+            source_session_id: None,
+            most_recent_for_cwd: true,
+            new_session_id: f.session_id.map(|sid| sid.to_owned()),
+        });
     }
     // No session to copy. The flag used to fail; it starts a new session.
     if f.fork_session && !has_resume_or_continue {
@@ -315,10 +326,10 @@ pub fn session_startup_intent_from_flags(
         });
     }
     if let Some(sid) = f.session_id {
-        if has_resume_or_continue && !f.fork_session {
+        if has_resume_or_continue && !copies {
             return Err(StartupFlagError::SessionIdRequiresFork);
         }
-        if f.fork_session {
+        if copies {
             return Ok(SessionStartupIntent::ForkFrom {
                 source_session_id: f.resume_session_id.map(|s| s.to_owned()),
                 most_recent_for_cwd: most_recent && !has_resume_id,
@@ -329,7 +340,7 @@ pub fn session_startup_intent_from_flags(
             session_id: sid.to_owned(),
         });
     }
-    if f.fork_session {
+    if copies {
         return Ok(SessionStartupIntent::ForkFrom {
             source_session_id: f.resume_session_id.map(|s| s.to_owned()),
             most_recent_for_cwd: most_recent && !has_resume_id,
@@ -359,6 +370,7 @@ impl PagerArgs {
             resume_most_recent: self.resume_most_recent(),
             continue_last_session: self.continue_last_session,
             fork_session: self.fork_session,
+            fork: self.fork,
             has_worktree: self.worktree.is_some(),
         })
     }
@@ -375,7 +387,8 @@ pub fn chat_mode_conflicts_with_leader(chat: bool, use_leader: bool) -> bool {
     chat && use_leader
 }
 /// User-facing error for `--fork-session` with `--chat` (forking is a Build disk concept; chat sessions have no local copy to fork).
-pub const CHAT_MODE_FORK_CONFLICT: &str = "--fork-session is not supported with --chat";
+pub const CHAT_MODE_FORK_CONFLICT: &str =
+    "--fork and --fork-session are not supported with --chat";
 /// User-facing error for `--restore-code` with `--chat` (code restore is a Build and worktree concept; chat sessions carry no codebase).
 pub const CHAT_MODE_RESTORE_CODE_CONFLICT: &str = "--restore-code is not supported with --chat";
 /// Flag validation: Build-lifecycle flags that cannot combine with `--chat`.
@@ -1736,6 +1749,7 @@ mod tests {
             resume_most_recent: most_recent,
             continue_last_session: headless.continue_last_session,
             fork_session: headless.fork_session,
+            fork: headless.fork,
             has_worktree: headless.worktree.is_some(),
         })
         .unwrap();
@@ -1977,7 +1991,7 @@ mod tests {
         let printed = format!("Error: {err}");
         assert_eq!(
             printed,
-            "Error: --session-id with --resume or --continue needs --fork-session. It names the new session"
+            "Error: --session-id with --resume or --continue needs --fork or --fork-session. It names the new session"
         );
         assert_eq!(printed.matches("Error:").count(), 1, "{printed}");
     }
@@ -1989,7 +2003,7 @@ mod tests {
         let printed = format!("Error: {err}");
         assert_eq!(
             printed,
-            "Error: --fork-session cannot be combined with --worktree"
+            "Error: --fork and --fork-session cannot be combined with --worktree"
         );
         assert_eq!(printed.matches("Error:").count(), 1, "{printed}");
     }
@@ -2029,6 +2043,57 @@ mod tests {
         );
     }
     #[test]
+    fn intent_bare_fork_copies_the_newest_session_here() {
+        assert_eq!(
+            parse(&["grok", "--fork"]).session_startup_intent().unwrap(),
+            SessionStartupIntent::ForkFrom {
+                source_session_id: None,
+                most_recent_for_cwd: true,
+                new_session_id: None,
+            }
+        );
+    }
+    #[test]
+    fn intent_fork_with_session_id_names_the_copy() {
+        assert_eq!(
+            parse(&["grok", "--fork", "-s", "new"])
+                .session_startup_intent()
+                .unwrap(),
+            SessionStartupIntent::ForkFrom {
+                source_session_id: None,
+                most_recent_for_cwd: true,
+                new_session_id: Some("new".into()),
+            }
+        );
+    }
+    #[test]
+    fn intent_fork_with_resume_matches_fork_session() {
+        let fork = parse(&["grok", "-r", "old", "--fork"])
+            .session_startup_intent()
+            .unwrap();
+        let fork_session = parse(&["grok", "-r", "old", "--fork-session"])
+            .session_startup_intent()
+            .unwrap();
+        assert_eq!(fork, fork_session);
+        assert_eq!(
+            parse(&["grok", "-c", "--fork"])
+                .session_startup_intent()
+                .unwrap(),
+            SessionStartupIntent::ForkFrom {
+                source_session_id: None,
+                most_recent_for_cwd: true,
+                new_session_id: None,
+            }
+        );
+    }
+    #[test]
+    fn intent_fork_flag_with_worktree_errors() {
+        let err = parse(&["grok", "--fork", "-w"])
+            .session_startup_intent()
+            .unwrap_err();
+        assert_eq!(err, StartupFlagError::ForkWithWorktree);
+    }
+    #[test]
     fn intent_fork_with_only_a_session_id_starts_that_new_session() {
         assert_eq!(
             parse(&["grok", "--fork-session", "-s", "new"])
@@ -2055,6 +2120,7 @@ mod tests {
             resume_most_recent: false,
             continue_last_session: false,
             fork_session: true,
+            fork: false,
             has_worktree: false,
         })
         .unwrap();

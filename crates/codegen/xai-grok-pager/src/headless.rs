@@ -81,6 +81,8 @@ pub struct HeadlessOptions {
     pub continue_last_session: bool,
     /// Fork on resume/continue (`--fork-session`).
     pub fork_session: bool,
+    /// Copy an existing session (`--fork`). Alone, the newest session in this directory.
+    pub fork: bool,
     /// `-w`; `Some("")` is a bare, unlabeled `-w`.
     pub worktree: Option<String>,
     /// `--worktree-ref`; set means a clean checkout of that ref, unset overlays the dirty tree.
@@ -1389,6 +1391,7 @@ pub async fn run_single_turn(
         resume_most_recent,
         continue_last_session: options.continue_last_session,
         fork_session: options.fork_session,
+        fork: options.fork,
         has_worktree: worktree.is_some(),
     }) {
         Ok(intent) => intent,
