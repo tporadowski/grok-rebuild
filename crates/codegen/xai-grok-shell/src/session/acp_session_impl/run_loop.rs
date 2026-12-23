@@ -428,6 +428,10 @@ pub(super) async fn run_session(
         let s = session.clone();
         tokio::task::spawn_local(async move { s.maybe_notify_git_branch().await });
     }
+    {
+        let s = session.clone();
+        tokio::task::spawn_local(async move { s.announce_hook_load_errors().await });
+    }
     tokio::task::spawn_local(super::status_line::run_status_emitter(Arc::downgrade(
         &session,
     )));

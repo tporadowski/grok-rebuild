@@ -1776,6 +1776,46 @@
         }
     }
 
+    fn hooks_changed_with_errors(session_id: &str, errors: Vec<String>) -> acp::ExtNotification {
+        let notif = SessionNotification {
+            session_id: acp::SessionId::new(session_id),
+            update: XaiSessionUpdate::HooksChanged {
+                hooks: Vec::new(),
+                project_trusted: true,
+                load_errors: errors,
+            },
+            meta: None,
+        };
+        let raw = serde_json::value::to_raw_value(&notif).unwrap();
+        acp::ExtNotification::new("x.ai/session_notification", std::sync::Arc::from(raw))
+    }
+
+    #[test]
+    fn hook_load_errors_are_session_lines_when_the_hooks_tab_is_closed() {
+        let mut app = make_app_with_agent("sess-hooks");
+        let notice = hooks_changed_with_errors(
+            "sess-hooks",
+            vec!["failed to parse hook file /repo/.grok/hooks.json: bad json".into()],
+        );
+        let first = handle_session_notification(&notice, &mut app);
+        let _ = handle_session_notification(&notice, &mut app);
+        let agent = app.agents.get(&AgentId(0)).unwrap();
+        assert!(first, "active={:?}", app.active_view);
+        let lines: Vec<&str> = (0..agent.scrollback.len())
+            .filter_map(|index| {
+                let entry = agent.scrollback.entry(index)?;
+                let crate::scrollback::block::RenderBlock::System(message) = &entry.block else {
+                    return None;
+                };
+                Some(message.text.as_str())
+            })
+            .collect();
+        assert_eq!(
+            lines,
+            vec!["Hook not loaded: failed to parse hook file /repo/.grok/hooks.json: bad json"]
+        );
+    }
+
     /// The `HooksChanged` push is the channel late-arriving hooks come through.
     /// Driven end-to-end through `handle_session_notification`: an empty first push must not finish group-collapse seeding, the first non-empty push applies the collapsed default, and later pushes preserve expand state.
     #[test]

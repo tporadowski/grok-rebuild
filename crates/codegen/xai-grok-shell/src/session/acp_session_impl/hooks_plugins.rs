@@ -787,6 +787,25 @@ impl SessionActor {
         }
     }
 
+    /// Session start shows hook files that failed to load. A later reload sends the same update.
+    pub(super) async fn announce_hook_load_errors(&self) {
+        let load_errors = self.hook_load_errors.borrow().clone();
+        if load_errors.iter().all(|error| error.trim().is_empty()) {
+            return;
+        }
+        let hooks =
+            crate::extensions::hooks::current_hook_infos(self.hook_registry.borrow().as_deref());
+        let project_trusted = crate::agent::folder_trust::project_scope_allowed(
+            std::path::Path::new(&self.session_info.cwd),
+        );
+        self.send_xai_notification(XaiSessionUpdate::HooksChanged {
+            hooks,
+            project_trusted,
+            load_errors,
+        })
+        .await;
+    }
+
     /// Reload hooks mid-session: re-discovers global and project hooks, re-evaluates project trust, and re-appends plugin-contributed hooks.
     /// `pub(super)` so the `SessionCommand::ReloadHooks` arm in `run_session` (parent module) can call it after an interactive folder-trust grant.
     pub(super) async fn reload_hooks_impl(self: &std::sync::Arc<Self>) -> String {

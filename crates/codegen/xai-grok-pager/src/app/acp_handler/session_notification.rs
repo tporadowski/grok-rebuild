@@ -3,6 +3,23 @@ use xai_grok_shell::extensions::notification::HookAnnotationKind;
 use xai_grok_shell::sampling::error::format_rate_limited_user_message;
 /// The one scrollback line a failed run gets; success gets none and a deny is already annotated by the shell.
 /// "ignored" is literal (fail-open); a config-tier source has no name worth showing, so its line names only the event.
+/// One session line for a hook that could not be loaded.
+fn hook_load_error_line(error: &str) -> String {
+    let error = error.trim();
+    if error.is_empty() {
+        return String::new();
+    }
+    format!("Hook not loaded: {error}")
+}
+
+fn scrollback_has_system_line(scrollback: &crate::scrollback::state::ScrollbackState, text: &str) -> bool {
+    (0..scrollback.len()).any(|index| {
+        scrollback.entry(index).is_some_and(|entry| {
+            matches!(&entry.block, RenderBlock::System(message) if message.text == text)
+        })
+    })
+}
+
 pub(super) fn failed_hook_line(
     event_name: &str,
     run: &xai_grok_shell::extensions::notification::HookRunEntryDto,
@@ -1026,6 +1043,15 @@ pub(super) fn handle_session_notification_with_origin(
             project_trusted,
             load_errors,
         } => {
+            let mut redraw = false;
+            for error in &load_errors {
+                let line = hook_load_error_line(error);
+                if line.is_empty() || scrollback_has_system_line(&agent.scrollback, &line) {
+                    continue;
+                }
+                agent.scrollback.push_block(RenderBlock::system(line));
+                redraw = true;
+            }
             if let Some(ref mut modal) = agent.extensions_modal {
                 use crate::views::extensions_modal::TabDataState;
                 modal.seed_hook_groups_once(&hooks);
@@ -1035,10 +1061,9 @@ pub(super) fn handle_session_notification_with_origin(
                         project_trusted,
                         load_errors,
                     });
-                true
-            } else {
-                false
+                redraw = true;
             }
+            redraw
         }
         XaiSessionUpdate::PluginsChanged { plugins } => {
             if let Some(ref mut modal) = agent.extensions_modal {
