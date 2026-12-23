@@ -1,5 +1,37 @@
 # Changelog
 
+# 1.0.113 — 2026-12-14
+
+## Features
+
+- **`grok --fork`** starts a new session forked from an existing one without stopping the original.
+- **SubagentStart hooks** can add context to a subagent before its first request, and a non-zero exit never blocks the subagent.
+- **Ctrl+D** in the line viewer now shows a quit confirmation before exiting.
+- **Quit confirmation** now appears inside centered modals such as the command palette and Settings.
+
+## Bug Fixes
+
+- **Auto-review notes** show again on permission cards that a team is holding.
+- **Creating a worktree** now fails early with a clear message when the git folder cannot be written.
+- **grok doctor** reads the config file itself when that file fails to load, instead of a cached copy.
+- **A full logout** reports failure when the SuperGrok sign-out cannot be completed.
+- **Subagents** wait through rate limits and retry instead of failing the request.
+- **On Windows, Ctrl+letter** no longer exits Grok when the system keyboard library cannot be loaded.
+- **/session-info** shows how the sandbox profile holds a command's network access.
+- **Voice dictation** no longer drops the end of a recording from the transcript.
+- **MCP tools** from SSE servers now finish loading instead of dropping the tool list.
+- **Minimal mode** now shows why a new session could not be created, instead of a blank screen.
+- **Update notice** now correctly shows whether a newer version is installing or already installed.
+- **Fixed login, renewal and logout** on Windows when multiple processes contend for auth files.
+- **In Grok Build 2.0**, a stopped `/compact` is shown at the start of its turn.
+- **Quit confirmation** now appears when the first quit key is pressed over image viewers, video viewers, extension modals, and cancel cards.
+- **In Grok Build 2.0**, a turn whose result was lost after a reconnect is marked failed instead of left running.
+- **Pasted text** no longer shows the first few characters as typed input.
+- **Enter and double-click** now expand pasted text inside the /feedback box instead of submitting the report.
+- **/session-info** now shows the login method (OAuth, API key, or not signed in) in both the full window and minimal scrollback.
+- **In Grok Build 2.0**, typed commands stay ahead of compaction lines when you reopen a session that contains goal rounds.
+
+
 # 1.0.112 — 2026-12-11
 
 ## Features
