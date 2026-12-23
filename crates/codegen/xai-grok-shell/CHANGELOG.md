@@ -1,5 +1,52 @@
 # Changelog
 
+# 1.0.112 — 2026-12-11
+
+## Features
+
+- **Remote Control** takes back a chat from another device after that chat's tab is closed on this computer.
+- **On Linux, git over SSH** can reach the hosts a sandbox profile's network allow list permits.
+- **Hook load errors** are shown when starting a session or reloading hooks.
+- **The `/team` list** notes when the picked team is not active, so requests run under the default team.
+
+## Bug Fixes
+
+- **SuperGrok sessions** are no longer kept after a full logout in another Grok process.
+- **On macOS, a failed logout** no longer leaves the session signed in when Cursor CLI is active.
+- **Session startup** works for teams that turned sandboxing off when a settings read is slow or fails.
+- **When a team turns sandboxing off**, Grok starts without that sandbox profile if you sign in with a token file or an API key.
+- **`/team`** retries a refused switch when the error is transient, and names why a switch was refused.
+- **`grok about`** says when the stored team pick is no longer usable.
+- **`/session-info`** shows the team the session is actually running as, not a stale pick.
+- **`grok team switch`** runs under the strict and minimal sandbox profiles.
+- **The team-switch menu** replaces a stored pick that is no longer usable, and stays closed when there is no team to switch to.
+- **Team switch refusals** distinguish transient errors from permanent missing-link responses.
+- **Signing in to another team** is no longer blocked after a previous team turns sandboxing back on.
+- **`/team`** shows accurate guidance when a sandbox change requires restarting Grok.
+- **`grok logout`** succeeds on macOS when the login folder is hidden by the active sandbox profile.
+- **`/fork`** succeeds under the minimal sandbox profile when a custom TMPDIR cannot be read.
+- **`grok team switch`** explains when a previously picked team is no longer usable.
+- **In Grok Build 2.0**, a `/compact` you typed stays in history and exports when no compaction is recorded.
+- **`grok about`** omits the "Couldn't check" note for teams reached without direct membership, and skips the check with `--json`.
+- **In Grok Build 2.0**, a fork cut at a prompt keeps `/compact` lines typed behind goal rounds in history and exports.
+- **Sandbox profiles** start when a denied path is spelled through a symlink or `..`.
+- **Remote Control** reports when a chat cannot be loaded on return.
+- **On Windows, Grok starts** in a sandbox that has disabled the Windows UI libraries.
+- **`/session-info`** shows an admin team pick without a "could not be checked" suffix.
+- **A sandbox error** for a deny pattern that matches a symlink names the pattern and how to fix it.
+- **`grok -p`** waits briefly for the team's local plugin-import setting before it decides whether to load local plugins.
+- **Composer hints**, including the shortcuts hint, show on the left in a regular session.
+- **Logout under a restrictive sandbox** says when the SuperGrok sign-in could not be ended.
+- **A session signed in with only an API key** uses that key's team and that team's settings.
+- **A long command** with thousands of numbers after a redirect no longer hangs.
+- **Image attachments** no longer appear twice in scrollback when the running turn takes them in.
+- **Team switching** treats a sign-in with no pick that lands during the switch as a switch to the default team.
+
+## Performance
+
+- **A long command** with redirects and many file names no longer stalls while Grok judges it.
+
+
 # 1.0.111 — 2026-12-10
 
 ## Features
