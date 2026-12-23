@@ -3915,7 +3915,9 @@ impl AgentView {
                 prompt_post_flush = Some(clear.into());
             }
             let hints = vec![HintItem::new(key!(Esc), "close")];
-            ShortcutsBar::new(&hints).render(layout.shortcuts, buf);
+            ShortcutsBar::new(&hints)
+                .with_pending(pending_hint)
+                .render(layout.shortcuts, buf);
             self.pane_areas = layout.pane_areas();
             return (None, prompt_post_flush);
         }
@@ -3958,7 +3960,9 @@ impl AgentView {
                 HintItem::new(key!(Left), "back"),
                 HintItem::new(key!(Right), "fwd"),
             ];
-            ShortcutsBar::new(&hints).render(layout.shortcuts, buf);
+            ShortcutsBar::new(&hints)
+                .with_pending(pending_hint)
+                .render(layout.shortcuts, buf);
             self.pane_areas = layout.pane_areas();
             return (None, prompt_post_flush);
         }
@@ -4293,7 +4297,11 @@ impl AgentView {
             {
                 Self::push_managed_connectors_wait_link_spans(link_spans_out, modal_state);
             }
-            if modal_state.input.is_some() {
+            if let Some(hint) = pending_hint {
+                ShortcutsBar::new(&[])
+                    .with_pending(Some(hint))
+                    .render(layout.shortcuts, buf);
+            } else if modal_state.input.is_some() {
                 let hints = vec![
                     HintItem::new(key!(Enter), "submit"),
                     HintItem::new(key!(Esc), "cancel"),

@@ -423,7 +423,7 @@ impl AgentView {
         if let Some(viewer) = &mut self.image_viewer {
             return match ev {
                 Event::Key(key) if key.kind != KeyEventKind::Release => {
-                    if key!('q', CONTROL).matches(key) {
+                    if registry.lookup(key, When::Always) == Some(ActionId::Quit) {
                         return InputOutcome::Unchanged;
                     }
                     self.handle_image_viewer_key(key)
@@ -452,7 +452,7 @@ impl AgentView {
         if self.video_viewer.is_some() {
             return match ev {
                 Event::Key(key) if key.kind != KeyEventKind::Release => {
-                    if key!('q', CONTROL).matches(key) {
+                    if registry.lookup(key, When::Always) == Some(ActionId::Quit) {
                         return InputOutcome::Unchanged;
                     }
                     self.handle_video_viewer_key(key)
@@ -1038,7 +1038,7 @@ impl AgentView {
         if self.focused_card() == Some(BlockingCard::CancelTurn) {
             return match ev {
                 Event::Key(key) if key.kind != KeyEventKind::Release => {
-                    if key!('q', CONTROL).matches(key) {
+                    if registry.lookup(key, When::Always) == Some(ActionId::Quit) {
                         return InputOutcome::Unchanged;
                     }
                     self.handle_cancel_turn_key(key)
@@ -1825,6 +1825,44 @@ mod btw_focus_tests {
     }
     fn key(code: KeyCode) -> Event {
         Event::Key(KeyEvent::new(code, KeyModifiers::NONE))
+    }
+    #[test]
+    fn quit_key_over_viewers_and_the_cancel_card_stays_unconsumed() {
+        let reg = ActionRegistry::defaults();
+        let quit = Event::Key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL));
+        let mut image = prompt_focused_agent();
+        image.image_viewer = Some(
+            crate::prompt_images::ImageViewerState::open_from_path_deferred(std::path::Path::new(
+                "x.png",
+            )),
+        );
+        assert!(matches!(
+            image.handle_input(&quit, &reg),
+            InputOutcome::Unchanged
+        ));
+        assert!(image.image_viewer.is_some(), "quit must not close the image");
+        let mut video = prompt_focused_agent();
+        video.video_viewer = Some(crate::prompt_images::VideoViewerState::test_stub());
+        assert!(matches!(
+            video.handle_input(&quit, &reg),
+            InputOutcome::Unchanged
+        ));
+        assert!(video.video_viewer.is_some(), "quit must not close the video");
+        let mut cancel = prompt_focused_agent();
+        cancel.cancel_turn_view = Some(crate::views::modal::CancelTurnViewState {
+            active_idx: 0,
+            running_count: 1,
+        });
+        assert!(matches!(
+            cancel.handle_input(&quit, &reg),
+            InputOutcome::Unchanged
+        ));
+        assert!(cancel.cancel_turn_view.is_some());
+        let ctrl_c = Event::Key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL));
+        assert!(matches!(
+            cancel.handle_input(&ctrl_c, &reg),
+            InputOutcome::Action(crate::app::actions::Action::CancelTurn)
+        ));
     }
     fn done_scroll_offset(agent: &AgentView) -> usize {
         agent
