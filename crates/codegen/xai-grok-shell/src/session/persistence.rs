@@ -2327,12 +2327,16 @@ impl SessionPersistence {
                         }
                         SessionUpdate::Xai(notification) => {
                             // The last ACP chunk is still in the merge buffer. A rewind
-                            // marker or a compaction checkpoint has to follow it, or a
+                            // marker or a compaction line has to follow it, or a
                             // built-in command sent before that boundary replays after it.
                             if matches!(
                                 notification.update,
                                 crate::extensions::notification::SessionUpdate::RewindMarker { .. }
                                     | crate::extensions::notification::SessionUpdate::CompactionCheckpoint(_)
+                                    | crate::extensions::notification::SessionUpdate::AutoCompactStarted { .. }
+                                    | crate::extensions::notification::SessionUpdate::AutoCompactCompleted { .. }
+                                    | crate::extensions::notification::SessionUpdate::AutoCompactFailed { .. }
+                                    | crate::extensions::notification::SessionUpdate::AutoCompactCancelled { .. }
                             ) && let Err(error) = self.drain_pending().await
                             {
                                 tracing::warn!(%error, "failed to flush the transcript before a session boundary");

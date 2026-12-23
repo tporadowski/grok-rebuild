@@ -276,6 +276,50 @@ async fn builtin_and_compaction_after_one_prompt_keep_send_order() {
     assert!(prompt < checkpoint && checkpoint < command, "{compact_first}");
 }
 
+fn auto_compact_started(info: &Info) -> SessionUpdate {
+    SessionUpdate::Xai(Box::new(
+        crate::extensions::notification::SessionNotification {
+            session_id: info.id.clone(),
+            update: crate::extensions::notification::SessionUpdate::AutoCompactStarted {
+                tokens_used: 10,
+                context_window: 20,
+                percentage: 50,
+                reason: "goal".into(),
+            },
+            meta: None,
+        },
+    ))
+}
+
+/// Reopening a session that contains goal rounds keeps typed commands ahead of
+/// the compaction line. Those commands are still in the merge buffer when the
+/// compact notification is written.
+#[tokio::test]
+async fn typed_commands_stay_ahead_of_compaction_lines_after_goal_rounds() {
+    let info = Info {
+        id: acp::SessionId::new("goal-compact-order"),
+        cwd: "/test".into(),
+    };
+    let text = transcript_after(
+        info.clone(),
+        vec![
+            user_prompt(&info, "goal round", 0),
+            host_slash(&info, "/context"),
+            host_slash(&info, "/compact"),
+            auto_compact_started(&info),
+        ],
+    )
+    .await;
+    let round = line_pos(&text, "goal round");
+    let context = line_pos(&text, "/context");
+    let compact = line_pos(&text, "/compact");
+    let started = line_pos(&text, "auto_compact_started");
+    assert!(
+        round < context && context < compact && compact < started,
+        "{text}"
+    );
+}
+
 #[tokio::test]
 async fn writeback_backfill_is_fresh_only_and_acp_only() {
     let info = Info {
