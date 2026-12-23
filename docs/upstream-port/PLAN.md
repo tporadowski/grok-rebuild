@@ -56,6 +56,10 @@ Never decompile the official `grok` binary and never paste recovered pseudocode 
 
 Append new entries as `D-019`, `D-020`, and so on. Do not renumber.
 
+### D-565 — A prompt-cut fork keeps a compact typed during a goal
+
+`v112-x18`. A host-turn `/compact` is not a prompt boundary (`rewind_step_for_line` in `crates/codegen/xai-grok-shell/src/session/storage/mod.rs`). A fork cut at a prompt keeps every line until the next counted user turn (`surviving_line_indexes` in `crates/codegen/xai-grok-shell/src/session/storage/jsonl/copy.rs`), including a `/compact` typed while goal rounds are in the transcript. Reload and export walk that copied transcript. Goal status events are not the compact line. The next pending row is `v112-f02`.
+
 ### D-564 — grok about has no team membership check
 
 `v112-x17`. `grok about` is `grok version` (`rewrite_about_argv` in `crates/codegen/xai-grok-pager/src/app/cli.rs`). That command prints the version line, or the version object with `--json`. It does not check team membership and it never prints "Couldn't check". There is no membership request to skip. The next pending row is `v112-x18`.
@@ -2529,7 +2533,7 @@ Refresh these numbers at the end of a session.
 | Wave | Name | Pending | Skipped | Done | Already | Deferred |
 |---|---|---:|---:|---:|---:|---:|
 | W1 | Breaking changes | 0 | 0 | 6 | 0 | 2 |
-| W2 | CLI surface | 6 | 0 | 56 | 21 | 23 |
+| W2 | CLI surface | 5 | 0 | 56 | 22 | 23 |
 | W3 | Permissions, sandbox, and config | 8 | 0 | 50 | 18 | 16 |
 | W6 | Memory | 0 | 0 | 6 | 1 | 0 |
 | W4 | Hooks | 2 | 0 | 32 | 10 | 4 |
@@ -2546,9 +2550,9 @@ Refresh these numbers at the end of a session.
 | W15 | Performance | 3 | 0 | 27 | 7 | 5 |
 | W16 | Fork regression | 0 | 0 | 9 | 0 | 0 |
 
-Catalog rows: 1287. Pending: 52. Skipped: 10. Done: 937. Already: 159. Deferred: 129.
+Catalog rows: 1287. Pending: 51. Skipped: 10. Done: 937. Already: 160. Deferred: 129.
 
-**Next:** `v112-x18`.
+**Next:** `v112-f02`.
 
 ## Waves
 
@@ -2558,7 +2562,7 @@ Pending: 0. Done: 6. Deferred: 2 (`v108-b01`; `v51-b01`, D-020). Look first: Sha
 
 ### W2 — CLI surface
 
-Pending: 6. Done: 56 (`v111-x08`; `v109-x23`; `v109-x20`, D-508; `v109-x14`, D-507; `v109-x12`, D-506; `v108-x28`, D-485; `v108-x20`, D-483; `v108-x19`, D-482; `v108-x16`, D-481; `v108-x13`, D-480; `v108-x12`, D-479; `v108-x11`, D-478; `v108-x10`, D-477; `v107-x09`; `v106-f01`, D-459; `v104-x09`, D-447; `v104-x04`, D-444; `v104-f01`, D-443; `v103-x12`; `v103-x10`; `v103-x03`; `v102-x14`, D-432; `v102-x11`, D-430; `v102-x07`, D-428; `v102-x03`, D-425; `v102-x02`, D-424; `v101-x04`, D-416; `v101-x02`, D-415; `v101-x01`, D-414; `v100-x02`, D-403; `v99-f07`, D-387; `v99-f05`, D-386; `v99-f03`, D-384; `v92-f01`; `v91-f04`; `v91-f03`; `v89-f02`). Already: 21 (`v112-x16`, D-563; `v111-x19`, D-549; `v111-x11`, D-548; `v111-x05`, D-547; `v107-x13`, D-469; `v107-x12`, D-468; `v106-x13`, D-464; `v106-x12`, D-463; `v106-x11`, D-462; `v106-x10`, D-461; `v106-x08`, D-460; `v104-x11`, D-449; `v104-x10`, D-448; `v103-x09`, D-438; `v103-x07`, D-437; `v102-x08`, D-429; `v100-x06`, D-406; `v100-x05`, D-405; `v100-x03`, D-404; `v99-f08`, D-388; `v89-x07`, D-335). Deferred: 23 (`v112-x17`, D-564; `v110-x17`, D-526; `v109-x21`, D-509; `v108-x27`, D-484; `v104-x08`, D-446; `v104-x06`, D-445; `v103-x11`, D-439; `v103-x05`, D-436; `v103-x04`, D-435; `v102-x12`, D-431; `v102-x06`, D-427; `v102-x04`, D-426; `v101-x08`, D-417; `v99-f04`, D-385; `v99-x08`; `v99-x14`; `v109-f05`; `v110-f02`; `v111-f02`; `v111-x15`; `v112-x06`; `v112-x15`; `v86-x21`, D-265). Look first: Clap structs in `crates/codegen/xai-grok-pager-bin/src/main.rs`. `grok -p --resume` with another flag names that flag (`v86-x32`, D-266). Cursor worker already exists: `xai-grok-shell/src/agent/cursor_worker_config.rs` and the leader's `CursorWorkerStartArgs`. `grok usage` today prints session tokens. A plan-limit query that needs a background service not present in this tree is deferred, not invented. Bundled MinGit selects schannel in its system gitconfig when a child is given that git, and when the installer publishes the tree. A global or repo backend still wins. Windows was not run (`v83-x03`, D-239).
+Pending: 5. Done: 56 (`v111-x08`; `v109-x23`; `v109-x20`, D-508; `v109-x14`, D-507; `v109-x12`, D-506; `v108-x28`, D-485; `v108-x20`, D-483; `v108-x19`, D-482; `v108-x16`, D-481; `v108-x13`, D-480; `v108-x12`, D-479; `v108-x11`, D-478; `v108-x10`, D-477; `v107-x09`; `v106-f01`, D-459; `v104-x09`, D-447; `v104-x04`, D-444; `v104-f01`, D-443; `v103-x12`; `v103-x10`; `v103-x03`; `v102-x14`, D-432; `v102-x11`, D-430; `v102-x07`, D-428; `v102-x03`, D-425; `v102-x02`, D-424; `v101-x04`, D-416; `v101-x02`, D-415; `v101-x01`, D-414; `v100-x02`, D-403; `v99-f07`, D-387; `v99-f05`, D-386; `v99-f03`, D-384; `v92-f01`; `v91-f04`; `v91-f03`; `v89-f02`). Already: 22 (`v112-x18`, D-565; `v112-x16`, D-563; `v111-x19`, D-549; `v111-x11`, D-548; `v111-x05`, D-547; `v107-x13`, D-469; `v107-x12`, D-468; `v106-x13`, D-464; `v106-x12`, D-463; `v106-x11`, D-462; `v106-x10`, D-461; `v106-x08`, D-460; `v104-x11`, D-449; `v104-x10`, D-448; `v103-x09`, D-438; `v103-x07`, D-437; `v102-x08`, D-429; `v100-x06`, D-406; `v100-x05`, D-405; `v100-x03`, D-404; `v99-f08`, D-388; `v89-x07`, D-335). Deferred: 23 (`v112-x17`, D-564; `v110-x17`, D-526; `v109-x21`, D-509; `v108-x27`, D-484; `v104-x08`, D-446; `v104-x06`, D-445; `v103-x11`, D-439; `v103-x05`, D-436; `v103-x04`, D-435; `v102-x12`, D-431; `v102-x06`, D-427; `v102-x04`, D-426; `v101-x08`, D-417; `v99-f04`, D-385; `v99-x08`; `v99-x14`; `v109-f05`; `v110-f02`; `v111-f02`; `v111-x15`; `v112-x06`; `v112-x15`; `v86-x21`, D-265). Look first: Clap structs in `crates/codegen/xai-grok-pager-bin/src/main.rs`. `grok -p --resume` with another flag names that flag (`v86-x32`, D-266). Cursor worker already exists: `xai-grok-shell/src/agent/cursor_worker_config.rs` and the leader's `CursorWorkerStartArgs`. `grok usage` today prints session tokens. A plan-limit query that needs a background service not present in this tree is deferred, not invented. Bundled MinGit selects schannel in its system gitconfig when a child is given that git, and when the installer publishes the tree. A global or repo backend still wins. Windows was not run (`v83-x03`, D-239).
 
 ### W3 — Permissions, sandbox, and config
 
@@ -3557,7 +3561,7 @@ id | status | wave | kind | flag | covered | note
 - v112-x15 | deferred | W2 | Bug Fixes |  |  | **`grok team switch`** explains when a previously picked team is no longer usable.
 - v112-x16 | already | W2 | Bug Fixes |  |  | **In Grok Build 2.0**, a `/compact` you typed stays in history and exports when no compaction is recorded.
 - v112-x17 | deferred | W2 | Bug Fixes | no team check |  | **`grok about`** omits the "Couldn't check" note for teams reached without direct membership, and skips the check with `--json`.
-- v112-x18 | pending | W2 | Bug Fixes |  |  | **In Grok Build 2.0**, a fork cut at a prompt keeps `/compact` lines typed behind goal rounds in history and exports.
+- v112-x18 | already | W2 | Bug Fixes |  |  | **In Grok Build 2.0**, a fork cut at a prompt keeps `/compact` lines typed behind goal rounds in history and exports.
 - v113-f01 | pending | W2 | Features |  |  | **`grok --fork`** starts a new session forked from an existing one without stopping the original.
 - v113-x13 | pending | W2 | Bug Fixes |  |  | **In Grok Build 2.0**, a stopped `/compact` is shown at the start of its turn.
 - v113-x15 | pending | W2 | Bug Fixes |  |  | **In Grok Build 2.0**, a turn whose result was lost after a reconnect is marked failed instead of left running.
