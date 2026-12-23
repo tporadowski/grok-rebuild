@@ -313,6 +313,8 @@ pub struct FeedbackModalState {
     draft_search_area: Option<Rect>,
     draft_row_areas: Vec<(FeedbackDraftId, Rect)>,
     last_draft_click: Option<(std::time::Instant, FeedbackDraftId)>,
+    /// The last left click in the composer, so a second click expands a paste chip.
+    last_composer_click: Option<std::time::Instant>,
 }
 
 impl Drop for FeedbackModalState {
@@ -421,6 +423,7 @@ impl FeedbackModalState {
             draft_search_area: None,
             draft_row_areas: Vec::new(),
             last_draft_click: None,
+            last_composer_click: None,
         }
     }
 
@@ -813,6 +816,12 @@ impl FeedbackModalState {
             ModalWindowOutcome::Unhandled => {}
             _ => return FeedbackModalOutcome::Changed,
         }
+        if let Some(crate::views::prompt_widget::ElementInteraction::Inlined) =
+            self.composer.try_element_interaction(key)
+        {
+            self.error = None;
+            return FeedbackModalOutcome::Changed;
+        }
         match self.composer.route_enter(key) {
             EnterOutcome::NewlineInserted => {
                 self.error = None;
@@ -991,6 +1000,15 @@ impl FeedbackModalState {
         }
     }
 
+    fn composer_click_is_double(&mut self) -> bool {
+        let now = std::time::Instant::now();
+        let is_double = self.last_composer_click.is_some_and(|last| {
+            now.duration_since(last).as_millis() < crate::app::agent_view::MULTI_CLICK_TIMEOUT_MS
+        });
+        self.last_composer_click = Some(now);
+        is_double
+    }
+
     pub fn handle_mouse(&mut self, mouse: &MouseEvent) -> FeedbackModalOutcome {
         // Close, tab, and content clicks must not escape an in-flight or terminal draft send.
         if self.submit_pending || self.is_draft_submit_terminal() {
@@ -1053,6 +1071,12 @@ impl FeedbackModalState {
                         self.metadata_focus = None;
                     }
                     self.composer.handle_mouse(mouse);
+                    if matches!(mouse.kind, MouseEventKind::Down(MouseButton::Left))
+                        && self.composer_click_is_double()
+                        && self.composer.expand_paste_element_at_cursor()
+                    {
+                        self.error = None;
+                    }
                 }
                 FeedbackModalOutcome::Changed
             }

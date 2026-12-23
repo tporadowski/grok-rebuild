@@ -274,6 +274,41 @@ fn enter_submits_nonblank_text_and_modified_enter_inserts_a_newline() {
 }
 
 #[test]
+fn enter_and_double_click_expand_pasted_text_instead_of_submitting() {
+    let pasted = "line1\nline2\nline3\nline4";
+    let mut modal = open_with_text("");
+    modal.handle_paste(pasted);
+    assert_eq!(modal.composer.textarea.elements().len(), 1);
+    modal
+        .composer
+        .handle_key(&key(KeyCode::Left, KeyModifiers::NONE));
+    assert_eq!(
+        modal.handle_key(&key(KeyCode::Enter, KeyModifiers::NONE)),
+        FeedbackModalOutcome::Changed
+    );
+    assert!(modal.composer.textarea.elements().is_empty());
+    assert_eq!(modal.text(), pasted);
+
+    let mut modal = open_with_text("");
+    modal.handle_paste(pasted);
+    render_wide(&mut modal);
+    let ta = modal.composer.textarea_area();
+    let click = MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: ta.x + 1,
+        row: ta.y,
+        modifiers: KeyModifiers::empty(),
+    };
+    modal.handle_mouse(&click);
+    assert_eq!(modal.composer.textarea.elements().len(), 1);
+    modal.handle_mouse(&click);
+    assert!(
+        modal.composer.textarea.elements().is_empty(),
+        "a second click expands the paste"
+    );
+    assert_eq!(modal.text(), pasted);
+}
+
 fn backslash_enter_continues_instead_of_submitting() {
     let mut modal = open_with_text("continue\\");
 
