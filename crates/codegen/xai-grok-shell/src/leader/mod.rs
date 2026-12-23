@@ -1342,6 +1342,13 @@ const MAX_ZOMBIE_EVICT_ATTEMPTS: u32 = 3;
 /// Bounds a persistent spawn/bind failure (bad socket-dir perms, exec fault in `run_leader`) that would otherwise
 /// re-fork every `SPAWN_WAIT_TIMEOUT` forever; still allows the intended single-retry after a transient same-version sibling race.
 const MAX_SELF_SPAWN_ATTEMPTS: u32 = 3;
+/// Startup refusal when another process still holds the leader lock. Names that lock file.
+fn held_leader_stop_error(pid: u32, lock_path: &Path, attempts: u32) -> String {
+    format!(
+        "pid {pid} holds {} and could not be stopped after {attempts} attempts",
+        lock_path.display()
+    )
+}
 /// Records an eviction attempt against `pid`; returns `false` once the per-PID budget is exhausted.
 /// Attempts reset when the target PID changes.
 fn register_evict_attempt(state: &mut Option<(u32, u32)>, pid: u32, max_attempts: u32) -> bool {
@@ -1574,9 +1581,10 @@ pub async fn connect_or_spawn(
                             pid,
                             MAX_ZOMBIE_EVICT_ATTEMPTS,
                         ) {
-                            return Err(ConnectionError::SpawnFailed(format!(
-                                "zombie leader pid {pid} could not be evicted after \
-                                 {MAX_ZOMBIE_EVICT_ATTEMPTS} attempts"
+                            return Err(ConnectionError::SpawnFailed(held_leader_stop_error(
+                                pid,
+                                lock.lock_path(),
+                                MAX_ZOMBIE_EVICT_ATTEMPTS,
                             )));
                         }
                         evict_zombie_leader(pid, &sock_path, waited).await;
@@ -1934,6 +1942,16 @@ mod tests {
         assert!(!register_evict_attempt(&mut state, 100, 3));
         assert!(register_evict_attempt(&mut state, 200, 3));
         assert_eq!(state, Some((200, 1)));
+    }
+    #[test]
+    fn held_leader_stop_error_names_the_lock_file() {
+        let message = held_leader_stop_error(42, Path::new("/home/me/.grok/leader.lock"), 3);
+        assert!(
+            message.contains("/home/me/.grok/leader.lock"),
+            "{message}"
+        );
+        assert!(message.contains("pid 42"), "{message}");
+        assert!(message.contains("could not be stopped after 3 attempts"), "{message}");
     }
     /// `live_grok_lock_holder` returns `None` for a missing or dead PID, so the zombie net never times/kills a recycled or unrelated PID.
     #[test]
