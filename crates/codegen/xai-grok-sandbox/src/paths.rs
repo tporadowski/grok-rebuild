@@ -50,15 +50,26 @@ pub(crate) fn temp_writable_paths() -> Vec<PathBuf> {
         }
     }
 
-    // Respect $TMPDIR if it points somewhere else (e.g. custom Linux setups).
+    // A custom TMPDIR is writable only when this process can read it. An unreadable
+    // directory cannot be granted, and failing that grant would refuse the profile.
     if let Ok(tmpdir) = std::env::var("TMPDIR") {
-        let pb = PathBuf::from(&tmpdir);
-        if pb.exists() && pb.is_dir() && !paths.contains(&pb) {
-            paths.push(pb);
-        }
+        push_readable_temp_dir(&mut paths, Path::new(&tmpdir));
     }
 
     paths
+}
+
+/// Add `dir` when it is a directory this process can read and it is not already listed.
+fn push_readable_temp_dir(paths: &mut Vec<PathBuf>, dir: &Path) {
+    if !directory_readable(dir) || paths.iter().any(|existing| existing == dir) {
+        return;
+    }
+    paths.push(dir.to_path_buf());
+}
+
+/// `read_dir` is the check a grant needs: `exists` is true for a directory whose mode is `000`.
+fn directory_readable(path: &Path) -> bool {
+    std::fs::read_dir(path).is_ok()
 }
 
 /// Writable directory paths for the workspace profile (full `grok_home()` and temp).
@@ -221,4 +232,65 @@ pub(crate) fn essential_writable_paths_minimal() -> Vec<PathBuf> {
     let mut paths = vec![grok_home()];
     paths.extend(temp_writable_paths());
     paths
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_custom_tmpdir_is_granted_only_when_it_can_be_read() {
+        let mut paths = vec![PathBuf::from("/tmp")];
+        push_readable_temp_dir(&mut paths, Path::new("/no/such/grok-tmpdir"));
+        assert_eq!(paths, vec![PathBuf::from("/tmp")]);
+
+        let file = std::env::temp_dir().join(format!("grok-tmpdir-file-{}", std::process::id()));
+        let _ = std::fs::remove_file(&file);
+        std::fs::write(&file, b"not a directory").unwrap();
+        push_readable_temp_dir(&mut paths, &file);
+        assert!(
+            !paths.iter().any(|path| path == &file),
+            "a file is not a temp directory"
+        );
+        let _ = std::fs::remove_file(&file);
+
+        let readable =
+            std::env::temp_dir().join(format!("grok-readable-tmpdir-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&readable);
+        std::fs::create_dir(&readable).unwrap();
+        push_readable_temp_dir(&mut paths, &readable);
+        assert!(paths.iter().any(|path| path == &readable));
+        let _ = std::fs::remove_dir_all(&readable);
+
+        #[cfg(unix)]
+        {
+            // SAFETY: reads the process uid.
+            let root = unsafe { libc::geteuid() } == 0;
+            if !root {
+                let blocked = std::env::temp_dir().join(format!(
+                    "grok-unreadable-tmpdir-{}",
+                    std::process::id()
+                ));
+                let _ = std::fs::remove_dir_all(&blocked);
+                std::fs::create_dir(&blocked).unwrap();
+                use std::os::unix::fs::PermissionsExt;
+                let mut perms = std::fs::metadata(&blocked).unwrap().permissions();
+                perms.set_mode(0);
+                std::fs::set_permissions(&blocked, perms.clone()).unwrap();
+                let mut blocked_paths = vec![PathBuf::from("/tmp")];
+                push_readable_temp_dir(&mut blocked_paths, &blocked);
+                perms.set_mode(0o755);
+                std::fs::set_permissions(&blocked, perms).unwrap();
+                let _ = std::fs::remove_dir(&blocked);
+                assert!(
+                    !blocked_paths.iter().any(|path| path == &blocked),
+                    "mode 000 is not granted"
+                );
+            }
+        }
+
+        let minimal = essential_writable_paths_minimal();
+        assert!(minimal.iter().any(|path| path == Path::new("/tmp")));
+        assert!(minimal.iter().any(|path| path == &grok_home()));
+    }
 }
