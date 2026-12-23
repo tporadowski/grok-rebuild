@@ -621,9 +621,35 @@ impl TerminalContext {
 
 static TERMINAL_CONTEXT: OnceLock<TerminalContext> = OnceLock::new();
 
-/// Computed once from the process environment. Preferred entry for multiplexer or Byobu info.
+/// Computed once from the process environment. A later XTVERSION reply that
+/// names Ghostty replaces an unknown env brand, which is what SSH leaves behind.
 pub fn terminal_context() -> &'static TerminalContext {
-    TERMINAL_CONTEXT.get_or_init(detect_terminal_context)
+    let base = TERMINAL_CONTEXT.get_or_init(detect_terminal_context);
+    brand_after_xtversion(base).unwrap_or(base)
+}
+
+/// Env detection already named a terminal, or the reply has not named Ghostty.
+fn brand_after_xtversion(base: &'static TerminalContext) -> Option<&'static TerminalContext> {
+    if base.brand != TerminalName::Unknown {
+        return None;
+    }
+    let brand = xtversion::identified_brand()?;
+    static UPGRADED: OnceLock<TerminalContext> = OnceLock::new();
+    Some(UPGRADED.get_or_init(|| {
+        let mut next = base.clone();
+        next.brand = brand;
+        next
+    }))
+}
+
+/// Capability brand: the env brand, or Ghostty once XTVERSION says so.
+pub(crate) fn brand_with_xtversion(env_brand: TerminalName, report: Option<&str>) -> TerminalName {
+    if env_brand != TerminalName::Unknown {
+        return env_brand;
+    }
+    report
+        .and_then(xtversion::brand_from_report)
+        .unwrap_or(env_brand)
 }
 
 /// Detect terminal environment facts without any live tmux subprocesses.

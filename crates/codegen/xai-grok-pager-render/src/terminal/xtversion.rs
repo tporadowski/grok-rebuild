@@ -40,6 +40,25 @@ pub fn detected() -> Option<&'static str> {
     }
 }
 
+/// A Ghostty self-report. Over SSH `TERM_PROGRAM` is not forwarded, so the
+/// env brand stays unknown until this reply arrives.
+pub(super) fn brand_from_report(payload: &str) -> Option<super::TerminalName> {
+    let name = payload
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .next()
+        .unwrap_or("");
+    if name.eq_ignore_ascii_case("ghostty") {
+        Some(super::TerminalName::Ghostty)
+    } else {
+        None
+    }
+}
+
+/// Ghostty named by the XTVERSION reply, when one has been recorded.
+pub fn identified_brand() -> Option<super::TerminalName> {
+    brand_from_report(detected()?)
+}
+
 /// True when the query was sent and no reply has been recorded yet; the event loop arms its response filter on this.
 pub fn reply_pending() -> bool {
     QUERY_SENT.load(Ordering::Relaxed) && XTVERSION.get().is_none()
@@ -144,6 +163,20 @@ mod tests {
     fn sanitize_empty_is_none() {
         assert_eq!(sanitize_payload(""), None);
         assert_eq!(sanitize_payload(" \x07 "), None);
+    }
+
+    #[test]
+    fn a_ghostty_report_names_ghostty() {
+        assert_eq!(
+            brand_from_report("ghostty 1.2.0"),
+            Some(crate::terminal::TerminalName::Ghostty)
+        );
+        assert_eq!(
+            brand_from_report("Ghostty(1.1.3)"),
+            Some(crate::terminal::TerminalName::Ghostty)
+        );
+        assert_eq!(brand_from_report("xterm-256color"), None);
+        assert_eq!(brand_from_report(""), None);
     }
 
     #[test]

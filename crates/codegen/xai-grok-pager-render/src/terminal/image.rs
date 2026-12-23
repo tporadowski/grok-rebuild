@@ -73,13 +73,25 @@ pub fn detect_graphics_protocol() -> GraphicsProtocol {
     if let Some(p) = TEST_PROTOCOL_OVERRIDE.with(|c| c.get()) {
         return p;
     }
-    *GRAPHICS_PROTOCOL.get_or_init(|| {
-        let ctx = terminal_context();
-        if ctx.graphics_protocol_skip_reason().is_some() {
-            return GraphicsProtocol::None;
+    let fresh = graphics_protocol_now();
+    match GRAPHICS_PROTOCOL.get() {
+        // A reply can arrive after the first lookup. Unknown-over-SSH stays
+        // `None` until Ghostty names itself; a positive result stays cached.
+        Some(cached) if *cached != GraphicsProtocol::None => *cached,
+        Some(_) => fresh,
+        None => {
+            let _ = GRAPHICS_PROTOCOL.set(fresh);
+            fresh
         }
-        protocol_for_brand(ctx.brand, cfg!(target_os = "windows"))
-    })
+    }
+}
+
+fn graphics_protocol_now() -> GraphicsProtocol {
+    let ctx = terminal_context();
+    if ctx.graphics_protocol_skip_reason().is_some() {
+        return GraphicsProtocol::None;
+    }
+    protocol_for_brand(ctx.brand, cfg!(target_os = "windows"))
 }
 
 /// Narrower than Kitty graphics support. Warp accepts some escapes but not the placement/scrollback model, leaving stale pixels.

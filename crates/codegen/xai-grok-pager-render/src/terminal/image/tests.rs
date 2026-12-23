@@ -16,6 +16,22 @@ fn protocol_matrix_matches_supported_terminals() {
 }
 
 #[test]
+fn ghostty_named_over_ssh_enables_kitty_graphics_and_the_clipboard() {
+    let brand = crate::terminal::brand_with_xtversion(TerminalName::Unknown, Some("ghostty 1.2.0"));
+    assert_eq!(brand, TerminalName::Ghostty);
+    assert_eq!(protocol_for_brand(brand, false), GraphicsProtocol::Kitty);
+    assert!(brand.supports_osc52_clipboard());
+    assert_eq!(
+        crate::terminal::brand_with_xtversion(TerminalName::Unknown, Some("xterm")),
+        TerminalName::Unknown
+    );
+    assert_eq!(
+        crate::terminal::brand_with_xtversion(TerminalName::Kitty, Some("ghostty 1.0")),
+        TerminalName::Kitty
+    );
+}
+
+#[test]
 fn prompt_preview_protocol_gates_iterm2_on_file_capability() {
     for (features, is_ssh, expected) in [
         (Some("TF"), false, GraphicsProtocol::ITerm2),
