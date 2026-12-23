@@ -334,11 +334,16 @@ impl Theme {
         let adapted = adapted.quantized(level);
         // Basic or legacy ConHost below truecolor: naive quantization collapses dark RGB onto Black.
         // `has_color()` is required so `NO_COLOR` is not defeated by named-ANSI repaints of `Reset`.
-        if level.has_color()
+        let adapted = if level.has_color()
             && (level == color_support::ColorLevel::Basic
                 || (crate::glyphs::is_legacy_windows_console() && !level.has_truecolor()))
         {
             adapted.ansi16_chrome_overrides(dark)
+        } else {
+            adapted
+        };
+        if gnu_screen_session() {
+            adapted.gnu_screen_backgrounds(dark)
         } else {
             adapted
         }
@@ -571,6 +576,34 @@ impl Theme {
             ..self
         }
     }
+
+    /// GNU screen paints a dark navy index as bright blue. Canvas and selection
+    /// surfaces use the ANSI neutrals instead, so a theme does not leave blue bands.
+    fn gnu_screen_backgrounds(self, dark: bool) -> Self {
+        use ratatui::style::Color;
+        let canvas = if dark { Color::Black } else { Color::White };
+        let elevated = if dark { Color::DarkGray } else { Color::Gray };
+        Self {
+            bg_base: canvas,
+            bg_light: elevated,
+            bg_dark: canvas,
+            bg_highlight: elevated,
+            bg_hover: elevated,
+            bg_visual: elevated,
+            bg_terminal: canvas,
+            md_code_bg: canvas,
+            paste_bg: canvas,
+            scrollbar_bg: canvas,
+            ..self
+        }
+    }
+}
+
+/// GNU screen, including Byobu on screen. Its palette turns a dark navy index into bright blue.
+fn gnu_screen_session() -> bool {
+    use crate::terminal::{ByobuBackend, MultiplexerKind};
+    let ctx = crate::terminal::terminal_context();
+    ctx.multiplexer == MultiplexerKind::Screen || ctx.byobu == Some(ByobuBackend::Screen)
 }
 
 /// Gates OSC 112: an unprompted reset makes Ghostty latch the cursor color and stop tracking theme changes. Only undo what we painted.
@@ -802,6 +835,32 @@ mod tests {
         let base = Theme::groknight();
         let t = base.ansi16_chrome_overrides(true);
         assert_eq!(t.bg_base, base.bg_base);
+    }
+
+    #[test]
+    fn gnu_screen_backgrounds_use_neutrals_instead_of_navy() {
+        use ratatui::style::Color;
+        let night = Theme::tokyonight().gnu_screen_backgrounds(true);
+        for (name, color) in [
+            ("bg_base", night.bg_base),
+            ("bg_light", night.bg_light),
+            ("bg_dark", night.bg_dark),
+            ("bg_highlight", night.bg_highlight),
+            ("bg_hover", night.bg_hover),
+            ("bg_visual", night.bg_visual),
+            ("bg_terminal", night.bg_terminal),
+            ("paste_bg", night.paste_bg),
+            ("md_code_bg", night.md_code_bg),
+            ("scrollbar_bg", night.scrollbar_bg),
+        ] {
+            assert!(
+                matches!(color, Color::Black | Color::DarkGray),
+                "{name} is {color:?}"
+            );
+        }
+        let day = Theme::grokday().gnu_screen_backgrounds(false);
+        assert_eq!(day.bg_base, Color::White);
+        assert_eq!(day.bg_visual, Color::Gray);
     }
 
     #[test]
