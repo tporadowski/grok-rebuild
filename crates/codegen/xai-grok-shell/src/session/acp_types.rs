@@ -574,6 +574,10 @@ pub fn model_display_name(
 pub struct SessionInfoResponse {
     pub session_id: String,
     pub cwd: String,
+    /// Login method for `/session-info`: `OAuth`, `API key`, `API key (XAI_API_KEY)`, or `not signed in`.
+    /// Empty on a response that never filled it. The pager omits the row then.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub login_method: String,
     #[serde(flatten)]
     pub data: SessionInfoData,
 }

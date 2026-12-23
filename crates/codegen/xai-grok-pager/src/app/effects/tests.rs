@@ -3015,6 +3015,7 @@ fn make_session_info(
     xai_grok_shell::session::SessionInfoResponse {
         session_id: "test-session-id".into(),
         cwd: "/tmp/test".into(),
+        login_method: String::new(),
         data: SessionInfoData {
             agent_name: None,
             model: Some(model.into()),
@@ -3035,6 +3036,24 @@ fn make_session_info(
         },
     }
 }
+fn with_login_method(
+    info: &xai_grok_shell::session::SessionInfoResponse,
+    is_api_key_auth: bool,
+    api_key_env_set: bool,
+) -> xai_grok_shell::session::SessionInfoResponse {
+    let mut info = info.clone();
+    info.login_method = if is_api_key_auth {
+        if api_key_env_set {
+            "API key (XAI_API_KEY)"
+        } else {
+            "API key"
+        }
+    } else {
+        "OAuth"
+    }
+    .to_string();
+    info
+}
 fn format_session_info(
     info: &xai_grok_shell::session::SessionInfoResponse,
     title: Option<&str>,
@@ -3042,14 +3061,8 @@ fn format_session_info(
     is_api_key_auth: bool,
     api_key_env_set: bool,
 ) -> String {
-    super::format_session_info(
-        info,
-        title,
-        show_resolved_model,
-        is_api_key_auth,
-        api_key_env_set,
-        None,
-    )
+    let info = with_login_method(info, is_api_key_auth, api_key_env_set);
+    super::format_session_info(&info, title, show_resolved_model, None)
 }
 
 #[test]
@@ -3071,7 +3084,8 @@ fn format_session_info_names_how_the_sandbox_holds_network() {
 
 fn format_session_info_names_the_session_team() {
     let info = make_session_info("auto", None, 1000, 10000);
-    let text = super::format_session_info(&info, None, false, false, false, Some("Acme Corp"));
+    let info = with_login_method(&info, false, false);
+    let text = super::format_session_info(&info, None, false, Some("Acme Corp"));
     assert!(text.contains("Team: Acme Corp"), "{text}");
     let personal = format_session_info(&info, None, false, false, false);
     assert!(!personal.contains("Team:"), "{personal}");
@@ -3119,10 +3133,26 @@ fn format_session_info_session_only_shows_oauth() {
     let info = make_session_info("auto", None, 1000, 10000);
     let text = format_session_info(&info, None, false, false, false);
     assert!(text.contains("Auth method: OAuth"), "{text}");
+    assert!(!text.contains("not signed in"), "{text}");
     assert!(!text.contains("Manage account and credits"), "{text}");
     assert!(!text.contains("Also present: XAI_API_KEY"), "{text}");
     assert!(!text.contains("console.x.ai"), "{text}");
     assert!(!text.contains("grok login"), "{text}");
+}
+#[test]
+fn format_session_info_signed_out_names_not_signed_in() {
+    let mut info = make_session_info("auto", None, 1000, 10000);
+    info.login_method = "not signed in".to_string();
+    let text = super::format_session_info(&info, None, false, None);
+    assert!(text.contains("Auth method: not signed in"), "{text}");
+    assert!(!text.contains("OAuth"), "{text}");
+    assert!(!text.contains("API key"), "{text}");
+    assert!(!text.contains("grok login"), "{text}");
+    let fields = super::session_info_fields(&info, None, false, None);
+    let labels: Vec<&str> = fields.iter().map(|field| field.label).collect();
+    let shell = labels.iter().position(|label| *label == "Shell version").unwrap();
+    assert_eq!(labels.get(shell + 1).copied(), Some("Auth method"));
+    assert_eq!(fields[shell + 1].value, "not signed in");
 }
 #[test]
 fn format_session_info_shows_conversation_id_when_present() {

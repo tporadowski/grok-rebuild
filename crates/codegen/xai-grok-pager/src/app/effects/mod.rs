@@ -3725,8 +3725,6 @@ pub(crate) fn execute(
             typed_command,
             team_name,
         } => {
-            let is_api_key_auth = session_flags.is_api_key_auth;
-            let api_key_env_set = xai_grok_shell::agent::auth_method::has_xai_api_key_env();
             let tx = acp_tx.clone();
             tasks
                 .spawn(async move {
@@ -3738,8 +3736,6 @@ pub(crate) fn execute(
                                 &info,
                                 title.as_deref(),
                                 show_resolved_model,
-                                is_api_key_auth,
-                                api_key_env_set,
                                 team_name.as_deref(),
                             );
                             let fields = session_info_fields(
@@ -5467,6 +5463,9 @@ fn session_info_fields(
         xai_grok_version::display_version(xai_grok_update::channel_label()),
         false,
     );
+    if !info.login_method.is_empty() {
+        push("Auth method", info.login_method.clone(), false);
+    }
     push("Session ID", info.session_id.to_string(), false);
     if let Some(id) = info.data.conversation_id.as_deref().filter(|id| !id.is_empty()) {
         push("Conversation ID", id.to_string(), false);
@@ -5514,17 +5513,14 @@ fn format_sandbox_session_info(profile: &str, hold: Option<&str>) -> String {
     }
 }
 /// The `/session-info` block as a plain string for minimal-mode scrollback.
-/// Built from [`session_info_fields`] (one `  Label: value` line each) with the auth prose spliced in after the shell version.
-/// That keeps it a single source of truth with the modal.
+/// Built from [`session_info_fields`] (one `  Label: value` line each).
+/// An API-key login adds the `grok login` hint on the next line. That hint is not a modal field.
 fn format_session_info(
     info: &SessionInfoResponse,
     title: Option<&str>,
     show_resolved_model: bool,
-    is_api_key_auth: bool,
-    api_key_env_set: bool,
     team_name: Option<&str>,
 ) -> String {
-    let auth_lines = format_auth_lines(is_api_key_auth, api_key_env_set);
     let mut out = String::new();
     for field in session_info_fields(info, title, show_resolved_model, team_name) {
         out.push_str("  ");
@@ -5532,28 +5528,14 @@ fn format_session_info(
         out.push_str(": ");
         out.push_str(&field.value);
         out.push('\n');
-        if field.label == "Shell version" {
-            out.push_str(&auth_lines);
+        if field.label == "Auth method" && field.value.starts_with("API key") {
+            out.push_str(
+                "  Run `grok login` to use your SuperGrok subscription instead.\n",
+            );
         }
     }
     out.truncate(out.trim_end_matches('\n').len());
     out
-}
-/// Auth section for `/session-info`: active login method.
-///
-/// This reflects the process login / ACP auth method, not per-model sampling credentials (a model `api_key`/`env_key` can still own the turn).
-fn format_auth_lines(is_api_key_auth: bool, api_key_env_set: bool) -> String {
-    if is_api_key_auth {
-        let method = if api_key_env_set {
-            "  Auth method: API key (XAI_API_KEY)\n"
-        } else {
-            "  Auth method: API key\n"
-        };
-        return format!(
-            "{method}  Run `grok login` to use your SuperGrok subscription instead.\n"
-        );
-    }
-    String::from("  Auth method: OAuth\n")
 }
 /// Session replay then restyles the echo exactly like the composer highlighted it at submit time.
 /// This producer never combines them with a `displayText` override, and the tracker ignores them when one is present.

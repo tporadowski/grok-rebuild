@@ -22,6 +22,22 @@ fn backfill_session_summary(summary: &mut Summary) {
     }
 }
 
+/// Login method shown by `/session-info`.
+/// A held login that is past the refresh window still names its method.
+/// No held login is `not signed in`. An API key names the env var only when that var is set.
+/// OIDC, browser login, a legacy web login, and an external provider all read `OAuth`.
+fn session_login_method(
+    mode: Option<xai_grok_login::AuthMode>,
+    api_key_env: bool,
+) -> &'static str {
+    match mode {
+        Some(xai_grok_login::AuthMode::ApiKey) if api_key_env => "API key (XAI_API_KEY)",
+        Some(xai_grok_login::AuthMode::ApiKey) => "API key",
+        Some(_) => "OAuth",
+        None => "not signed in",
+    }
+}
+
 /// Router for x.ai/session/* and x.ai/session_summaries/* methods.
 pub(crate) async fn handle(
     agent: &MvpAgent,
@@ -123,9 +139,15 @@ async fn handle_session_info(
         .get(session.model_id.0.as_ref())
         .and_then(|entry| entry.info.name.clone());
 
+    let login_method = session_login_method(
+        agent.auth_manager.current_or_expired().map(|auth| auth.auth_mode),
+        crate::agent::auth_method::has_xai_api_key_env(),
+    )
+    .to_string();
     let response = SessionInfoResponse {
         session_id,
         cwd: session.info.cwd.clone(),
+        login_method,
         data,
     };
 
@@ -351,4 +373,24 @@ pub(crate) async fn handle_list_sessions(
     Ok(acp::ListSessionsResponse::new(sessions)
         .next_cursor(result.next_cursor)
         .meta(meta))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::session_login_method;
+    use xai_grok_login::AuthMode;
+
+    #[test]
+    fn session_login_method_names_oauth_api_key_and_signed_out() {
+        assert_eq!(session_login_method(None, false), "not signed in");
+        assert_eq!(session_login_method(None, true), "not signed in");
+        assert_eq!(session_login_method(Some(AuthMode::Oidc), true), "OAuth");
+        assert_eq!(session_login_method(Some(AuthMode::WebLogin), false), "OAuth");
+        assert_eq!(session_login_method(Some(AuthMode::External), false), "OAuth");
+        assert_eq!(session_login_method(Some(AuthMode::ApiKey), false), "API key");
+        assert_eq!(
+            session_login_method(Some(AuthMode::ApiKey), true),
+            "API key (XAI_API_KEY)"
+        );
+    }
 }

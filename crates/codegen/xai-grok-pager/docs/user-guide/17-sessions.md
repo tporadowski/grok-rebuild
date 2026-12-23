@@ -185,7 +185,7 @@ This shows:
 
 - Session title (when set)
 - Shell version
-- Auth method (OAuth vs API key; API-key sessions also suggest `grok login` for SuperGrok)
+- Auth method (OAuth, API key, or not signed in), in the full window and in minimal scrollback. An API key in minimal scrollback also suggests `grok login` for SuperGrok
 - Session ID
 - Working directory
 - Model (with a model hash for coding models)
