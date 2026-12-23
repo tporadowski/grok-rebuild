@@ -232,7 +232,7 @@ pub fn update_from_marketplace_entry_transactional(
     remove_path_if_exists(&backup_path)?;
 
     let stage_result = if let Some((url, git_ref, git_sha)) = remote_source {
-        clone_repo_to_path(url, git_ref, git_sha, &staging_path)
+        clone_repo_to_path(url, git_ref, git_sha, remote_subdir.as_deref(), &staging_path)
     } else {
         let source_path = plugin_relative_path
             .join_under(marketplace_root)
@@ -497,7 +497,13 @@ fn stage_install_source(
         } => {
             let label = plugin_label.unwrap_or(url.as_str());
             git_install::ensure_pinned(require_sha, git_sha.as_deref(), label, url)?;
-            clone_repo_to_path(url, git_ref.as_deref(), git_sha.as_deref(), staging_path)
+            clone_repo_to_path(
+                url,
+                git_ref.as_deref(),
+                git_sha.as_deref(),
+                source_subdir(source),
+                staging_path,
+            )
         }
         InstallSource::Local { path, .. } => {
             if !path.is_dir() {
@@ -628,76 +634,22 @@ fn remote_install_kind(
     }
 }
 
+fn source_subdir(source: &InstallSource) -> Option<&str> {
+    match source {
+        InstallSource::Git { subdir, .. } | InstallSource::Local { subdir, .. } => {
+            subdir.as_deref()
+        }
+    }
+}
+
 fn clone_repo_to_path(
     url: &str,
     git_ref: Option<&str>,
     git_sha: Option<&str>,
+    subdir: Option<&str>,
     target: &Path,
 ) -> Result<(), InstallError> {
-    let (url, git_ref, git_sha) = git_install::clone_operands(url, git_ref, git_sha)?;
-    if let Some(sha) = git_sha {
-        return clone_repo_at_sha(url, sha, target);
-    }
-
-    // git_command applies the same auth/LFS/SSH suppression as the marketplace cache clones
-    let mut cmd = xai_tty_utils::git_command();
-    cmd.arg("clone").arg("--depth").arg("1");
-    if let Some(r) = git_ref {
-        cmd.arg("--branch").arg(r);
-    }
-    cmd.arg("--").arg(url).arg(target);
-    let output = cmd.output().map_err(|e| InstallError::InstallFailed {
-        detail: xai_tty_utils::git_spawn_failure(&e, format!("failed to run git clone: {e}")),
-    })?;
-    if !output.status.success() {
-        let _ = remove_path_if_exists(target);
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(InstallError::InstallFailed {
-            detail: format!(
-                "git clone failed (exit {}):\n{stderr}",
-                output.status.code().unwrap_or(-1)
-            ),
-        });
-    }
-    Ok(())
-}
-
-fn clone_repo_at_sha(url: &str, sha: &str, target: &Path) -> Result<(), InstallError> {
-    let url = git_install::validate_git_url(url)
-        .map_err(|detail| InstallError::InstallFailed { detail })?;
-    let sha = git_install::validate_git_sha(sha)
-        .map_err(|detail| InstallError::InstallFailed { detail })?;
-    std::fs::create_dir_all(target).map_err(|e| InstallError::Io {
-        path: target.to_path_buf(),
-        source: e,
-    })?;
-    let wrap_fail = |detail: String| {
-        let _ = remove_path_if_exists(target);
-        InstallError::InstallFailed { detail }
-    };
-    run_git_in(target, &["init", "--quiet"]).map_err(wrap_fail)?;
-    run_git_in(target, &git_install::remote_add_args(url)).map_err(wrap_fail)?;
-    run_git_in(target, &git_install::fetch_sha_args(sha))
-        .map_err(|d| wrap_fail(format!("fetch-by-sha failed: {d}")))?;
-    run_git_in(target, &["checkout", "--quiet", "FETCH_HEAD"]).map_err(wrap_fail)?;
-    let head = read_head_commit(target).ok_or_else(|| {
-        let _ = remove_path_if_exists(target);
-        InstallError::InstallFailed {
-            detail: "could not read HEAD commit after SHA-pinned clone".into(),
-        }
-    })?;
-    if !head.eq_ignore_ascii_case(sha) {
-        let _ = remove_path_if_exists(target);
-        return Err(InstallError::ShaMismatch {
-            expected: sha.to_string(),
-            actual: head,
-        });
-    }
-    Ok(())
-}
-
-fn run_git_in(cwd: &Path, args: &[&str]) -> Result<(), String> {
-    run_git_in_capture(cwd, args).map(|_| ())
+    git_install::clone_plugin_repo(url, git_ref, git_sha, subdir, target)
 }
 
 fn run_git_in_capture(cwd: &Path, args: &[&str]) -> Result<std::process::Output, String> {
@@ -877,7 +829,7 @@ mod tests {
             let root = tempfile::tempdir().unwrap();
             let target = root.path().join("staging");
             assert!(matches!(
-                clone_repo_to_path("file:///unused", None, Some(bad), &target),
+                clone_repo_to_path("file:///unused", None, Some(bad), None, &target),
                 Err(InstallError::InstallFailed { .. })
             ));
             assert!(!target.exists());

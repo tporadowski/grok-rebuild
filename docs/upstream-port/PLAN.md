@@ -2461,12 +2461,12 @@ Refresh these numbers at the end of a session.
 | W13 | Update, install, and sign-in | 8 | 0 | 62 | 13 | 12 |
 | W14 | Pager and remaining bug fixes | 19 | 1 | 238 | 25 | 40 |
 | SKIP | Not implemented | 0 | 9 | 0 | 0 | 0 |
-| W15 | Performance | 5 | 0 | 25 | 7 | 5 |
+| W15 | Performance | 4 | 0 | 26 | 7 | 5 |
 | W16 | Fork regression | 0 | 0 | 9 | 0 | 0 |
 
-Catalog rows: 1287. Pending: 72. Skipped: 10. Done: 928. Already: 153. Deferred: 124.
+Catalog rows: 1287. Pending: 71. Skipped: 10. Done: 929. Already: 153. Deferred: 124.
 
-**Next:** `v110-p01`.
+**Next:** `v111-x05`.
 
 ## Waves
 
@@ -2528,7 +2528,7 @@ Pending: 19. Done: 238 (`v110-x13`; `v110-x10`; `v110-x09`; `v110-f01`; `v109-x2
 
 ### W15 — Performance
 
-Pending: 5. Done: 25 (`v95-p01`; `v88-p02`; `v88-p01`; `v86-p01`, D-305). Already: 7 (`v106-p01`, D-466; `v54-p01`; `v54-p04`; `v69-p01`; `v74-p04`, D-221; `v74-p05`, D-222). Deferred: 5 (`v99-p01`, D-401; `v99-p02`; `v92-p01`, D-347; `v73-p01`, D-025; `v82-x08`, D-237). Inline and minimal startup ask the cursor position with a 50ms budget and anchor on the bottom row when the report is late, instead of crossterm's two-second poll (`v88-p02`, `startup_cursor_budget_does_not_wait_out_a_slow_reply`, `inline_startup_places_from_the_given_cursor`). Terminal protocol queries run beside the agent connection, so the first frame waits for the slower of the two (`v88-p01`, `terminal_queries_overlap_the_agent_connection`). Look first: Performance notes. Confirm the cost with the existing code before adding caches. Skip a note whose hot path cannot be found and record that. Linux startup does not wait on the system-bus Hello handshake. A missing socket still skips the power listener. When the socket is present, that handshake runs on the power-listener thread (`v80-p02`, `open_listener_returns_while_the_bus_handshake_is_blocked`). A Kitty keyboard query that never answers stops at 500ms (`v80-p03`, `unanswered_keyboard_query_is_under_two_seconds`). `/debug` has no tokens-per-second toggle. The scroll HUD, the FPS overlay, and the scroll log are the only debug overlays, so there is no rate that can leave out model retry and auto-compaction waits (`v82-x08`, D-237). A repeated content search reads an unopened session's transcript once into the search index, and a later search in that process queries the index (`v106-p01`, D-466).
+Pending: 4. Done: 26 (`v110-p01`; `v95-p01`; `v88-p02`; `v88-p01`; `v86-p01`, D-305). Already: 7 (`v106-p01`, D-466; `v54-p01`; `v54-p04`; `v69-p01`; `v74-p04`, D-221; `v74-p05`, D-222). Deferred: 5 (`v99-p01`, D-401; `v99-p02`; `v92-p01`, D-347; `v73-p01`, D-025; `v82-x08`, D-237). Inline and minimal startup ask the cursor position with a 50ms budget and anchor on the bottom row when the report is late, instead of crossterm's two-second poll (`v88-p02`, `startup_cursor_budget_does_not_wait_out_a_slow_reply`, `inline_startup_places_from_the_given_cursor`). Terminal protocol queries run beside the agent connection, so the first frame waits for the slower of the two (`v88-p01`, `terminal_queries_overlap_the_agent_connection`). Look first: Performance notes. Confirm the cost with the existing code before adding caches. Skip a note whose hot path cannot be found and record that. Linux startup does not wait on the system-bus Hello handshake. A missing socket still skips the power listener. When the socket is present, that handshake runs on the power-listener thread (`v80-p02`, `open_listener_returns_while_the_bus_handshake_is_blocked`). A Kitty keyboard query that never answers stops at 500ms (`v80-p03`, `unanswered_keyboard_query_is_under_two_seconds`). `/debug` has no tokens-per-second toggle. The scroll HUD, the FPS overlay, and the scroll log are the only debug overlays, so there is no rate that can leave out model retry and auto-compaction waits (`v82-x08`, D-237). A repeated content search reads an unopened session's transcript once into the search index, and a later search in that process queries the index (`v106-p01`, D-466).
 
 ## Catalog
 
@@ -3812,7 +3812,7 @@ id | status | wave | kind | flag | covered | note
 - v99-p01 | deferred | W15 | Performance |  |  | **Image attachment checks** are now faster for messages with multiple images.
 - v99-p02 | deferred | W15 | Performance |  |  | **Cloud sends** (`&`, `grok cloud send`) now upload far less data by asking the server what it already has.
 - v106-p01 | already | W15 | Performance |  |  | **Repeated searches** of session contents are faster for sessions you have not opened.
-- v110-p01 | pending | W15 | Performance |  |  | Installing or updating a plugin from a subdirectory downloads only that folder.
+- v110-p01 | done | W15 | Performance |  |  | Installing or updating a plugin from a subdirectory downloads only that folder.
 - v111-p01 | pending | W15 | Performance |  |  | **Sandbox startup** with many denied paths is now faster on Linux.
 - v112-p01 | pending | W15 | Performance |  |  | **A long command** with redirects and many file names no longer stalls while Grok judges it.
 - v114-p01 | pending | W15 | Performance |  |  | **Changes panel** no longer hangs on large untracked or changed files.

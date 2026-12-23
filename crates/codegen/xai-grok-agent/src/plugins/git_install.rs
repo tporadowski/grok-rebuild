@@ -280,7 +280,13 @@ pub fn install_from_source_with_label(
             git_sha,
             subdir,
         } => {
-            clone_repo(url, git_ref.as_deref(), git_sha.as_deref(), &repo_path)?;
+            clone_repo(
+                url,
+                git_ref.as_deref(),
+                git_sha.as_deref(),
+                subdir.as_deref(),
+                &repo_path,
+            )?;
             let commit = read_head_commit(&repo_path);
             let kind = InstallKind::Git {
                 url: url.clone(),
@@ -386,24 +392,67 @@ pub fn clone_operands<'a>(
     Ok((url, git_ref, git_sha))
 }
 
+/// Clone a plugin repo. A subdirectory is a sparse checkout, so the rest of the tree is not downloaded.
+pub fn clone_plugin_repo(
+    url: &str,
+    git_ref: Option<&str>,
+    git_sha: Option<&str>,
+    subdir: Option<&str>,
+    target: &Path,
+) -> Result<(), InstallError> {
+    clone_repo(url, git_ref, git_sha, subdir, target)
+}
+
+/// A plugin folder inside the cloned repository. Absolute paths and `..` are rejected.
+pub fn validate_plugin_subdir(subdir: &str) -> Result<&str, InstallError> {
+    let subdir = subdir.trim();
+    if subdir.is_empty() || subdir.starts_with('-') || subdir.contains('\0') {
+        return Err(InstallError::InstallFailed {
+            detail: "plugin subdirectory is not a folder inside the repository".into(),
+        });
+    }
+    let path = Path::new(subdir);
+    if path.is_absolute()
+        || path.components().any(|component| {
+            matches!(
+                component,
+                std::path::Component::ParentDir
+                    | std::path::Component::RootDir
+                    | std::path::Component::Prefix(_)
+            )
+        })
+    {
+        return Err(InstallError::InstallFailed {
+            detail: format!("subdirectory '{subdir}' escapes the source root"),
+        });
+    }
+    Ok(subdir)
+}
+
 /// Clone a git repo using the `git` CLI (supports shallow clone, SSH, etc.; optionally SHA-pinned via `git_sha`).
 fn clone_repo(
     url: &str,
     git_ref: Option<&str>,
     git_sha: Option<&str>,
+    subdir: Option<&str>,
     target: &Path,
 ) -> Result<(), InstallError> {
     let (url, git_ref, git_sha) = clone_operands(url, git_ref, git_sha)?;
+    let subdir = subdir.map(validate_plugin_subdir).transpose()?;
     if let Some(sha) = git_sha {
         if git_ref.is_some() {
             tracing::debug!(git_ref, sha, "git_sha takes precedence over git_ref");
         }
-        return clone_repo_at_sha(url, sha, target);
+        return clone_repo_at_sha(url, sha, subdir, target);
     }
 
     // Match marketplace cache: BatchMode SSH, empty ASKPASS, skip LFS smudge.
     let mut cmd = xai_tty_utils::git_command();
     cmd.arg("clone").arg("--depth").arg("1");
+    if subdir.is_some() {
+        // Blob filter plus sparse checkout: the server sends only the named folder.
+        cmd.arg("--filter=blob:none").arg("--sparse");
+    }
 
     if let Some(r) = git_ref {
         cmd.arg("--branch").arg(r);
@@ -433,10 +482,25 @@ fn clone_repo(
         });
     }
 
+    if let Some(subdir) = subdir
+        && let Err(detail) = run_git_in(
+            target,
+            &["sparse-checkout", "set", "--cone", "--", subdir],
+        )
+    {
+        let _ = std::fs::remove_dir_all(target);
+        return Err(InstallError::InstallFailed { detail });
+    }
+
     Ok(())
 }
 
-fn clone_repo_at_sha(url: &str, sha: &str, target: &Path) -> Result<(), InstallError> {
+fn clone_repo_at_sha(
+    url: &str,
+    sha: &str,
+    subdir: Option<&str>,
+    target: &Path,
+) -> Result<(), InstallError> {
     let url = validate_git_url(url).map_err(|detail| InstallError::InstallFailed { detail })?;
     let sha = validate_git_sha(sha).map_err(|detail| InstallError::InstallFailed { detail })?;
 
@@ -455,8 +519,29 @@ fn clone_repo_at_sha(url: &str, sha: &str, target: &Path) -> Result<(), InstallE
 
     run_git_in(target, &["init", "--quiet"]).map_err(wrap_fail)?;
     run_git_in(target, &remote_add_args(url)).map_err(wrap_fail)?;
-    run_git_in(target, &fetch_sha_args(sha))
+    if let Some(subdir) = subdir {
+        run_git_in(
+            target,
+            &["sparse-checkout", "set", "--cone", "--", subdir],
+        )
+        .map_err(wrap_fail)?;
+        run_git_in(
+            target,
+            &[
+                "fetch",
+                "--depth",
+                "1",
+                "--filter=blob:none",
+                "--",
+                "origin",
+                sha,
+            ],
+        )
         .map_err(|d| wrap_fail(format!("fetch-by-sha failed: {d}")))?;
+    } else {
+        run_git_in(target, &fetch_sha_args(sha))
+            .map_err(|d| wrap_fail(format!("fetch-by-sha failed: {d}")))?;
+    }
     run_git_in(target, &["checkout", "--quiet", "FETCH_HEAD"]).map_err(wrap_fail)?;
 
     let head = read_head_commit(target).ok_or_else(|| {
@@ -1201,7 +1286,8 @@ mod tests {
         std::fs::write(target.join("partial.txt"), "interrupted").unwrap();
         let url = format!("file://{}", repo.path().display());
 
-        clone_repo(&url, None, None, &target).expect("a partial directory must not block the retry");
+        clone_repo(&url, None, None, None, &target)
+            .expect("a partial directory must not block the retry");
 
         assert!(
             !target.join("partial.txt").exists(),
@@ -1209,6 +1295,42 @@ mod tests {
         );
         assert!(target.join("plugin.json").exists());
         assert!(target.join(".git").is_dir());
+    }
+
+    #[test]
+    fn clone_of_a_subdirectory_leaves_the_other_folder_out() {
+        if !git_available() {
+            eprintln!("skipping: `git` binary not available in test sandbox");
+            return;
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = tmp.path().join("src");
+        std::fs::create_dir_all(repo.join("plugins/acme")).unwrap();
+        std::fs::create_dir_all(repo.join("plugins/huge")).unwrap();
+        std::fs::write(
+            repo.join("plugins/acme/plugin.json"),
+            r#"{"name":"acme"}"#,
+        )
+        .unwrap();
+        std::fs::write(repo.join("plugins/huge/blob.bin"), "not this folder").unwrap();
+        run_git_test(&repo, &["init", "--initial-branch=main", "--quiet"]);
+        run_git_test(&repo, &["add", "-A"]);
+        run_git_test(&repo, &["commit", "-m", "v1", "--quiet"]);
+        let url = format!("file://{}", repo.display());
+        let target = tmp.path().join("installed");
+
+        clone_repo(&url, None, None, Some("plugins/acme"), &target).unwrap();
+
+        assert!(target.join("plugins/acme/plugin.json").is_file());
+        assert!(
+            !target.join("plugins/huge").exists(),
+            "a subdirectory install must not materialize the rest of the repository"
+        );
+        let sha = read_head_commit(&repo).unwrap();
+        let pinned = tmp.path().join("pinned");
+        clone_repo(&url, None, Some(&sha), Some("plugins/acme"), &pinned).unwrap();
+        assert!(pinned.join("plugins/acme/plugin.json").is_file());
+        assert!(!pinned.join("plugins/huge").exists());
     }
 
     #[test]
@@ -1221,7 +1343,8 @@ mod tests {
         let dest = tempfile::tempdir().unwrap();
         let url = format!("file://{}", repo.path().display());
 
-        clone_repo_at_sha(&url, &sha, dest.path()).expect("clone at correct sha should succeed");
+        clone_repo_at_sha(&url, &sha, None, dest.path())
+            .expect("clone at correct sha should succeed");
 
         assert_eq!(read_head_commit(dest.path()).as_deref(), Some(sha.as_str()));
         assert!(dest.path().join("plugin.json").exists());
@@ -1238,7 +1361,7 @@ mod tests {
         let dest = tempfile::tempdir().unwrap();
         let url = format!("file://{}", repo.path().display());
 
-        let err = clone_repo_at_sha(&url, bogus_sha, dest.path())
+        let err = clone_repo_at_sha(&url, bogus_sha, None, dest.path())
             .expect_err("clone at bogus sha should fail");
 
         match err {
@@ -1263,7 +1386,7 @@ mod tests {
         ];
         for (index, bad) in bad_shas.into_iter().enumerate() {
             let target = root.path().join(index.to_string());
-            let err = clone_repo_at_sha("file:///unused", bad, &target)
+            let err = clone_repo_at_sha("file:///unused", bad, None, &target)
                 .expect_err("malformed SHA must be rejected");
             assert!(matches!(err, InstallError::InstallFailed { .. }));
             assert!(
