@@ -362,6 +362,10 @@ async fn prompt_and_poll(
 /// Returns `true` on success so the caller can decide how to notify the user.
 /// The CLI eprintlns; the TUI does nothing since the URL is already rendered in the widget.
 async fn open_browser_detached(url: &str) -> bool {
+    if !crate::browser::can_show_a_browser_window() {
+        tracing::info!("device auth: headless Linux has no display; not opening a browser");
+        return false;
+    }
     let url = url.to_owned();
     match tokio::task::spawn_blocking(move || webbrowser::open(&url)).await {
         Ok(Ok(())) => true,

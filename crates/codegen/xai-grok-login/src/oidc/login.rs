@@ -339,6 +339,18 @@ async fn race_callback_and_stdin(
     result.map_err(|e| anyhow::Error::new(OidcError::CallbackAuthFailed(e)))
 }
 
+/// A headless Linux machine has no window for the browser. Printing the URL
+/// is the sign-in step; starting a browser there leaves a process no one sees.
+fn open_sign_in_browser(auth_url: &str) {
+    if !crate::browser::can_show_a_browser_window() {
+        tracing::info!("OIDC: headless Linux has no display; not opening a browser");
+        return;
+    }
+    if let Err(e) = webbrowser::open(auth_url) {
+        tracing::debug!(error = %e, "OIDC: failed to open browser");
+    }
+}
+
 /// Run the full OIDC login flow: discovery, PKCE, browser, callback, token exchange, persist.
 pub async fn run_login_flow(
     config: &GrokComConfig,
@@ -405,9 +417,7 @@ pub async fn run_login_flow_with_config(
 
     if has_client_ui {
         // Client provides its own auth UI; just open the browser.
-        if let Err(e) = webbrowser::open(&auth_url) {
-            tracing::debug!(error = %e, "OIDC: failed to open browser");
-        }
+        open_sign_in_browser(&auth_url);
     } else {
         // No client UI: print to stderr
         eprintln!();
@@ -418,9 +428,7 @@ pub async fn run_login_flow_with_config(
         };
         eprintln!("Signing in with {}…", provider_label);
         eprintln!();
-        if let Err(e) = webbrowser::open(&auth_url) {
-            tracing::debug!(error = %e, "OIDC: failed to open browser");
-        }
+        open_sign_in_browser(&auth_url);
         eprintln!("Open this URL to sign in:");
         eprintln!("  {}", auth_url);
     }

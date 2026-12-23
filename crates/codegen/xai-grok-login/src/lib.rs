@@ -16,6 +16,7 @@ pub mod attribution;
 pub mod auth_method;
 pub mod auth_provider;
 pub mod backend;
+mod browser;
 pub mod config;
 pub mod credential_provider;
 pub mod device_code;
