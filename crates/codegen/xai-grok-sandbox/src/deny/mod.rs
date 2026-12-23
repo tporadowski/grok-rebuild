@@ -278,13 +278,40 @@ pub(crate) fn apply_deny_paths_to_capability_set(
 pub(crate) fn resolve_deny_paths(workspace: &Path, deny: &[PathBuf]) -> Vec<PathBuf> {
     deny.iter()
         .map(|p| {
-            if p.is_absolute() {
+            let joined = if p.is_absolute() {
                 p.clone()
             } else {
                 workspace.join(p)
-            }
+            };
+            normalize_deny_spelling(&joined)
         })
         .collect()
+}
+
+/// Collapse `.` and `..`, then follow a symlink to the path bwrap can bind.
+/// A spelled `..` or a symlink is not a destination bubblewrap will mount over.
+fn normalize_deny_spelling(path: &Path) -> PathBuf {
+    let lexical = lexical_deny_path(path);
+    dunce::canonicalize(&lexical).unwrap_or(lexical)
+}
+
+fn lexical_deny_path(path: &Path) -> PathBuf {
+    use std::path::Component;
+    let mut out = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => match out.components().next_back() {
+                Some(Component::Normal(_)) => {
+                    out.pop();
+                }
+                Some(Component::ParentDir) => out.push(".."),
+                _ => {}
+            },
+            other => out.push(other.as_os_str()),
+        }
+    }
+    out
 }
 
 /// Resolve, sort, and dedup a profile's deny list into the canonical set of paths to enforce.
@@ -376,6 +403,42 @@ mod tests {
         };
         assert_eq!(rel, &PathBuf::from("/tmp/project/.env"));
         assert_eq!(abs, &PathBuf::from("/etc/shadow"));
+    }
+
+    #[test]
+    #[cfg(all(feature = "enforce", unix))]
+    fn a_deny_spelled_through_dotdot_or_a_symlink_is_a_real_path() {
+        let root = std::env::temp_dir().join(format!(
+            "grok-deny-spelling-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let ws = root.join("ws");
+        let secret = ws.join("secret");
+        std::fs::create_dir_all(&secret).unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&secret, ws.join("link")).unwrap();
+        let resolved = resolve_deny_paths(
+            &ws,
+            &[
+                PathBuf::from("nested/../secret"),
+                PathBuf::from("link"),
+            ],
+        );
+        let real = dunce::canonicalize(&secret).unwrap();
+        assert!(
+            resolved.iter().all(|path| path == &real),
+            "{resolved:?}"
+        );
+        assert!(
+            resolved
+                .iter()
+                .all(|path| !path.components().any(|component| {
+                    matches!(component, std::path::Component::ParentDir)
+                })),
+            "{resolved:?}"
+        );
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
