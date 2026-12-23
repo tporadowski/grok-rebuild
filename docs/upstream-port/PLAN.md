@@ -56,6 +56,10 @@ Never decompile the official `grok` binary and never paste recovered pseudocode 
 
 Append new entries as `D-019`, `D-020`, and so on. Do not renumber.
 
+### D-553 — A hook has no sandbox proxy endpoint to use
+
+`v111-x22`. Hooks under a network profile should use the sandbox proxy instead of their own. The egress proxy address is chosen inside `network_for` (`crates/codegen/xai-grok-sandbox/src/command/policy.rs`) for sandboxed commands. The hook runner (`crates/codegen/xai-grok-hooks/src/runner/command.rs`) only installs the child-network filter. It has no proxy port to set, and hook specs have no proxy field of their own. There is no endpoint to point them at. The next pending row is `v111-x07`.
+
 ### D-552 — Sandbox notices show invisible characters in a folder name
 
 `v111-x17`. A folder name with a zero-width or bidi character is written as `\u{hex}` in sandbox notices. `visible_notice_path` in `crates/codegen/xai-grok-sandbox/src/profiles.rs` is used for the unwritable-folder sentence, the sandbox.toml read failure, and the worktree refusal. Ordinary paths stay unchanged. The next pending row is `v111-x22`.
@@ -2484,7 +2488,7 @@ Refresh these numbers at the end of a session.
 | W2 | CLI surface | 8 | 0 | 56 | 20 | 22 |
 | W3 | Permissions, sandbox, and config | 8 | 0 | 50 | 18 | 16 |
 | W6 | Memory | 0 | 0 | 6 | 1 | 0 |
-| W4 | Hooks | 3 | 0 | 32 | 10 | 3 |
+| W4 | Hooks | 2 | 0 | 32 | 10 | 4 |
 | W5 | Workflows and goals | 0 | 0 | 38 | 7 | 0 |
 | W7 | Worktrees | 2 | 0 | 41 | 4 | 0 |
 | W8 | Sessions, resume, and dashboard | 2 | 0 | 100 | 17 | 7 |
@@ -2498,9 +2502,9 @@ Refresh these numbers at the end of a session.
 | W15 | Performance | 4 | 0 | 26 | 7 | 5 |
 | W16 | Fork regression | 0 | 0 | 9 | 0 | 0 |
 
-Catalog rows: 1287. Pending: 64. Skipped: 10. Done: 931. Already: 158. Deferred: 124.
+Catalog rows: 1287. Pending: 63. Skipped: 10. Done: 931. Already: 158. Deferred: 125.
 
-**Next:** `v111-x22`.
+**Next:** `v111-x07`.
 
 ## Waves
 
@@ -2522,7 +2526,7 @@ Pending: 0. Done: 6. Already: 1 (`v73-x12`, D-056). Look first: Do this after W1
 
 ### W4 — Hooks
 
-Pending: 3. Done: 32 (`v110-x06`, D-536; `v108-x24`, D-491; `v108-x23`, D-490; `v100-x09`, D-407; `v92-x04`; `v91-x02`; `v89-f03`; `v88-x21`). Already: 10. Deferred: 3 (`v51-x37`, `v52-x17`, D-041; `v82-x02`, D-232). Look first: Search `xai-grok-hooks` and the shell hook loader. `fail_closed` already exists for managed requirements; hook JSON `failClosed` is a different flag until you find it in the hook schema. Nothing names Grok's own Node settings, and a batch start still shares its outcome identity on purpose (`v82-x02`, D-232).
+Pending: 2. Done: 32 (`v110-x06`, D-536; `v108-x24`, D-491; `v108-x23`, D-490; `v100-x09`, D-407; `v92-x04`; `v91-x02`; `v89-f03`; `v88-x21`). Already: 10. Deferred: 4 (`v111-x22`, D-553; `v51-x37`, `v52-x17`, D-041; `v82-x02`, D-232). Look first: Search `xai-grok-hooks` and the shell hook loader. `fail_closed` already exists for managed requirements; hook JSON `failClosed` is a different flag until you find it in the hook schema. Nothing names Grok's own Node settings, and a batch start still shares its outcome identity on purpose (`v82-x02`, D-232).
 
 ### W5 — Workflows and goals
 
@@ -2675,7 +2679,7 @@ id | status | wave | kind | flag | covered | note
 - v108-x23 | done | W4 | Bug Fixes |  |  | **Hook disable commands** report when no hook is loaded instead of falsely succeeding.
 - v108-x24 | done | W4 | Bug Fixes |  |  | **Hooks** run when you start Grok inside a subfolder of a trusted repository under a strict or minimal profile.
 - v110-x06 | done | W4 | Bug Fixes |  |  | In Grok Build 2.0, user and plugin hooks run in a session you start in another folder, such as with `grok -w`.
-- v111-x22 | pending | W4 | Bug Fixes |  |  | **Hooks under network profiles** now correctly use sandbox proxy settings instead of their own.
+- v111-x22 | deferred | W4 | Bug Fixes | no hook proxy endpoint |  | **Hooks under network profiles** now correctly use sandbox proxy settings instead of their own.
 - v112-f03 | pending | W4 | Features |  |  | **Hook load errors** are shown when starting a session or reloading hooks.
 - v113-f02 | pending | W4 | Features |  |  | **SubagentStart hooks** can add context to a subagent before its first request, and a non-zero exit never blocks the subagent.
 - v47-x02 | done | W5 | Bug Fixes |  |  | **Clicking the Goal chip** now opens the goal panel even when workflow runs are present.
