@@ -373,4 +373,37 @@ mod tests {
             loaded.markdown
         );
     }
+
+    /// Built-in commands typed before the first real prompt stay in the export.
+    #[test]
+    fn export_keeps_builtin_commands_typed_before_the_first_prompt() {
+        let home = tempfile::tempdir().expect("temp grok home");
+        let session_id = "sess-before-prompt";
+        let dir = home
+            .path()
+            .join("sessions")
+            .join("cwd-bucket")
+            .join(session_id);
+        std::fs::create_dir_all(&dir).expect("session dir");
+        std::fs::write(dir.join("summary.json"), "{}").expect("summary");
+        let lines = [
+            host_user("/context"),
+            host_user("/session-info"),
+            user_at("first question", 0),
+        ];
+        std::fs::write(dir.join("updates.jsonl"), lines.join("\n")).expect("updates");
+
+        let loaded = load_export(session_id, home.path()).expect("export");
+        let commands: Vec<&str> = loaded
+            .markdown
+            .lines()
+            .filter(|line| !line.is_empty() && !line.starts_with('#'))
+            .collect();
+        assert_eq!(
+            commands,
+            vec!["/context", "/session-info", "first question"],
+            "export:\n{}",
+            loaded.markdown
+        );
+    }
 }
