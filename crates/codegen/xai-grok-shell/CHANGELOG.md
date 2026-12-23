@@ -1,5 +1,20 @@
 # Changelog
 
+# 1.0.114 — 2026-12-15
+
+## Bug Fixes
+
+- **`grok login`** no longer starts an invisible browser on headless Linux machines.
+- **Terminal themes** no longer produce stray blue backgrounds inside GNU screen.
+- **Ghostty over SSH** now correctly enables Kitty graphics and clipboard support.
+- **Config-driven commands** on Windows now use the system cmd.exe.
+
+## Performance
+
+- **Changes panel** no longer hangs on large untracked or changed files.
+- **Math rendering** now scrolls more smoothly and produces smaller images in Kitty terminals.
+
+
 # 1.0.113 — 2026-12-14
 
 ## Features
