@@ -70,29 +70,14 @@ pub fn install_from_marketplace(
             registry.save()?;
             Ok(MarketplaceInstallResult::Installed { repo_key })
         }
-        Err(InstallError::AlreadyInstalled { key }) => {
-            // Remove old installation and retry so re-install works after uninstall.
-            let old_path = registry.install_dir().join(&key);
-            if old_path.exists() {
-                let _ = std::fs::remove_dir_all(&old_path);
-            }
-            // Also remove the symlink if it's one.
-            let _ = std::fs::remove_file(&old_path);
-            registry.remove(&key);
-            registry.save()?;
-            // Retry: registry no longer has the key
-            match git_install::install_from_source(&source, registry, false) {
-                Ok(result) => {
-                    let repo_key = result.repo_key.clone();
-                    let mut repo = git_install::build_installed_repo(&result, &source);
-                    repo.marketplace = Some(provenance);
-                    registry.insert(repo_key.clone(), repo);
-                    registry.save()?;
-                    Ok(MarketplaceInstallResult::Installed { repo_key })
-                }
-                Err(e) => Err(e),
-            }
-        }
+        Err(InstallError::AlreadyInstalled { key }) => reinstall_keeping_previous(
+            &source,
+            &key,
+            provenance,
+            registry,
+            false,
+            None,
+        ),
         Err(e) => Err(e),
     }
 }
@@ -153,31 +138,14 @@ pub fn install_from_remote_url(
             registry.save()?;
             Ok(MarketplaceInstallResult::Installed { repo_key })
         }
-        Err(InstallError::AlreadyInstalled { key }) => {
-            let old_path = registry.install_dir().join(&key);
-            if old_path.exists() {
-                let _ = std::fs::remove_dir_all(&old_path);
-            }
-            let _ = std::fs::remove_file(&old_path);
-            registry.remove(&key);
-            registry.save()?;
-            match git_install::install_from_source_with_label(
-                &source,
-                registry,
-                require_sha,
-                Some(plugin_name),
-            ) {
-                Ok(result) => {
-                    let repo_key = result.repo_key.clone();
-                    let mut repo = git_install::build_installed_repo(&result, &source);
-                    repo.marketplace = Some(provenance);
-                    registry.insert(repo_key.clone(), repo);
-                    registry.save()?;
-                    Ok(MarketplaceInstallResult::Installed { repo_key })
-                }
-                Err(e) => Err(e),
-            }
-        }
+        Err(InstallError::AlreadyInstalled { key }) => reinstall_keeping_previous(
+            &source,
+            &key,
+            provenance,
+            registry,
+            require_sha,
+            Some(plugin_name),
+        ),
         Err(e) => Err(e),
     }
 }
@@ -342,72 +310,14 @@ pub fn update_from_marketplace_entry_transactional(
         marketplace: Some(provenance),
     };
 
-    let original_registry = registry.clone();
-    if !final_path.exists() {
-        let _ = remove_path_if_exists(&staging_path);
-        return Err(InstallError::InstallFailed {
-            detail: format!(
-                "installed plugin directory not found: {}",
-                final_path.display()
-            ),
-        });
-    }
-    if let Err(e) = std::fs::rename(&final_path, &backup_path) {
-        let _ = remove_path_if_exists(&staging_path);
-        return Err(InstallError::Io {
-            path: final_path,
-            source: e,
-        });
-    }
-    if let Err(e) = std::fs::rename(&staging_path, &final_path) {
-        let restore_result = std::fs::rename(&backup_path, &final_path);
-        let _ = remove_path_if_exists(&staging_path);
-        *registry = original_registry;
-        if let Err(restore_error) = restore_result {
-            return Err(InstallError::InstallFailed {
-                detail: format!(
-                    "failed to install staged marketplace update: {e}; restore also failed: {restore_error}"
-                ),
-            });
-        }
-        return Err(InstallError::Io {
-            path: staging_path,
-            source: e,
-        });
-    }
-
-    registry.insert(repo_key.clone(), new_repo);
-    if let Err(save_error) = registry.save() {
-        // The directory swap already succeeded (final_path holds the new plugin).
-        // Only revert the registry record once the files are actually restored
-        // Otherwise we would leave the new files on disk while the registry claims the old version
-        let fs_rolled_back = remove_path_if_exists(&final_path).is_ok()
-            && std::fs::rename(&backup_path, &final_path).is_ok();
-        if !fs_rolled_back {
-            return Err(InstallError::InstallFailed {
-                detail: format!(
-                    "registry save failed after installing the update ({save_error}); \
-                     the installed plugin at {} could not be rolled back and no longer \
-                     matches the registry — rerun the update or reinstall (backup at {})",
-                    final_path.display(),
-                    backup_path.display()
-                ),
-            });
-        }
-        *registry = original_registry;
-        if let Err(rollback_error) = registry.save() {
-            return Err(InstallError::InstallFailed {
-                detail: format!(
-                    "registry save failed ({save_error}); filesystem rolled back but \
-                     registry rollback failed ({rollback_error}) — rerun the update or reinstall"
-                ),
-            });
-        }
-        let _ = remove_path_if_exists(&backup_path);
-        return Err(save_error);
-    }
-
-    let _ = remove_path_if_exists(&backup_path);
+    promote_staged_repo(
+        registry,
+        &repo_key,
+        &staging_path,
+        &backup_path,
+        &final_path,
+        new_repo,
+    )?;
     Ok(MarketplaceUpdateResult {
         repo_key,
         old_version,
@@ -444,6 +354,240 @@ fn find_marketplace_repo<'r>(
                 && is_same_source_identity(&mp.source_url_or_path, source_url_or_path)
         })
     })
+}
+
+/// Replace an installed marketplace plugin only after the new tree is staged.
+/// A failed clone, copy, or discovery leaves the previous directory and registry record.
+/// A record whose directory is already gone is installed again.
+fn reinstall_keeping_previous(
+    source: &InstallSource,
+    key: &str,
+    provenance: MarketplaceProvenance,
+    registry: &mut InstallRegistry,
+    require_sha: bool,
+    plugin_label: Option<&str>,
+) -> Result<MarketplaceInstallResult, InstallError> {
+    let Some(old_repo) = registry.get_repo(key).cloned() else {
+        return record_fresh_marketplace_install(
+            source,
+            provenance,
+            registry,
+            require_sha,
+            plugin_label,
+        );
+    };
+    if !old_repo.path.exists() {
+        registry.remove(key);
+        registry.save()?;
+        return record_fresh_marketplace_install(
+            source,
+            provenance,
+            registry,
+            require_sha,
+            plugin_label,
+        );
+    }
+
+    let install_dir = registry.install_dir().to_path_buf();
+    std::fs::create_dir_all(&install_dir).map_err(|e| InstallError::Io {
+        path: install_dir.clone(),
+        source: e,
+    })?;
+    let nonce = staging_nonce();
+    let staging_path = install_dir.join(format!(".staging-{key}-{nonce}"));
+    let backup_path = install_dir.join(format!(".backup-{key}-{nonce}"));
+    remove_path_if_exists(&staging_path)?;
+    remove_path_if_exists(&backup_path)?;
+
+    if let Err(error) = stage_install_source(source, &staging_path, require_sha, plugin_label) {
+        let _ = remove_path_if_exists(&staging_path);
+        return Err(error);
+    }
+
+    let subdir = match source {
+        InstallSource::Git { subdir, .. } | InstallSource::Local { subdir, .. } => subdir.clone(),
+    };
+    let plugins = match discover_plugins_in_dir(&staging_path, subdir.as_deref(), None) {
+        Ok(plugins) if !plugins.is_empty() => plugins,
+        Ok(_) => {
+            let _ = remove_path_if_exists(&staging_path);
+            return Err(InstallError::InstallFailed {
+                detail: "no plugins found in the source (no plugin.json or convention components)"
+                    .to_string(),
+            });
+        }
+        Err(error) => {
+            let _ = remove_path_if_exists(&staging_path);
+            return Err(error);
+        }
+    };
+
+    let kind = match source {
+        InstallSource::Git {
+            url,
+            git_ref,
+            git_sha,
+            subdir,
+        } => remote_install_kind(
+            url,
+            git_ref.as_deref(),
+            git_sha.as_deref(),
+            read_head_commit(&staging_path).unwrap_or_default(),
+            subdir.clone(),
+        ),
+        InstallSource::Local { path, subdir } => InstallKind::Local {
+            source_path: path.clone(),
+            subdir: subdir.clone(),
+        },
+    };
+    let new_repo = InstalledRepo {
+        kind,
+        installed_at: old_repo.installed_at.clone(),
+        updated_at: chrono::Utc::now().to_rfc3339(),
+        path: old_repo.path.clone(),
+        plugins: plugins_to_repo_plugins(&plugins),
+        marketplace: Some(provenance),
+    };
+    promote_staged_repo(
+        registry,
+        key,
+        &staging_path,
+        &backup_path,
+        &old_repo.path,
+        new_repo,
+    )?;
+    Ok(MarketplaceInstallResult::Installed {
+        repo_key: key.to_owned(),
+    })
+}
+
+fn record_fresh_marketplace_install(
+    source: &InstallSource,
+    provenance: MarketplaceProvenance,
+    registry: &mut InstallRegistry,
+    require_sha: bool,
+    plugin_label: Option<&str>,
+) -> Result<MarketplaceInstallResult, InstallError> {
+    let result = git_install::install_from_source_with_label(
+        source,
+        registry,
+        require_sha,
+        plugin_label,
+    )?;
+    let repo_key = result.repo_key.clone();
+    let mut repo = git_install::build_installed_repo(&result, source);
+    repo.marketplace = Some(provenance);
+    registry.insert(repo_key.clone(), repo);
+    registry.save()?;
+    Ok(MarketplaceInstallResult::Installed { repo_key })
+}
+
+fn stage_install_source(
+    source: &InstallSource,
+    staging_path: &Path,
+    require_sha: bool,
+    plugin_label: Option<&str>,
+) -> Result<(), InstallError> {
+    match source {
+        InstallSource::Git {
+            url,
+            git_ref,
+            git_sha,
+            ..
+        } => {
+            let label = plugin_label.unwrap_or(url.as_str());
+            git_install::ensure_pinned(require_sha, git_sha.as_deref(), label, url)?;
+            clone_repo_to_path(url, git_ref.as_deref(), git_sha.as_deref(), staging_path)
+        }
+        InstallSource::Local { path, .. } => {
+            if !path.is_dir() {
+                return Err(InstallError::InstallFailed {
+                    detail: format!("local path is not a directory: {}", path.display()),
+                });
+            }
+            copy_dir_recursive(path, staging_path).map_err(|e| InstallError::Io {
+                path: staging_path.to_path_buf(),
+                source: e,
+            })
+        }
+    }
+}
+
+fn promote_staged_repo(
+    registry: &mut InstallRegistry,
+    repo_key: &str,
+    staging_path: &Path,
+    backup_path: &Path,
+    final_path: &Path,
+    new_repo: InstalledRepo,
+) -> Result<(), InstallError> {
+    let original_registry = registry.clone();
+    if !final_path.exists() {
+        let _ = remove_path_if_exists(staging_path);
+        return Err(InstallError::InstallFailed {
+            detail: format!(
+                "installed plugin directory not found: {}",
+                final_path.display()
+            ),
+        });
+    }
+    if let Err(e) = std::fs::rename(final_path, backup_path) {
+        let _ = remove_path_if_exists(staging_path);
+        return Err(InstallError::Io {
+            path: final_path.to_path_buf(),
+            source: e,
+        });
+    }
+    if let Err(e) = std::fs::rename(staging_path, final_path) {
+        let restore_result = std::fs::rename(backup_path, final_path);
+        let _ = remove_path_if_exists(staging_path);
+        *registry = original_registry;
+        if let Err(restore_error) = restore_result {
+            return Err(InstallError::InstallFailed {
+                detail: format!(
+                    "failed to install staged marketplace update: {e}; restore also failed: {restore_error}"
+                ),
+            });
+        }
+        return Err(InstallError::Io {
+            path: staging_path.to_path_buf(),
+            source: e,
+        });
+    }
+
+    registry.insert(repo_key.to_owned(), new_repo);
+    if let Err(save_error) = registry.save() {
+        // The directory swap already succeeded (final_path holds the new plugin).
+        // Only revert the registry record once the files are actually restored.
+        // Otherwise we would leave the new files on disk while the registry claims the old version.
+        let fs_rolled_back = remove_path_if_exists(final_path).is_ok()
+            && std::fs::rename(backup_path, final_path).is_ok();
+        if !fs_rolled_back {
+            return Err(InstallError::InstallFailed {
+                detail: format!(
+                    "registry save failed after installing the update ({save_error}); \
+                     the installed plugin at {} could not be rolled back and no longer \
+                     matches the registry — rerun the update or reinstall (backup at {})",
+                    final_path.display(),
+                    backup_path.display()
+                ),
+            });
+        }
+        *registry = original_registry;
+        if let Err(rollback_error) = registry.save() {
+            return Err(InstallError::InstallFailed {
+                detail: format!(
+                    "registry save failed ({save_error}); filesystem rolled back but \
+                     registry rollback failed ({rollback_error}) — rerun the update or reinstall"
+                ),
+            });
+        }
+        let _ = remove_path_if_exists(backup_path);
+        return Err(save_error);
+    }
+
+    let _ = remove_path_if_exists(backup_path);
+    Ok(())
 }
 
 fn staging_nonce() -> String {
@@ -1321,6 +1465,154 @@ mod tests {
                 .next()
                 .and_then(|p| p.version.as_deref());
             assert_eq!(version, Some("1.0.0"));
+        });
+    }
+
+    #[test]
+    fn failed_marketplace_reinstall_keeps_the_previous_version() {
+        with_test_registry(|registry| {
+            let marketplace = tempfile::tempdir().unwrap();
+            write_plugin(marketplace.path(), "demo", "1.0.0", "old");
+            let repo_key = install_test_plugin(registry, marketplace.path(), "demo");
+            let installed = registry.install_dir().join(&repo_key);
+            let plugin_dir = marketplace.path().join("plugins").join("demo");
+            std::fs::remove_dir_all(&plugin_dir).unwrap();
+            std::fs::create_dir_all(&plugin_dir).unwrap();
+
+            let result = install_from_marketplace(
+                marketplace.path(),
+                "plugins/demo",
+                provenance(marketplace.path(), "plugins/demo"),
+                registry,
+            );
+
+            assert!(matches!(result, Err(InstallError::InstallFailed { .. })));
+            assert_eq!(
+                std::fs::read_to_string(installed.join("marker.txt")).unwrap(),
+                "old"
+            );
+            let version = registry
+                .get_repo(&repo_key)
+                .unwrap()
+                .plugins
+                .values()
+                .next()
+                .and_then(|plugin| plugin.version.clone());
+            assert_eq!(version.as_deref(), Some("1.0.0"));
+            assert!(
+                !registry
+                    .install_dir()
+                    .read_dir()
+                    .unwrap()
+                    .flatten()
+                    .any(|entry| entry.file_name().to_string_lossy().starts_with(".staging-"))
+            );
+        });
+    }
+
+    #[test]
+    fn marketplace_reinstall_replaces_the_previous_version() {
+        with_test_registry(|registry| {
+            let marketplace = tempfile::tempdir().unwrap();
+            write_plugin(marketplace.path(), "demo", "1.0.0", "old");
+            let repo_key = install_test_plugin(registry, marketplace.path(), "demo");
+            write_plugin(marketplace.path(), "demo", "2.0.0", "new");
+
+            let result = install_from_marketplace(
+                marketplace.path(),
+                "plugins/demo",
+                provenance(marketplace.path(), "plugins/demo"),
+                registry,
+            )
+            .unwrap();
+
+            match result {
+                MarketplaceInstallResult::Installed { repo_key: key } => {
+                    assert_eq!(key, repo_key);
+                }
+                MarketplaceInstallResult::AlreadyInstalled { repo_key } => {
+                    panic!("expected the reinstall to replace the plugin, got {repo_key}")
+                }
+            }
+            assert_eq!(
+                std::fs::read_to_string(registry.install_dir().join(&repo_key).join("marker.txt"))
+                    .unwrap(),
+                "new"
+            );
+            let version = registry
+                .get_repo(&repo_key)
+                .unwrap()
+                .plugins
+                .values()
+                .next()
+                .and_then(|plugin| plugin.version.clone());
+            assert_eq!(version.as_deref(), Some("2.0.0"));
+        });
+    }
+
+    #[test]
+    fn failed_remote_reinstall_keeps_the_previous_version() {
+        if !git_available() {
+            eprintln!("skipping: `git` binary not available in test sandbox");
+            return;
+        }
+        with_test_registry(|registry| {
+            let repo = tempfile::tempdir().unwrap();
+            run_git(repo.path(), &["init", "--initial-branch=main", "--quiet"]);
+            write_root_plugin(repo.path(), "acme", "1.0.0");
+            run_git(repo.path(), &["add", "-A"]);
+            run_git(repo.path(), &["commit", "-m", "v1", "--quiet"]);
+            let url = format!("file://{}", repo.path().display());
+            let provenance = MarketplaceProvenance {
+                source_url_or_path: "https://example.com/marketplace.git".into(),
+                source_display_name: "Test".into(),
+                plugin_subdir: "acme".into(),
+            };
+            let repo_key = match install_from_remote_url(
+                &url,
+                Some("main"),
+                None,
+                None,
+                "acme",
+                provenance.clone(),
+                registry,
+                false,
+            )
+            .unwrap()
+            {
+                MarketplaceInstallResult::Installed { repo_key } => repo_key,
+                MarketplaceInstallResult::AlreadyInstalled { repo_key } => repo_key,
+            };
+            registry
+                .get_repo_mut(&repo_key)
+                .unwrap()
+                .marketplace
+                .as_mut()
+                .unwrap()
+                .plugin_subdir = "other".into();
+            let marker = registry
+                .install_dir()
+                .join(&repo_key)
+                .join("skills")
+                .join("demo")
+                .join("SKILL.md");
+            assert!(marker.is_file());
+            std::fs::remove_dir_all(repo.path()).unwrap();
+
+            let result = install_from_remote_url(
+                &url,
+                Some("main"),
+                None,
+                None,
+                "acme",
+                provenance,
+                registry,
+                false,
+            );
+
+            assert!(matches!(result, Err(InstallError::InstallFailed { .. })));
+            assert!(marker.is_file());
+            assert!(registry.get_repo(&repo_key).is_some());
         });
     }
 
