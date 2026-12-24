@@ -56,6 +56,10 @@ Never decompile the official `grok` binary and never paste recovered pseudocode 
 
 Append new entries as `D-019`, `D-020`, and so on. Do not renumber.
 
+### D-622 — The 1.0.119 system prompt was not written
+
+Signed-out `grok-1.0.119` `--version` printed `grok 1.0.119 (f3ac88c6cbf8)`. `auth.json` in the grok home is not a readable file, so it was not copied. The run exited with "Not signed in" and did not write `system_prompt.txt`. `templates/prompt.md` and `built_in_user_rules()` stay as they are. The next pending row is `v119-x01`.
+
 ### D-621 — Package version 1.0.118
 
 The package version and the embedded changelog now include 1.0.118. `/release-notes` still prepends CDN `# ` sections whose headings are absent from that file. Every 1.0.118 row is terminal. Deferred rows stay out of the official GitHub section. The next pending row is `v119-x01`.
