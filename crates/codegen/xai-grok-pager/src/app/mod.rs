@@ -1460,11 +1460,26 @@ fn print_relaunch_failure_hint(
         ),
     );
 }
+/// Stdin mode for a Windows console.
+/// Processed input turns Ctrl+Z into EOF and ends the session.
+/// Virtual-terminal input turns a non-ASCII key into a sequence the
+/// console drops, so the character never reaches the prompt.
+/// Other bits, including window-resize input, stay.
+#[cfg(any(windows, test))]
+pub(crate) fn windows_console_input_mode(mode: u32) -> u32 {
+    const ENABLE_PROCESSED_INPUT: u32 = 0x0001;
+    const ENABLE_VIRTUAL_TERMINAL_INPUT: u32 = 0x0200;
+    mode & !(ENABLE_PROCESSED_INPUT | ENABLE_VIRTUAL_TERMINAL_INPUT)
+}
+
 /// `crossterm::enable_raw_mode()` sets flags on stdin only.
 /// The pager renders to stderr (via `TermWriter`), so the stderr handle must process its ANSI sequences.
 /// Without the VTP flag the console silently drops background-color sequences while foreground colors work.
+/// Stdin drops processed input and virtual-terminal input so Ctrl+Z stays a key and a non-ASCII
+/// character arrives as Unicode. The input code page matches the UTF-8 output page.
 #[cfg(windows)]
 fn configure_windows_console() {
+    const STD_INPUT_HANDLE: u32 = 0xFFFF_FFF6u32;
     const STD_ERROR_HANDLE: u32 = 0xFFFF_FFF4u32;
     const ENABLE_PROCESSED_OUTPUT: u32 = 0x0001;
     const ENABLE_VIRTUAL_TERMINAL_PROCESSING: u32 = 0x0004;
@@ -1473,10 +1488,19 @@ fn configure_windows_console() {
         fn GetStdHandle(nStdHandle: u32) -> *mut core::ffi::c_void;
         fn GetConsoleMode(hConsoleHandle: *mut core::ffi::c_void, lpMode: *mut u32) -> i32;
         fn SetConsoleMode(hConsoleHandle: *mut core::ffi::c_void, dwMode: u32) -> i32;
+        fn SetConsoleCP(wCodePageID: u32) -> i32;
         fn SetConsoleOutputCP(wCodePageID: u32) -> i32;
     }
     unsafe {
+        SetConsoleCP(CP_UTF8);
         SetConsoleOutputCP(CP_UTF8);
+        let input = GetStdHandle(STD_INPUT_HANDLE);
+        if !input.is_null() && input != -1_isize as *mut _ {
+            let mut input_mode: u32 = 0;
+            if GetConsoleMode(input, &mut input_mode) != 0 {
+                let _ = SetConsoleMode(input, windows_console_input_mode(input_mode));
+            }
+        }
         let handle = GetStdHandle(STD_ERROR_HANDLE);
         if handle.is_null() || handle == -1_isize as *mut _ {
             return;
@@ -1597,6 +1621,21 @@ pub(crate) mod win_native_selection {
         fn idempotent() {
             let once = native_selection_mode(ENABLE_MOUSE_INPUT | ENABLE_PROCESSED_INPUT);
             assert_eq!(native_selection_mode(once), once);
+        }
+        #[test]
+        fn console_input_keeps_ctrl_z_and_a_non_ascii_key() {
+            const ENABLE_WINDOW_INPUT: u32 = 0x0008;
+            let mode = super::super::windows_console_input_mode(
+                ENABLE_PROCESSED_INPUT | ENABLE_VIRTUAL_TERMINAL_INPUT | ENABLE_WINDOW_INPUT,
+            );
+            assert_eq!(mode & ENABLE_PROCESSED_INPUT, 0, "Ctrl+Z stays a key");
+            assert_eq!(
+                mode & ENABLE_VIRTUAL_TERMINAL_INPUT,
+                0,
+                "a non-ASCII key stays a Unicode event"
+            );
+            assert_ne!(mode & ENABLE_WINDOW_INPUT, 0, "resize events stay on");
+            assert_eq!(super::super::windows_console_input_mode(mode), mode);
         }
         /// The crossterm capture mode (what a crashed prior run leaves behind) maps to a QuickEdit-on, reporting-off mode.
         #[test]

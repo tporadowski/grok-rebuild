@@ -56,6 +56,10 @@ Never decompile the official `grok` binary and never paste recovered pseudocode 
 
 Append new entries as `D-019`, `D-020`, and so on. Do not renumber.
 
+### D-614 — Windows console input keeps Ctrl+Z and Unicode keys
+
+`v116-x05`. `windows_console_input_mode` clears processed input, so Ctrl+Z is a key instead of EOF, and clears virtual-terminal input, so a non-ASCII key stays a Unicode event. `configure_windows_console` applies that mode to stdin and sets the input code page to UTF-8. Window-resize input stays. Windows itself was not run. The next pending row is `v116-x02`.
+
 ### D-613 — The 1.0.116 system prompt was not written
 
 Signed-out `grok-1.0.116` `--version` printed `grok 1.0.116 (d45bc0d81417)`. `auth.json` is present in the grok home but not readable, so it was not copied. The run exited with "Not signed in" and did not write `system_prompt.txt`. `templates/prompt.md` and `built_in_user_rules()` stay as they are. The next pending row is `v116-x05`.
@@ -2740,7 +2744,7 @@ Refresh these numbers at the end of a session.
 | W5 | Workflows and goals | 0 | 0 | 38 | 7 | 0 |
 | W7 | Worktrees | 0 | 0 | 43 | 4 | 0 |
 | W8 | Sessions, resume, and dashboard | 2 | 0 | 101 | 17 | 10 |
-| W9 | Prompt, mentions, and keyboard | 3 | 0 | 71 | 10 | 4 |
+| W9 | Prompt, mentions, and keyboard | 2 | 0 | 72 | 10 | 4 |
 | W10 | Transcript, density, and copy | 0 | 0 | 82 | 5 | 1 |
 | W11 | Headless mode and tools | 1 | 0 | 56 | 9 | 1 |
 | W12 | MCP, web, images, and browser | 0 | 0 | 72 | 14 | 15 |
@@ -2750,9 +2754,9 @@ Refresh these numbers at the end of a session.
 | W15 | Performance | 0 | 0 | 28 | 8 | 7 |
 | W16 | Fork regression | 0 | 0 | 9 | 0 | 0 |
 
-Catalog rows: 1301. Pending: 10. Skipped: 10. Done: 965. Already: 166. Deferred: 150.
+Catalog rows: 1301. Pending: 9. Skipped: 10. Done: 966. Already: 166. Deferred: 150.
 
-**Next:** `v116-x05`.
+**Next:** `v116-x02`.
 
 ## Waves
 
@@ -2790,7 +2794,7 @@ Pending: 2. Done: 101 (`v111-x06`; `v110-x07`, D-538; `v109-x04`, D-514; `v108-x
 
 ### W9 — Prompt, mentions, and keyboard
 
-Pending: 3. Done: 71 (`v113-f03`, D-590; `v111-f01`, D-556; `v106-x01`; `v101-x09`; `v99-f02`, D-392; `v95-x08`; `v94-x03`; `v93-x06`; `v91-x03`; `v91-f01`; `v90-x08`; `v90-x01`; `v89-x03`; `v88-x42`; `v88-x24`; `v88-x20`; `v88-x16`; `v88-x02`; `v87-x14`; `v87-x08`, D-312; `v87-x06`, D-311; `v86-x37`, D-276; `v86-x34`, D-275; `v86-x23`, D-274; `v50-f05`, D-124; `v50-f09`, D-125; `v50-x06`, D-126; `v50-x36`, D-127; `v51-x14`, D-130; `v51-x19`, D-131; `v51-x62`, D-133; `v51-x78`, D-134; `v52-f02`, D-135; `v54-x14`, D-136; `v63-x01`, D-137; `v63-f01`, D-138; `v67-f02`, D-139; `v68-f02`, D-140; `v71-f01`, D-141; `v71-f05`, D-142; `v71-f10`, D-143; `v71-f11`, D-144; `v73-x05`, D-145; `v74-f02`, D-146; `v74-f05`, D-147; `v74-x02`, D-148; `v74-x27`, D-149; `v75-f02`, D-150; `v75-f03`, D-151; `v75-f09`, D-152; `v75-x10`; `v75-x14`; `v76-f01`, D-153; `v77-f01`, D-154; `v77-x03`, D-155; `v78-f01`, D-156; `v78-f03`, D-157; `v79-f03`; `v79-f04`; `v79-f06`; `v79-x06`; `v79-x14`; `v79-x15`; `v82-f05`, D-233; `v82-x10`; `v84-x05`). Already: 10 (`v112-x25`, D-573; `v106-x02`, D-465; `v103-x06`, D-440; `v51-f12`, D-128; `v51-x11`, D-129; `v51-x29`, D-132; `v85-x12`, D-246). Deferred: 4 (`v113-x06`, D-591; `v100-x01`, D-408; `v99-x12`; `v87-x01`, D-310). Look first: `[ui].vim_mode` and `/vim-mode` already exist (`xai-grok-shared/src/ui_config.rs`, `xai-grok-pager-render/src/appearance/cache.rs`). Kitty protocol code is `xai-grok-pager-render/src/terminal/kitty_keyboard.rs`. Final vim setting is `[keys] vim = "off" | "nav" | "all"`, and the old boolean still loads. `@` picking lives in the pager prompt. `v63-f01` is the Rex OSC 7501 status (D-008); do not also build the skipped single-status `v52-f01`. Ctrl+O copies the latest assistant reply, the markdown `/copy` writes for the newest message, including when an older assistant message is selected. Send-now, the minimal transcript opener, and a pinned upgrade prompt still take that key. Ctrl+Shift+Y and F6 stay the markdown-source copy. Session always-approve is Shift+Tab and `/always-approve`. Dashboard Ctrl+O still toggles the selected row (`v82-f05`, D-233). Up on the top line of a question's text answer moves to the previous option, and a lower line still moves the caret (`v82-x10`). Shift+Enter or Alt+Enter in multiline mode sends a line that ends with a backslash, and that character stays in the text, while bare Enter outside multiline mode still turns it into a newline (`v84-x05`). A bare Enter on a queued follow-up sends that row immediately, including a key repeat, and the next Enter sends the following row with no wait (`v94-x03`, `empty_enter_sends_the_queued_follow_up_immediately`). `v93-x06` stays done. The send-now chord still sends.
+Pending: 2. Done: 72 (`v116-x05`; `v113-f03`, D-590; `v111-f01`, D-556; `v106-x01`; `v101-x09`; `v99-f02`, D-392; `v95-x08`; `v94-x03`; `v93-x06`; `v91-x03`; `v91-f01`; `v90-x08`; `v90-x01`; `v89-x03`; `v88-x42`; `v88-x24`; `v88-x20`; `v88-x16`; `v88-x02`; `v87-x14`; `v87-x08`, D-312; `v87-x06`, D-311; `v86-x37`, D-276; `v86-x34`, D-275; `v86-x23`, D-274; `v50-f05`, D-124; `v50-f09`, D-125; `v50-x06`, D-126; `v50-x36`, D-127; `v51-x14`, D-130; `v51-x19`, D-131; `v51-x62`, D-133; `v51-x78`, D-134; `v52-f02`, D-135; `v54-x14`, D-136; `v63-x01`, D-137; `v63-f01`, D-138; `v67-f02`, D-139; `v68-f02`, D-140; `v71-f01`, D-141; `v71-f05`, D-142; `v71-f10`, D-143; `v71-f11`, D-144; `v73-x05`, D-145; `v74-f02`, D-146; `v74-f05`, D-147; `v74-x02`, D-148; `v74-x27`, D-149; `v75-f02`, D-150; `v75-f03`, D-151; `v75-f09`, D-152; `v75-x10`; `v75-x14`; `v76-f01`, D-153; `v77-f01`, D-154; `v77-x03`, D-155; `v78-f01`, D-156; `v78-f03`, D-157; `v79-f03`; `v79-f04`; `v79-f06`; `v79-x06`; `v79-x14`; `v79-x15`; `v82-f05`, D-233; `v82-x10`; `v84-x05`). Already: 10 (`v112-x25`, D-573; `v106-x02`, D-465; `v103-x06`, D-440; `v51-f12`, D-128; `v51-x11`, D-129; `v51-x29`, D-132; `v85-x12`, D-246). Deferred: 4 (`v113-x06`, D-591; `v100-x01`, D-408; `v99-x12`; `v87-x01`, D-310). Look first: `[ui].vim_mode` and `/vim-mode` already exist (`xai-grok-shared/src/ui_config.rs`, `xai-grok-pager-render/src/appearance/cache.rs`). Kitty protocol code is `xai-grok-pager-render/src/terminal/kitty_keyboard.rs`. Final vim setting is `[keys] vim = "off" | "nav" | "all"`, and the old boolean still loads. `@` picking lives in the pager prompt. `v63-f01` is the Rex OSC 7501 status (D-008); do not also build the skipped single-status `v52-f01`. Ctrl+O copies the latest assistant reply, the markdown `/copy` writes for the newest message, including when an older assistant message is selected. Send-now, the minimal transcript opener, and a pinned upgrade prompt still take that key. Ctrl+Shift+Y and F6 stay the markdown-source copy. Session always-approve is Shift+Tab and `/always-approve`. Dashboard Ctrl+O still toggles the selected row (`v82-f05`, D-233). Up on the top line of a question's text answer moves to the previous option, and a lower line still moves the caret (`v82-x10`). Shift+Enter or Alt+Enter in multiline mode sends a line that ends with a backslash, and that character stays in the text, while bare Enter outside multiline mode still turns it into a newline (`v84-x05`). A bare Enter on a queued follow-up sends that row immediately, including a key repeat, and the next Enter sends the following row with no wait (`v94-x03`, `empty_enter_sends_the_queued_follow_up_immediately`). `v93-x06` stays done. The send-now chord still sends.
 
 ### W10 — Transcript, density, and copy
 
@@ -3804,7 +3808,7 @@ id | status | wave | kind | flag | covered | note
 - v112-x25 | already | W9 | Bug Fixes |  |  | **Composer hints**, including the shortcuts hint, show on the left in a regular session.
 - v113-f03 | done | W9 | Features |  |  | **Ctrl+D** in the line viewer now shows a quit confirmation before exiting.
 - v113-x06 | deferred | W9 | Bug Fixes | no keyboard-library failure |  | **On Windows, Ctrl+letter** no longer exits Grok when the system keyboard library cannot be loaded.
-- v116-x05 | pending | W9 | Bug Fixes |  |  | **Non-ASCII keyboard input** now works on Windows consoles; `Ctrl+Z` no longer terminates the session.
+- v116-x05 | done | W9 | Bug Fixes |  |  | **Non-ASCII keyboard input** now works on Windows consoles; `Ctrl+Z` no longer terminates the session.
 - v118-f05 | pending | W9 | Features |  |  | **`/side`** is now an alias for `/btw`.
 - v119-x01 | pending | W9 | Bug Fixes |  |  | **Pasted blocks** ending in a backslash are no longer deleted when you press Enter.
 - v86-x38 | done | W13 | Bug Fixes |  |  | **Sign-in copy messages** read "Copied!", "Copy sent: verify paste", and "Copy failed".
