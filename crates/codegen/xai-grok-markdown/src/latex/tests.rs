@@ -209,6 +209,15 @@ fn binomials_and_mod() {
 fn row_breaks_join_inline_and_split_display() {
     assert_eq!(inline("a \\\\ b"), "a; b");
     assert_eq!(display("a \\\\ b"), vec!["a", "b"]);
+    assert_eq!(display("a \\\\[2em] b"), vec!["a", "b"]);
+    assert_eq!(display("a \\\\[not a length] b"), vec!["a", "[not a length] b"]);
+    assert_eq!(inline("a \\\\[ b"), "a; [ b");
+}
+
+#[test]
+fn unbalanced_sqrt_bracket_stays_in_the_source() {
+    assert_eq!(inline("\\sqrt[3]{8}"), "∛8");
+    assert_eq!(inline("\\sqrt[3{8}"), "√[38");
 }
 
 #[test]

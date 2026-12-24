@@ -187,7 +187,17 @@ fn render_command(cursor: &mut Cursor<'_>, out: &mut MathBox, depth: usize, mode
     match name {
         // ── Structure ────────────────────────────────────────────────────
         "" => out.push('\\'),
-        "\\" => out.push('\n'),
+        "\\" => {
+            out.push('\n');
+            // `\\[2em]` is row spacing. A missing `]` or a bracket that is
+            // not a length stays in the source.
+            let saved = cursor.pos;
+            if let Some(body) = take_balanced_bracket(cursor)
+                && !is_tex_length(body)
+            {
+                cursor.pos = saved;
+            }
+        }
         "begin" => render_environment(cursor, out, depth, mode),
         "end" => {
             // Stray \end without matching \begin: drop its argument.
@@ -218,22 +228,7 @@ fn render_command(cursor: &mut Cursor<'_>, out: &mut MathBox, depth: usize, mode
             }
         }
         "sqrt" => {
-            cursor.skip_ws();
-            let index = if cursor.peek() == Some('[') {
-                cursor.bump();
-                let start = cursor.pos;
-                while let Some(c) = cursor.peek() {
-                    if c == ']' {
-                        break;
-                    }
-                    cursor.bump();
-                }
-                let idx = cursor.src.get(start..cursor.pos).unwrap_or("");
-                cursor.bump(); // consume `]`
-                Some(render_atom(idx, depth, mode))
-            } else {
-                None
-            };
+            let index = take_balanced_bracket(cursor).map(|idx| render_atom(idx, depth, mode));
             let radical = match index.as_deref() {
                 None | Some("2") => "√",
                 Some("3") => "∛",
@@ -429,6 +424,54 @@ fn push_delimiter(cursor: &mut Cursor<'_>, out: &mut MathBox, depth: usize, mode
         }
         None => {}
     }
+}
+
+/// A `[...]` whose `]` is present. An opening `[` with no `]` is left unconsumed.
+fn take_balanced_bracket<'a>(cursor: &mut Cursor<'a>) -> Option<&'a str> {
+    cursor.skip_ws();
+    if cursor.peek() != Some('[') {
+        return None;
+    }
+    let saved = cursor.pos;
+    cursor.bump();
+    let start = cursor.pos;
+    while let Some(ch) = cursor.peek() {
+        if ch == ']' {
+            let body = cursor.src.get(start..cursor.pos).unwrap_or("");
+            cursor.bump();
+            return Some(body);
+        }
+        if ch == '\\' {
+            cursor.bump();
+            cursor.bump();
+            continue;
+        }
+        cursor.bump();
+    }
+    cursor.pos = saved;
+    None
+}
+
+/// `2em`, `-0.5cm`, `10pt`. Anything else is not row spacing.
+fn is_tex_length(body: &str) -> bool {
+    let body = body.trim();
+    let rest = body.strip_prefix(['+', '-']).unwrap_or(body);
+    let unit_at = rest.find(|c: char| c.is_ascii_alphabetic() || c == '\\');
+    let (number, unit) = match unit_at {
+        Some(at) => rest.split_at(at),
+        None => (rest, ""),
+    };
+    if number.is_empty() || !number.chars().all(|c| c.is_ascii_digit() || c == '.') {
+        return false;
+    }
+    if number.chars().filter(|c| *c == '.').count() > 1 {
+        return false;
+    }
+    const UNITS: &[&str] = &[
+        "pt", "em", "ex", "cm", "mm", "in", "bp", "pc", "dd", "cc", "sp", "mu",
+        "baselineskip", "\\baselineskip",
+    ];
+    unit.is_empty() || UNITS.contains(&unit)
 }
 
 /// Consume `{...}` (after optional whitespace) and return the body source.
