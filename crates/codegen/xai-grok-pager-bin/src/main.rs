@@ -2168,6 +2168,37 @@ fn dispatch_doctor_if_requested(args: &PagerArgs) -> bool {
     }
     true
 }
+fn dispatch_completions_if_requested(args: &PagerArgs) -> bool {
+    let Some(Command::Completions { shell }) = &args.command else {
+        return false;
+    };
+    xai_grok_pager::completions_cmd::run(*shell);
+    true
+}
+fn dispatch_disk_usage_if_requested(args: &PagerArgs) -> bool {
+    let Some(Command::DiskUsage(disk_args)) = &args.command else {
+        return false;
+    };
+    if let Err(error) = xai_grok_pager::disk_usage_cmd::run(disk_args.clone()) {
+        eprintln!("Error: {error:#}");
+        std::process::exit(1);
+    }
+    true
+}
+/// These commands print and return before user-guide extraction, crash
+/// directories, tracing, and the runtime, so they do not create `~/.grok`.
+fn returns_before_home_setup(args: &PagerArgs) -> bool {
+    args.version
+        || matches!(
+            args.command,
+            Some(
+                Command::Doctor(_)
+                    | Command::Help { .. }
+                    | Command::Completions { .. }
+                    | Command::DiskUsage(_)
+            )
+        )
+}
 fn main() {
     install_quiet_broken_pipe_exit();
     xai_grok_version::set_full_version(env!("VERSION_WITH_COMMIT"));
@@ -2182,14 +2213,17 @@ fn main() {
         xai_grok_update::channel_name().unwrap_or_default(),
     ));
     let args = PagerArgs::parse_cli();
-    if dispatch_version_if_requested(&args)
-        || dispatch_doctor_if_requested(&args)
-        || dispatch_help_if_requested(&args)
+    if returns_before_home_setup(&args)
+        && (dispatch_version_if_requested(&args)
+            || dispatch_doctor_if_requested(&args)
+            || dispatch_help_if_requested(&args)
+            || dispatch_completions_if_requested(&args)
+            || dispatch_disk_usage_if_requested(&args))
     {
         return;
     }
-    // `--version`, `doctor`, and `help` leave before this. Official 1.0.99
-    // prints the notice on the commands that continue.
+    // `--version`, `doctor`, `help`, `completions`, and `du` leave before this.
+    // Official 1.0.99 prints the notice on the commands that continue.
     let credential_notice = args.credential_flag_notice();
     if !credential_notice.is_empty() {
         eprint!("{credential_notice}");
@@ -3312,6 +3346,19 @@ mod tests {
             assert!(output.contains(env!("VERSION_WITH_COMMIT")));
             assert!(output.ends_with(expected_suffix), "{output:?}");
         }
+    }
+    #[test]
+    fn completions_and_disk_usage_return_before_home_setup() {
+        let completions = PagerArgs::try_parse_from(["grok", "completions", "bash"]).unwrap();
+        assert!(returns_before_home_setup(&completions));
+        let zsh = PagerArgs::try_parse_from(["grok", "completions", "zsh"]).unwrap();
+        assert!(returns_before_home_setup(&zsh));
+        let du = PagerArgs::try_parse_from(["grok", "du"]).unwrap();
+        assert!(returns_before_home_setup(&du));
+        let alias = PagerArgs::try_parse_from(["grok", "disk-usage"]).unwrap();
+        assert!(returns_before_home_setup(&alias));
+        let models = PagerArgs::try_parse_from(["grok", "models"]).unwrap();
+        assert!(!returns_before_home_setup(&models));
     }
     #[test]
     fn version_flags_and_doctor_are_distinct_early_intents() {

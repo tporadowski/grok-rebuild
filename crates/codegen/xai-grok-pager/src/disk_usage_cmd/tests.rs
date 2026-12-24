@@ -451,8 +451,8 @@ fn the_registry_open_lands_after_sizing() {
         "the total holds the database and nothing this run's open created"
     );
     assert!(
-        sidecars.iter().any(|p| p.exists()),
-        "the read-only open does leave a sidecar, which is why sizing goes first"
+        sidecars.iter().all(|p| !p.exists()),
+        "grok du must not leave a journal sidecar in the grok home"
     );
 }
 #[test]

@@ -153,6 +153,7 @@ pub enum RegistryOpen {
 
 #[derive(Debug)]
 enum OpenFailure {
+    Absent,
     Busy(anyhow::Error),
     Other(anyhow::Error),
 }
@@ -245,33 +246,79 @@ impl WorktreeDb {
         mode.effective_db_path(&base_path)
     }
 
-    /// Read-only open: creates no directory, database file, or schema. Not
-    /// side-effect free, though: reading a WAL database leaves `-shm` and
-    /// `-wal` sidecars, and a network-mount open still converts the journal.
+    /// Read-only open for `grok du`: creates no directory, database file,
+    /// schema, or per-host conversion. A checkpointed database is read
+    /// through an immutable URI so the open adds no `-shm` or `-wal`.
+    /// A database another process is still writing keeps the shared WAL
+    /// index, which is the only way to see those uncheckpointed pages.
     pub fn open_read_only(grok_home: &Path) -> RegistryOpen {
         let (mode, base_path) = Self::journal_mode_and_base_path(grok_home);
         let path = mode.effective_db_path(&base_path);
-        match Self::open_read_only_at(mode, &path) {
-            Ok(Some(db)) => RegistryOpen::Opened { path, db },
-            Ok(None) => RegistryOpen::Absent { path },
+        let opened = if Self::wal_sidecar_present(&path) {
+            let deadline = std::time::Instant::now() + BUSY_RETRY_BUDGET;
+            Self::open_readonly_with_busy_retry(mode, &path, deadline).map(|conn| Self { conn })
+        } else {
+            Self::open_immutable_at(&path)
+        };
+        match opened {
+            Ok(db) => RegistryOpen::Opened { path, db },
+            Err(OpenFailure::Absent) => RegistryOpen::Absent { path },
             Err(OpenFailure::Busy(error)) => RegistryOpen::Busy { path, error },
             Err(OpenFailure::Other(error)) => RegistryOpen::Failed { path, error },
         }
     }
 
-    fn open_read_only_at(mode: JournalMode, effective: &Path) -> Result<Option<Self>, OpenFailure> {
-        let present = effective.try_exists().map_err(|e| {
-            OpenFailure::Other(
-                anyhow::Error::new(e)
-                    .context(format!("cannot stat worktree DB: {}", effective.display())),
-            )
+    fn wal_sidecar_present(path: &Path) -> bool {
+        ["-wal", "-shm"].iter().any(|suffix| {
+            PathBuf::from(format!("{}{suffix}", path.display()))
+                .try_exists()
+                .unwrap_or(false)
+        })
+    }
+
+    /// Open an existing checkpointed file without creating it or any sidecar.
+    fn open_immutable_at(path: &Path) -> Result<Self, OpenFailure> {
+        use rusqlite::OpenFlags;
+        let present = path.try_exists().map_err(|e| {
+            OpenFailure::Other(anyhow::Error::new(e).context(format!(
+                "cannot stat worktree DB: {}",
+                path.display()
+            )))
         })?;
         if !present {
-            return Ok(None);
+            return Err(OpenFailure::Absent);
         }
-        let deadline = std::time::Instant::now() + BUSY_RETRY_BUDGET;
-        let conn = Self::open_readonly_with_busy_retry(mode, effective, deadline)?;
-        Ok(Some(Self { conn }))
+        let flags = OpenFlags::SQLITE_OPEN_READ_ONLY
+            | OpenFlags::SQLITE_OPEN_URI
+            | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+        let conn = rusqlite::Connection::open_with_flags(Self::sqlite_immutable_uri(path), flags)
+            .map_err(|e| {
+                OpenFailure::Other(anyhow::Error::new(e).context(format!(
+                    "failed to open worktree DB read-only: {}",
+                    path.display()
+                )))
+            })?;
+        Ok(Self { conn })
+    }
+
+    /// `file:` URI that reads a checkpointed database and creates no `-shm` or `-wal`.
+    fn sqlite_immutable_uri(path: &Path) -> String {
+        let text = path.to_string_lossy().replace('\\', "/");
+        // Three slashes: `file:///tmp/db` on Unix, `file:///C:/db` on Windows.
+        let mut encoded = String::from("file://");
+        if !text.starts_with('/') {
+            encoded.push('/');
+        }
+        for byte in text.bytes() {
+            match byte {
+                b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'/' | b'.' | b'_' | b'-' | b':' => {
+                    encoded.push(byte as char);
+                }
+                _ => encoded.push_str(&format!("%{byte:02X}")),
+            }
+        }
+        encoded.push_str("?mode=ro&immutable=1");
+        encoded
     }
 
     /// Retry busy failures until `deadline`, which also bounds the network

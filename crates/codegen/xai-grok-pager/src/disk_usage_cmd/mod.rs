@@ -1,6 +1,6 @@
 //! `grok du`: what the user's grok home uses on disk.
-//! It creates no grok home, registry file, or schema.
-//! A read-only open of a WAL database still leaves `-shm` and `-wal` sidecars, so sizes are collected before the registry opens.
+//! It creates no grok home, registry file, schema, or journal sidecar.
+//! Sizes are collected before the registry opens, and that open is immutable.
 mod display;
 use crate::fs_size::{
     BucketSize, Measure, Volume, WalkIssues, modified_at, physical_buckets, physical_dir_size,
