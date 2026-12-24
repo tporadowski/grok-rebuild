@@ -17,10 +17,9 @@ pub struct DashboardCommand;
 impl SlashCommand for DashboardCommand {
     slash_meta! {
         name: "dashboard",
-        // `/sessions` stays as an alias after the sessions picker modal was removed, so old muscle memory redirects here
-        // The dashboard replaced that modal for switching, renaming, and closing active sessions.
-        // The aliases inherit the feature gate (`set_dashboard_visible` hides by canonical name) and the minimal-mode gate below
-        aliases: ["agents-dashboard", "sessions"],
+        // `/agents-dashboard` stays here. `/sessions` opens the session picker, same as `/resume`.
+        // The alias inherits the feature gate (`set_dashboard_visible` hides by canonical name) and the minimal-mode gate below
+        aliases: ["agents-dashboard"],
         description: "Open the Agent Dashboard",
         usage: "/dashboard",
         mode_support: ModeSupport::FullscreenOnly(Remedy::SwitchMode {
@@ -70,10 +69,10 @@ mod tests {
         assert!(!cmd.takes_args());
     }
 
-    /// `/sessions` (the removed picker modal) and `/agents-dashboard` both spell this command.
+    /// `/agents-dashboard` spells this command. `/sessions` is the session picker.
     #[test]
-    fn aliases_include_sessions() {
+    fn aliases_keep_the_dashboard_name() {
         let cmd = DashboardCommand;
-        assert_eq!(cmd.aliases(), &["agents-dashboard", "sessions"]);
+        assert_eq!(cmd.aliases(), &["agents-dashboard"]);
     }
 }
