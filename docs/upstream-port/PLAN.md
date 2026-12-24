@@ -56,6 +56,10 @@ Never decompile the official `grok` binary and never paste recovered pseudocode 
 
 Append new entries as `D-019`, `D-020`, and so on. Do not renumber.
 
+### D-620 — The 1.0.118 system prompt was not written
+
+Signed-out `grok-1.0.118` `--version` printed `grok 1.0.118 (679acdc20aa7)`. `auth.json` in the grok home is not a readable file, so it was not copied. The run exited with "Not signed in" and did not write `system_prompt.txt`. `templates/prompt.md` and `built_in_user_rules()` stay as they are.
+
 ### D-619 — Alpha 1.0.120
 
 On 24 December 2026 alpha was 1.0.120 and stable was 1.0.116. The package was 1.0.117, with `v1.0.117` on the fork. `1.0.120.external.md` and `.json` returned 200. The markdown file has only its own `# ` heading. The JSON list has the same descriptions and categories, with no breaking changes, but not in markdown order. The catalog follows the markdown.
