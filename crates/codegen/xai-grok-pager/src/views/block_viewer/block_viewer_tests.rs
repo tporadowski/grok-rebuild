@@ -1,5 +1,7 @@
 use super::*;
+use crate::views::list_pane::{ListItem, ListPaneState, WrapMode};
 use crossterm::event::{KeyEvent, MouseButton, MouseEventKind};
+use ratatui::text::Line;
 
 fn area() -> Rect {
     Rect::new(0, 0, 80, 24)
@@ -20,6 +22,24 @@ fn running_markdown_pane(text: &str) -> BlockViewerPane {
     let mut pane = BlockViewerPane::for_markdown(entry.id, &entry).expect("markdown");
     pane.prepare_for_test(area());
     pane
+}
+
+#[test]
+fn copy_button_row_is_not_a_cursor_stop() {
+    let lines = ContentLine::from_lines(&[
+        Line::from("fn main() {}"),
+        Line::from("[Copy] rust"),
+        Line::from("next"),
+    ]);
+    assert!(ListItem::is_selectable(&lines[0]));
+    assert!(!ListItem::is_selectable(&lines[1]));
+    assert!(ListItem::is_selectable(&lines[2]));
+    let mut state = ListPaneState::new(WrapMode::NoWrap, false);
+    state.prepare_layout(&lines, 40, 10);
+    state.select_first(&lines);
+    assert_eq!(state.selected_id(), Some(0));
+    state.select_next(&lines);
+    assert_eq!(state.selected_id(), Some(2));
 }
 
 #[test]

@@ -79,6 +79,10 @@ impl ListItem for ContentLine {
         &self.plain_text
     }
 
+    fn is_selectable(&self) -> bool {
+        !copy_affordance_row(&self.plain_text)
+    }
+
     fn background(&self) -> Option<Color> {
         self.bg
     }
@@ -86,6 +90,12 @@ impl ListItem for ContentLine {
     fn clipboard_text(&self) -> String {
         clipboard_from_spans(&self.content, self.bg.is_some(), 0, u16::MAX)
     }
+}
+
+/// A `[Copy]` button row. The cursor skips it in the code viewer.
+fn copy_affordance_row(text: &str) -> bool {
+    let text = text.trim();
+    text == "[Copy]" || text.starts_with("[Copy] ")
 }
 
 /// Clipboard text for one rendered line.
