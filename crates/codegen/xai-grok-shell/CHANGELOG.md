@@ -1,5 +1,16 @@
 # Changelog
 
+# 1.0.119 — 2026-12-22
+
+## Bug Fixes
+
+- **Pasted blocks** ending in a backslash are no longer deleted when you press Enter.
+- **In Grok Build 2.0**, fixed an issue with memory files not being editable.
+- **In Grok Build 2.0**, fixed an issue with always-approve mode asking for permission too often.
+- **In Grok Build 2.0**, fixed an issue with `/usage` not showing Enterprise members their own spend.
+- **In Grok Build 2.0**, fixed an issue with long sessions using too much memory when they run many subagents.
+
+
 # 1.0.118 — 2026-12-21
 
 ## Features
