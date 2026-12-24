@@ -1,5 +1,23 @@
 # Changelog
 
+# 1.0.118 — 2026-12-21
+
+## Features
+
+- **In Grok Build 2.0**, pull request links in chat show an icon colored by status: open, draft, merged or closed.
+- **`/sessions`** now opens the session picker modal like `/resume`.
+- **In Grok Build 2.0**, a Project or session that finished while you were elsewhere shows a blue filled diamond in the sidebar until you open it.
+- **In Grok Build 2.0**, the sidebar closes from a `[Hide]` button inside it, instead of a button in the session header.
+- **`/side`** is now an alias for `/btw`.
+
+## Bug Fixes
+
+- **`grok completions`** and **`grok du`** no longer create or modify ~/.grok.
+- **Expanded activity groups** no longer lose their header or dissolve when a thought inside them is expanded.
+- **The dashboard list**, and the sidebar in Grok Build 2.0, takes focus when you move through it, so the input prompt dims.
+- **Backgrounded shell commands** no longer lose output or die early when moved with Ctrl+B.
+
+
 # 1.0.117 — 2026-12-18
 
 ## Bug Fixes
