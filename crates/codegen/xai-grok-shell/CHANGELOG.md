@@ -1,5 +1,27 @@
 # Changelog
 
+# 1.0.120 — 2026-12-24
+
+## Features
+
+- **`/pin` and `/unpin`** now keep favorite sessions and Projects at the top of the sidebar.
+- **Effort and mode** can now be set together (e.g. `/effort high cost`) on models that support both.
+- **Sidebar search** is now always available via a pinned footer; type to filter sessions and Projects.
+- **Modes** can now be chosen after Speed, inside bracket ids, or by value name.
+- **`--effort`** flag now accepts modes for models that use modes rather than effort levels.
+- **Reactions** to your messages now appear as hints below each prompt in the CLI.
+- **New project** option now appears on the home screen with a Ctrl+T shortcut.
+
+## Bug Fixes
+
+- Clicking a session in the sidebar no longer freezes the interface while it loads.
+- A model or mode chosen before the session starts is no longer overwritten by the `--effort` flag.
+
+## Performance
+
+- **Session listing** is now faster and performs fewer file reads when many sessions are present.
+
+
 # 1.0.119 — 2026-12-22
 
 ## Bug Fixes
