@@ -780,6 +780,22 @@
     }
 
     #[test]
+    fn enter_keeps_a_pasted_block_that_ends_in_a_backslash() {
+        let mut pw = PromptWidget::new();
+        let text = "line1\nline2\nline3\npath\\";
+        pw.handle_paste(text);
+        assert_eq!(pw.textarea.elements().len(), 1);
+        assert!(pw.can_send());
+        assert_eq!(
+            pw.route_enter(&key!(Enter).to_key_event()),
+            EnterOutcome::Submit
+        );
+        assert_eq!(pw.try_send().as_deref(), Some(text));
+        assert_eq!(pw.textarea.text(), text);
+        assert_eq!(pw.textarea.elements().len(), 1);
+    }
+
+    #[test]
     fn apply_backslash_continuation_trailing() {
         let mut pw = PromptWidget::new();
         pw.textarea.insert_str("hello\\");

@@ -2511,16 +2511,28 @@ impl PromptWidget {
         });
     }
 
-    /// If the character immediately before the cursor is `\`, replace it with a newline and return `true` (continuation applied).
+    /// A typed `\` immediately before the cursor is a line continuation.
+    /// A paste chip is one unit. Its last character is not that continuation:
+    /// backspace there deletes the whole block.
+    fn plain_backslash_before_cursor(&self) -> bool {
+        let cursor = self.textarea.cursor();
+        if cursor == 0 || self.textarea.text().as_bytes().get(cursor - 1) != Some(&b'\\') {
+            return false;
+        }
+        !self.textarea.elements().iter().any(|elem| {
+            elem.kind == KIND_PASTE && elem.range.start < cursor && cursor <= elem.range.end
+        })
+    }
+
+    /// If the character immediately before the cursor is a typed `\`, replace it with a newline and return `true`.
     /// Returns `false` when no continuation is needed.
     fn apply_backslash_continuation(&mut self) -> bool {
-        let cursor = self.textarea.cursor();
-        if cursor > 0 && self.textarea.text().as_bytes().get(cursor - 1) == Some(&b'\\') {
-            self.textarea.delete_backward(1);
-            self.textarea.insert_str("\n");
-            return true;
+        if !self.plain_backslash_before_cursor() {
+            return false;
         }
-        false
+        self.textarea.delete_backward(1);
+        self.textarea.insert_str("\n");
+        true
     }
 
     /// Shared Enter-routing for any context where bare Enter submits. Apple Terminal CoreGraphics
@@ -2602,9 +2614,9 @@ impl PromptWidget {
         if text.trim().is_empty() {
             return false;
         }
-        // Check backslash continuation: a trailing `\` means send would do continuation, not send
-        let cursor = self.textarea.cursor();
-        if cursor > 0 && text.as_bytes().get(cursor - 1) == Some(&b'\\') {
+        // A typed trailing `\` means send would continue the line, not send.
+        // A paste chip that ends in `\` is still sendable.
+        if self.plain_backslash_before_cursor() {
             return false;
         }
         true
