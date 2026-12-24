@@ -1,5 +1,20 @@
 # Changelog
 
+# 1.0.116 — 2026-12-17
+
+## Features
+
+- **"Open sidebar by default"** setting in `/settings` controls whether the sidebar opens on startup for wide terminals.
+
+## Bug Fixes
+
+- **Project dock** now stays visible when a file-link confirmation card appears.
+- **Automatic theme detection** now handles terminals that reply with 1- or 3-digit hex colour channels.
+- **Text cursor** in code and plan viewers no longer lands on non-selectable rows such as [Copy].
+- **Math rendering** now correctly ignores unbalanced brackets and non-length row spacing after \\.
+- **Non-ASCII keyboard input** now works on Windows consoles; `Ctrl+Z` no longer terminates the session.
+
+
 # 1.0.115 — 2026-12-16
 
 ## Features
