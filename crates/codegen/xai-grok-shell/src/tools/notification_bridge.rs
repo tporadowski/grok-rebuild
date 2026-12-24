@@ -236,6 +236,28 @@ async fn emit_current_mode_update(
     ));
     config.gateway.forward_fire_and_forget(notification);
 }
+/// Bytes the client should append for one bash chunk.
+///
+/// `full` is the terminal's current ring, which shrinks once truncation splits
+/// off the head. The cursor is the monotonic `total_bytes`, not that ring's
+/// length: a window that stays the same size while new bytes arrive still has
+/// a suffix to append. Tracking the ring length instead yields an empty delta
+/// and the tasks pane then replaces the transcript with only the tail.
+fn incremental_output_delta(full: &[u8], total_bytes: usize, prev_total: usize) -> (Vec<u8>, usize) {
+    if total_bytes <= prev_total {
+        return (Vec::new(), prev_total);
+    }
+    let new = total_bytes - prev_total;
+    let delta = if new <= full.len() {
+        let start = full.len() - new;
+        full.get(start..).unwrap_or(full).to_vec()
+    } else {
+        // The ring dropped the middle of this burst. Deliver what is still in it.
+        full.to_vec()
+    };
+    (delta, total_bytes)
+}
+
 async fn handle_notification(
     config: &NotificationBridgeConfig,
     notification: ToolNotification,
@@ -244,13 +266,10 @@ async fn handle_notification(
     match notification {
         ToolNotification::BashOutputChunk(chunk) => {
             let (output, output_delta) = if config.incremental_bash_output {
-                let prev_offset = offsets.get(&chunk.base.tool_call_id).copied().unwrap_or(0);
-                let full = &chunk.base.output;
-                let delta = full
-                    .get(prev_offset..)
-                    .map(|s| s.to_vec())
-                    .unwrap_or_else(|| full.clone());
-                offsets.insert(chunk.base.tool_call_id.clone(), full.len());
+                let prev_total = offsets.get(&chunk.base.tool_call_id).copied().unwrap_or(0);
+                let (delta, next_total) =
+                    incremental_output_delta(&chunk.base.output, chunk.base.total_bytes, prev_total);
+                offsets.insert(chunk.base.tool_call_id.clone(), next_total);
                 (Vec::new(), Some(delta))
             } else {
                 (chunk.base.output.clone(), None)

@@ -262,6 +262,10 @@ impl BgTaskState {
         if !self.stdout.is_empty() {
             self.stdout.push('\n');
         }
+        self.extend_stdout(chunk);
+    }
+    /// Concatenate a shell stdout delta. Unlike [`Self::append_stdout`], this does not insert a newline: the bytes already contain the command's own breaks.
+    pub fn extend_stdout(&mut self, chunk: &str) {
         self.stdout.push_str(chunk);
         if self.stdout.len() > BG_TASK_MAX_STDOUT {
             let want_start = self.stdout.len() - BG_TASK_MAX_STDOUT;

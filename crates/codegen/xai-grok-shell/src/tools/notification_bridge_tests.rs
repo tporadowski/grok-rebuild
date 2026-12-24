@@ -882,6 +882,16 @@ async fn scheduled_task_created_is_persisted() {
     }
 }
 
+#[test]
+fn sliding_ring_still_emits_the_new_suffix() {
+    let (delta, next) = incremental_output_delta(b"aabb", 6, 4);
+    assert_eq!(delta, b"bb");
+    assert_eq!(next, 6);
+    let (again, stayed) = incremental_output_delta(b"aabb", 6, 6);
+    assert!(again.is_empty());
+    assert_eq!(stayed, 6);
+}
+
 /// InProgress bash chunks stream live to the TUI but are not persisted.
 /// Completed/Failed tool results (emitted on the tool-result path, not this 100ms ticker) remain the replay source of truth.
 #[tokio::test]

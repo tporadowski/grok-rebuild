@@ -2185,7 +2185,12 @@ impl LocalTerminalActor {
             return;
         }
 
-        if process.is_timed_out() && !process.lifecycle.has_exited() {
+        // A command moved with Ctrl+B is not on the foreground kill path. Its
+        // lifetime is `BACKGROUND_MAX_RUNTIME`, enforced by the background sweep.
+        if !process.bg_status.is_backgrounded()
+            && process.is_timed_out()
+            && !process.lifecycle.has_exited()
+        {
             if matches!(
                 process.bg_status,
                 BackgroundStatus::Foreground {
@@ -4271,6 +4276,69 @@ mod tests {
         );
 
         let _ = backend.kill_task(tool_call_id).await;
+        let _ = tokio::fs::remove_file(&output_file).await;
+    }
+
+    /// Ctrl+B (`background_foreground_command`) must not apply the foreground
+    /// kill deadline, and output written after the move must still land in the log.
+    #[tokio::test]
+    async fn user_background_survives_the_foreground_timeout_and_keeps_later_output() {
+        let backend = std::sync::Arc::new(LocalTerminalBackend::new());
+        let output_file = std::env::temp_dir().join(format!(
+            "terminal-test-user-bg-{}.out",
+            std::process::id()
+        ));
+        let tool_call_id = format!("test-user-bg-{}", std::process::id());
+
+        let request = TerminalRunRequest {
+            command: "i=0; while true; do echo tick-$i; i=$((i+1)); sleep 0.05; done".to_string(),
+            working_directory: PathBuf::from("/tmp"),
+            env: HashMap::new(),
+            timeout: Duration::from_millis(300),
+            output_byte_limit: 10000,
+            output_file: output_file.clone(),
+            notification_handle: ToolNotificationHandle::noop(),
+            tool_call_id: tool_call_id.clone(),
+            display_command: None,
+            auto_background_on_timeout: false,
+            foreground_block_budget: None,
+            kind: TaskKind::Bash,
+            owner_session_id: None,
+            description: None,
+        };
+
+        let run_backend = backend.clone();
+        let run = tokio::spawn(async move { run_backend.run(request).await });
+        tokio::time::sleep(Duration::from_millis(120)).await;
+        assert!(
+            backend.background_foreground_command(&tool_call_id).await,
+            "Ctrl+B should move the running command to the background"
+        );
+        let result = run.await.unwrap().unwrap();
+        assert_eq!(result.signal.as_deref(), Some("backgrounded"));
+
+        tokio::time::sleep(Duration::from_millis(800)).await;
+        let snapshot = backend
+            .get_task(&tool_call_id)
+            .await
+            .expect("backgrounded command should still be tracked");
+        assert!(
+            !snapshot.completed,
+            "the foreground timeout must not kill a command moved with Ctrl+B"
+        );
+        let file = tokio::fs::read_to_string(&output_file)
+            .await
+            .unwrap_or_default();
+        let ticks = file
+            .lines()
+            .filter(|line| line.starts_with("tick-"))
+            .count();
+        assert!(
+            ticks > 4,
+            "output written after the move must be kept, saw {ticks} ticks in {file:?}"
+        );
+
+        let _ = backend.kill_task(&tool_call_id).await;
         let _ = tokio::fs::remove_file(&output_file).await;
     }
 

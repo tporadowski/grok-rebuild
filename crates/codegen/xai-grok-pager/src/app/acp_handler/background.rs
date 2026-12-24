@@ -18,28 +18,38 @@ pub(super) fn route_bg_task_stdout(
 
     // Extract stdout from the raw_output BashOutput
     if let Some(ref raw_output) = tcu.fields.raw_output {
-        // The shell sends the full cumulative output buffer, so just overwrite
         if raw_output.get("type").and_then(|v| v.as_str()) == Some("Bash") {
-            // Try output_for_prompt first (pre-stripped string)
-            let stdout =
-                if let Some(s) = raw_output.get("output_for_prompt").and_then(|v| v.as_str()) {
-                    s.to_string()
-                } else if let Some(arr) = raw_output.get("output").and_then(|v| v.as_array()) {
-                    // Decode output bytes (Vec<u8> serialized as JSON array)
-                    let bytes: Vec<u8> = arr
-                        .iter()
-                        .filter_map(|v| v.as_u64().map(|n| n as u8))
-                        .collect();
-                    String::from_utf8_lossy(&bytes).into_owned()
-                } else {
-                    return true; // Consumed but no extractable output
-                };
-
             // Capture the shell-side `truncated` flag: once true, it stays true for the rest of the task (the rolling buffer can't "un-truncate")
             let chunk_truncated = raw_output
                 .get("truncated")
                 .and_then(|v| v.as_bool())
                 .unwrap_or(false);
+
+            // Incremental chunks carry `output_delta` (the new bytes). Replacing with
+            // `output_for_prompt` drops the transcript captured when Ctrl+B demoted the
+            // command, because that string is only the current ring.
+            if let Some(delta) = raw_output.get("output_delta") {
+                if let Some(bg_task) = session.bg_tasks.get_mut(&task_id) {
+                    let extra = json_byte_string(delta).unwrap_or_default();
+                    if !extra.is_empty() {
+                        bg_task.extend_stdout(&extra);
+                    }
+                    if chunk_truncated {
+                        bg_task.truncated = true;
+                    }
+                }
+                return true;
+            }
+
+            // No delta: the shell sent the cumulative buffer, so overwrite.
+            let stdout =
+                if let Some(s) = raw_output.get("output_for_prompt").and_then(|v| v.as_str()) {
+                    s.to_string()
+                } else if let Some(text) = raw_output.get("output").and_then(json_byte_string) {
+                    text
+                } else {
+                    return true; // Consumed but no extractable output
+                };
 
             // Don't overwrite with empty stdout (shell clears buffer on completion).
             // `set_stdout` handles the BG_TASK_MAX_STDOUT trim, flips `truncated` on TUI-side overflow, and refreshes the cached `stdout_line_count`
@@ -55,6 +65,19 @@ pub(super) fn route_bg_task_stdout(
     }
 
     true // Consumed: don't pass to tracker
+}
+
+/// `Vec<u8>` on the wire is a JSON array of byte values. A JSON string is accepted as already-decoded text.
+fn json_byte_string(value: &serde_json::Value) -> Option<String> {
+    if let Some(text) = value.as_str() {
+        return Some(text.to_string());
+    }
+    let arr = value.as_array()?;
+    let bytes: Vec<u8> = arr.iter().filter_map(|v| v.as_u64().map(|n| n as u8)).collect();
+    if bytes.len() != arr.len() {
+        return None;
+    }
+    Some(String::from_utf8_lossy(&bytes).into_owned())
 }
 
 /// A new transcript row for a turn that may already have later prompts after it.

@@ -924,6 +924,74 @@
         );
     }
 
+    /// Ctrl+B copies the execute transcript into the task, then later chunks
+    /// arrive as `output_delta`. Those bytes append. A shorter ring in
+    /// `output_for_prompt` must not replace the earlier lines.
+    #[test]
+    fn demoted_stdout_keeps_earlier_lines_when_later_chunks_are_deltas() {
+        let mut app = make_app_with_agent("sess-demote-out");
+        let tc_id = "call-demote-out";
+        let task_id = "task-demote-out";
+        setup_pending_execute_tool(&mut app, tc_id);
+        {
+            let agent = app.agents.get_mut(&AgentId(0)).unwrap();
+            let eid = agent
+                .session
+                .tracker
+                .pending_tool_entry_id(tc_id)
+                .expect("execute block");
+            let entry = agent.scrollback.get_by_id_mut(eid).expect("entry");
+            let RenderBlock::ToolCall(crate::scrollback::blocks::ToolCallBlock::Execute(exec)) =
+                &mut entry.block
+            else {
+                panic!("expected an execute block");
+            };
+            exec.output = Some("alpha\nbeta\n".to_string());
+        }
+
+        let started = make_task_backgrounded_notif("sess-demote-out", tc_id, task_id, "echo lines");
+        assert!(handle_task_backgrounded(&started, &mut app));
+
+        let (tx, _rx) = tokio::sync::oneshot::channel();
+        let request = acp::SessionNotification::new(
+            acp::SessionId::new("sess-demote-out"),
+            acp::SessionUpdate::ToolCallUpdate(acp::ToolCallUpdate::new(
+                acp::ToolCallId::new(tc_id),
+                acp::ToolCallUpdateFields::new().raw_output(Some(serde_json::json!({
+                    "type": "Bash",
+                    "output_for_prompt": "beta\n",
+                    "output_delta": [b'g', b'a', b'm', b'm', b'a', b'\n'],
+                }))),
+            )),
+        );
+        let _ = handle(
+            AcpClientMessage::SessionNotification(xai_acp_lib::AcpArgs {
+                request,
+                response_tx: tx,
+            }),
+            &mut app,
+        );
+
+        let task = app
+            .agents
+            .get(&AgentId(0))
+            .unwrap()
+            .session
+            .bg_tasks
+            .get(task_id)
+            .expect("demoted command");
+        assert!(
+            task.stdout.contains("alpha\n"),
+            "earlier output must survive the move, got {:?}",
+            task.stdout
+        );
+        assert!(
+            task.stdout.contains("gamma\n"),
+            "bytes after the move must be kept, got {:?}",
+            task.stdout
+        );
+    }
+
     /// A completion tombstone prefers the snapshot's model-supplied description, so the race renders the same label as the normal order.
     #[test]
     fn unknown_completed_prefers_snapshot_description() {
