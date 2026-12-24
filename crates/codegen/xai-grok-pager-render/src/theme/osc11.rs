@@ -74,7 +74,7 @@ pub(crate) fn classify_luminance(r: u8, g: u8, b: u8) -> SystemAppearance {
     }
 }
 
-/// Handles both 4-digit (`rgb:RRRR/GGGG/BBBB`) and 2-digit (`rgb:RR/GG/BB`) hex formats.
+/// Handles 1-, 2-, 3-, and 4-digit hex (`rgb:R/G/B` through `rgb:RRRR/GGGG/BBBB`).
 pub(crate) fn parse_osc11_rgb(response: &str) -> Option<(u8, u8, u8)> {
     let rgb_start = response.find("rgb:")? + 4;
     let rgb_part = response.get(rgb_start..)?;
@@ -88,16 +88,20 @@ pub(crate) fn parse_osc11_rgb(response: &str) -> Option<(u8, u8, u8)> {
     Some((parse_channel(r)?, parse_channel(g)?, parse_channel(b)?))
 }
 
-/// For 3- or 4-digit values, extracts the high byte (`>> 8`) to map to 0-255.
-/// For 1- or 2-digit values, uses the value directly as 0-255.
+/// Scale a hex channel to 0-255.
+/// One digit repeats (`f` is `ff`). Two digits are already a byte.
+/// Three digits keep the top eight bits (`fff` is `ff`). Four digits keep the high byte.
 fn parse_channel(s: &str) -> Option<u8> {
     let trimmed = s.trim();
-    let val = u16::from_str_radix(trimmed, 16).ok()?;
-    Some(if trimmed.len() > 2 {
-        (val >> 8) as u8
-    } else {
-        val as u8
-    })
+    let val = u32::from_str_radix(trimmed, 16).ok()?;
+    let scaled = match trimmed.len() {
+        1 => val * 0x11,
+        2 => val,
+        3 => val >> 4,
+        4 => val >> 8,
+        _ => return None,
+    };
+    u8::try_from(scaled).ok()
 }
 
 /// Applies the sRGB transfer function inverse (IEC 61966-2-1).
@@ -277,16 +281,21 @@ mod tests {
 
     #[test]
     fn parse_1digit_channel() {
-        // Edge case: single digit per channel (treated as 2-digit path).
+        // One hex digit repeats, so `f` is full scale rather than 15.
         let response = "\x1b]11;rgb:f/f/f\x07";
-        assert_eq!(parse_osc11_rgb(response), Some((15, 15, 15)));
+        assert_eq!(parse_osc11_rgb(response), Some((255, 255, 255)));
+        assert_eq!(parse_osc11_rgb("\x1b]11;rgb:8/0/f\x07"), Some((0x88, 0, 255)));
     }
 
     #[test]
     fn parse_3digit_channel() {
-        // 3-digit hex is uncommon but possible; with more than 2 digits the high byte is extracted
+        // Three digits keep the top eight bits, so `fff` is white and `800` is mid gray.
         let response = "\x1b]11;rgb:fff/fff/fff\x07";
-        assert_eq!(parse_osc11_rgb(response), Some((15, 15, 15)));
+        assert_eq!(parse_osc11_rgb(response), Some((255, 255, 255)));
+        assert_eq!(
+            parse_osc11_rgb("\x1b]11;rgb:800/800/800\x07"),
+            Some((128, 128, 128))
+        );
     }
 
     // -- parse_channel -------------------------------------------------------
