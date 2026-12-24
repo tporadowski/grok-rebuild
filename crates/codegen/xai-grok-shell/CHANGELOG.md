@@ -1,5 +1,19 @@
 # Changelog
 
+# 1.0.115 — 2026-12-16
+
+## Features
+
+- **Sidebar** now shows more sessions by default on tall terminals to fill available space.
+
+## Bug Fixes
+
+- **`grok update`** on Windows no longer hangs when a launcher mirror is unreachable.
+- **Grok launcher on Windows** now reports an error immediately if its state folder is inaccessible instead of continuing.
+- **Config rules** pasted with markup backticks are now correctly detected as containing keys or tokens.
+- **Paginated history** displays typed `/compact` commands even when the oldest turn had no prompt.
+
+
 # 1.0.114 — 2026-12-15
 
 ## Bug Fixes
