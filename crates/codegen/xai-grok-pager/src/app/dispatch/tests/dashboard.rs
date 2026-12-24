@@ -7753,6 +7753,30 @@ fn dashboard_down_arrow_on_button_selects_first_focusable() {
     );
     assert!(d.selected_section.is_none());
 }
+/// Moving through the list takes focus, so the dispatch prompt dims (`input_focused = !list_focused`).
+#[serial_test::serial(GROK_AGENT_DASHBOARD)]
+#[test]
+fn dashboard_arrow_through_the_list_focuses_it() {
+    let mut app = test_app_with_agent();
+    let id = AgentId(0);
+    mark_agent_nonempty(&mut app, id);
+    open_dashboard(&mut app);
+    {
+        let d = app.dashboard.as_mut().unwrap();
+        d.focus_new_agent_button();
+        d.list_focused = false;
+    }
+    let _ = dispatch(Action::DashboardSelectNext, &mut app);
+    let d = app.dashboard.as_ref().unwrap();
+    assert!(
+        d.selected_section.is_some() || d.selected.is_some(),
+        "Down must leave the button for the list",
+    );
+    assert!(
+        d.list_focused,
+        "moving through the list takes focus so the prompt dims",
+    );
+}
 #[serial_test::serial(GROK_AGENT_DASHBOARD)]
 #[test]
 fn dashboard_down_arrow_from_open_session_selects_first_focusable() {

@@ -2548,6 +2548,7 @@ pub(super) fn dispatch_dashboard_select(app: &mut AppView, next: bool) {
     if d.actions_focus.is_some() {
         if next && let Some(first) = focusables.first() {
             set_cursor(d, first);
+            d.list_focused = true;
             d.clear_manual_scroll();
         }
         return;
@@ -2576,6 +2577,7 @@ pub(super) fn dispatch_dashboard_select(app: &mut AppView, next: bool) {
     };
     if let Some(item) = focusables.get(new) {
         set_cursor(d, item);
+        d.list_focused = true;
     }
     d.clear_manual_scroll();
 }
