@@ -522,6 +522,7 @@ pub const PAGER_COMMAND_KEYS: &[&str] = &[
     "sessions",
     "settings",
     "show-plan",
+    "side",
     "skills",
     "summarize",
     "tasks",

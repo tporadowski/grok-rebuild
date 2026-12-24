@@ -10,6 +10,7 @@ pub struct BtwCommand;
 impl SlashCommand for BtwCommand {
     slash_meta! {
         name: "btw",
+        aliases: ["side"],
         description: "Ask a side question without interrupting",
         usage: "/btw <question>",
         takes_args: true,
@@ -23,5 +24,39 @@ impl SlashCommand for BtwCommand {
             question: args.trim().to_string(),
             images: Vec::new(),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::acp::model_state::ModelState;
+    use crate::app::bundle::BundleState;
+    use crate::slash::command::CommandExecCtx;
+
+    #[test]
+    fn side_is_an_alias_for_btw() {
+        let cmd = BtwCommand;
+        assert_eq!(cmd.aliases(), &["side"]);
+        let models = ModelState::default();
+        let bundle = BundleState::default();
+        let mut ctx = CommandExecCtx {
+            models: &models,
+            session_id: None,
+            bundle_state: &bundle,
+            screen_mode: crate::app::ScreenMode::Inline,
+            billing_surface_visible: true,
+            usage_command_visible: true,
+            pager_state: crate::settings::PagerLocalSnapshot {
+                multiline_mode: false,
+                yolo_mode: false,
+                ..crate::settings::PagerLocalSnapshot::default()
+            },
+        };
+        assert!(matches!(
+            cmd.run(&mut ctx, "  what does WBC stand for? "),
+            CommandResult::Action(Action::SendBtw { question, images })
+                if question == "what does WBC stand for?" && images.is_empty()
+        ));
     }
 }
