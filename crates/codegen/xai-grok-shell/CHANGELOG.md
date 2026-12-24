@@ -1,5 +1,12 @@
 # Changelog
 
+# 1.0.117 — 2026-12-18
+
+## Bug Fixes
+
+- **Project dock** stays visible when the Teammates modal is open.
+
+
 # 1.0.116 — 2026-12-17
 
 ## Features
